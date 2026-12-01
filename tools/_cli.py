@@ -2763,7 +2763,7 @@ def archived(user: str, root=None) -> dict:
     import json as _json
     f = store_dir(user, root) / "archive.json"
     try:
-        return seen_of(_json.loads(f.read_text(encoding="utf-8"))) or {}
+        return seen_of(_json.loads(f.read_text(encoding="utf-8-sig"))) or {}
     except (OSError, ValueError):
         return {}
 
@@ -2827,8 +2827,10 @@ def job_token(url, title) -> str:
     return f"{norm_url(str(url or ''))}#{str(title or '').strip()}"
 
 
-def seen_index(user: str, root=None) -> dict:
+def seen_index(user: str, root=None, *, seen=None) -> dict:
     """热库 ∪ 存档，按 `job_token` 索引：`{令牌: 键}`。**入库查重要用这个。**
+
+    入库时传入已读到的热库快照，判重和写回依据同一份数据。
 
     ## 为什么不是并一下两边的键
 
@@ -2850,13 +2852,14 @@ def seen_index(user: str, root=None) -> dict:
     那种岗本来就认不出「搜到的这条是不是它」，宁可多抓一次。
     """
     import json as _json
-    idx = {}
-    base = store_dir(user, root)
-    for f in (base / "seen_jobs.json", base / "archive.json"):
+    if seen is None:
+        path = store_dir(user, root) / "seen_jobs.json"
         try:
-            rows = seen_of(_json.loads(f.read_text(encoding="utf-8")))
+            seen = seen_of(_json.loads(path.read_text(encoding="utf-8-sig")))
         except (OSError, ValueError):
-            continue                     # 读不到就少认几个，别把整轮抓取停掉
+            seen = {}
+    idx = {}
+    for rows in (seen, archived(user, root)):
         for k, e in rows.items():
             if not isinstance(e, dict) or not e.get("url"):
                 continue

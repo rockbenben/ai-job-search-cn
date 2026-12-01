@@ -97,7 +97,7 @@ class LogicOptimizationTests(unittest.TestCase):
             source.write_text(json.dumps({"a": submitted}), encoding="utf-8")
             args = ["--user", "u", "--input", str(source), "--keys", "a", "--apply"]
             with (patch.object(validation, "ROOT", root),
-                  patch.object(validation.jd_store, "load", return_value={}),
+                  patch.object(jd_store, "ROOT", root),
                   patch.object(validation.salary_profile, "annual_floor", return_value=45),
                   patch.object(validation.salary_profile, "annual_expect", return_value=(72, 96))):
                 path.write_text(json.dumps({"seen": {"a": dict(stored, eduLevel="硕士")}}), encoding="utf-8")
@@ -105,6 +105,15 @@ class LogicOptimizationTests(unittest.TestCase):
                 self.assertEqual(validation.main(args), 1)
                 self.assertEqual(path.read_bytes(), before)
                 path.write_text(json.dumps({"seen": {"a": stored}}), encoding="utf-8")
+                before = path.read_bytes()
+                for detail in (None, {"description": "详情暂不可见"}, {"description": 80}):
+                    with self.subTest(detail=detail):
+                        if detail is not None:
+                            jd_store.save("u", dict(detail, url=stored["url"], title=stored["title"]))
+                        self.assertEqual(validation.main(args), 1)
+                        self.assertEqual(path.read_bytes(), before)
+                jd_store.save("u", {"url": stored["url"], "title": stored["title"],
+                                    "description": "负责产品需求调研与版本规划。" * 8})
                 self.assertEqual(validation.main(args), 0)
             result = json.loads(path.read_text(encoding="utf-8"))["seen"]["a"]
         self.assertEqual(result["salary"], stored["salary"])
@@ -113,6 +122,11 @@ class LogicOptimizationTests(unittest.TestCase):
         self.assertEqual(result["rank_breakdown"]["发展与风险"], 70)
         self.assertEqual(result["rank_score"], 59)
         self.assertEqual(result["rank_verdict"], "粗筛：可以考虑")
+
+    def test_missing_body_does_not_block_a_card_based_rejection(self):
+        entry = {"status": "ranked", "rank_verdict": "粗筛：不建议", "rank_score": 30,
+                 "rank_breakdown": {"来源": "粗筛（未抓 JD）", "强度与公司性质": 30, "发展与风险": 30}}
+        self.assertEqual(validation.rank_errors(entry, {}), [])
 
 
 if __name__ == "__main__":

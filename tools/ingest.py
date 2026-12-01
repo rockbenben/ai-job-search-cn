@@ -95,6 +95,7 @@ import datetime as _dt
 import json
 import sys
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -150,7 +151,10 @@ def load_rows(src: str) -> list:
         rows = rows.get("jobs", rows.get("rows"))
     if not isinstance(rows, list):
         raise SystemExit("输入应该是一个数组，或 {\"jobs\": [...]} 这样的外壳")
-    return [r for r in rows if isinstance(r, dict)]
+    for number, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise SystemExit(f"输入的第 {number} 条候选记录须为 JSON 对象")
+    return rows
 
 
 def store_path(user: str) -> Path:
@@ -179,7 +183,7 @@ def tracker_pairs(user: str) -> set:
 
 
 def classify(row: dict, idx: dict, pairs: set, seen_pairs: set,
-             batch_tokens: set) -> tuple:
+             batch_tokens: Collection[str]) -> tuple:
     """这一条属于哪一类。返回 `(类别, 命中的键或 None)`。
 
     `idx` 是 `_cli.seen_index`：令牌 → **库键**（热库优先，冷库其次）。
@@ -281,7 +285,7 @@ def main(argv=None) -> int:
         return 0
     rows = load_rows(args.input)
 
-    idx = _cli.seen_index(user, root=ROOT)
+    idx = _cli.seen_index(user, root=ROOT, seen=seen)
     # **公司名缺失的条目不进「公司+岗位」集合。** `|岗位名` 不是一家公司；
     # 拿它去挡别的候选，等于把两个只是同名、却可能毫无关系的岗当成同一个。
     # 批内新增那一侧也按同一条判据（见下面 `if company:`），两边必须对称。
@@ -293,8 +297,8 @@ def main(argv=None) -> int:
     tally = {"new": 0, "seen": 0, "same_pair": 0, "applied": 0,
              "dup_in_batch": 0, "no_title": 0}
     added: dict = {}                                  # 新键 → 条目
-    touched: list = []                                # (键, 新的 date)
-    batch_tokens: set = set()
+    touched: dict[str, str] = {}                      # 已有岗位键 → 本批最新 date
+    batch_tokens: dict[str, str] = {}                 # 本批新增身份 → 岗位键
     collide: list = []
 
     for row in rows:
@@ -302,16 +306,21 @@ def main(argv=None) -> int:
         tally[kind] = tally.get(kind, 0) + 1
         url = str(row.get("url") or "")
         title = str(row.get("title") or "")
+        date = str(row.get("date") or "")[:10]
         if kind == "seen":
-            # Step 4：见过的岗**只更新 date**，别的字段一个字不动。
-            # `key` 是库键；只在存档里的（idx 命中冷库）不写 —— 存档只读。
-            d = str(row.get("date") or "")[:10]
-            if not d or key not in seen:
+            # 存档和现有职位可能共用旧键，更新日期前再核对职位身份。
+            existing = seen.get(key)
+            if (not existing or _cli.job_token(existing.get("url"), existing.get("title"))
+                    != _cli.job_token(url, title)):
                 continue
-            if str(seen[key].get("date") or "")[:10] < d:
-                touched.append((key, d))
+            if date > touched.get(key, str(existing.get("date") or "")[:10]):
+                touched[key] = date
             continue
-        if kind in ("same_pair", "applied", "dup_in_batch", "no_title"):
+        if kind == "dup_in_batch":
+            existing = added[batch_tokens[_cli.job_token(url, title)]]
+            existing["date"] = max(existing["date"], date)
+            continue
+        if kind != "new":
             continue
 
         entry = {k: row[k] for k in CARRY if k in row}
@@ -319,7 +328,7 @@ def main(argv=None) -> int:
         entry["title"] = title
         entry.setdefault("company", str(row.get("company") or ""))
         entry["portal"] = args.portal or str(row.get("portal") or "")
-        entry["date"] = str(row.get("date") or "")[:10]
+        entry["date"] = date
         entry["first_seen"] = today
         entry["status"] = "new"
         if args.query:
@@ -340,7 +349,7 @@ def main(argv=None) -> int:
         if company:
             seen_pairs.add(pair_key(company, title))
         if url:
-            batch_tokens.add(_cli.job_token(url, title))
+            batch_tokens[_cli.job_token(url, title)] = new_key
 
     # query_log：跑过就要留痕，零产出尤其。
     if args.query or args.portal:
@@ -357,7 +366,7 @@ def main(argv=None) -> int:
           f"没有岗位名 {tally['no_title']}")
     if touched:
         print(f"  会更新 date 的 {len(touched)} 个："
-              + "、".join(t[:28] for t, _d in touched[:3])
+              + "、".join(key[:28] for key in list(touched)[:3])
               + ("……" if len(touched) > 3 else ""))
     if collide:
         print(f"  ✗ {len(collide)} 条的新键与库里重了，已剔除（写下去就是覆盖掉另一个岗）：")
@@ -372,9 +381,8 @@ def main(argv=None) -> int:
         return 0
 
     seen.update(added)
-    for k, d in touched:
-        if k in seen and isinstance(seen[k], dict):
-            seen[k]["date"] = d
+    for key, date in touched.items():
+        seen[key]["date"] = date
     _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1),
                       expect=stamp)
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"

@@ -44,7 +44,7 @@ def exclusion_errors(entry, candidate, detail):
     return errors
 
 
-def rank_errors(entry):
+def rank_errors(entry, detail=None):
     breakdown = entry.get("rank_breakdown") or {}
     if entry.get("status") != "ranked":
         return []
@@ -64,6 +64,10 @@ def rank_errors(entry):
         if not (reviewed or breakdown.get("学历待确认") or breakdown.get("学历已核")):
             errors.append("平台标为硕士或博士，请对照职位正文并记录学历核对结论")
     if scoring.is_triage(breakdown):
+        if (_cli.strip_triage(entry.get("rank_verdict")) in _cli.VERDICTS[:3]
+                and not jd_store.has_body(detail)):
+            errors.append("「可以考虑」及以上的岗位须先保存职位正文"
+                          "（python tools/jd_store.py --save <岗位ID> --apply）")
         for name in ("强度与公司性质", "发展与风险"):
             if breakdown.get(name) not in scoring.COARSE_LEVELS:
                 errors.append(f"粗筛的「{name}」只能取 30、50、70、85")
@@ -156,7 +160,7 @@ def main(argv=None):
             updates[key] = entry
         detail = jd_store.load(user, entry.get("url") or "", entry.get("title") or "") or {}
         errors.extend(f"{key}：{reason}" for reason in
-                      exclusion_errors(entry, candidate, detail) + rank_errors(entry))
+                      exclusion_errors(entry, candidate, detail) + rank_errors(entry, detail))
     if errors:
         print("\n".join(errors))
         return 1

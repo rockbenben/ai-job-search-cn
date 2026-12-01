@@ -134,12 +134,11 @@ def detail_for(details, entry):
 def load(user: str, url: str, title: str) -> dict | None:
     """取一份详情。没有就返回 None —— 调用方据此决定要不要抓。"""
     p = store_dir(user) / f"{key_for(url, title)}.json"
-    if not p.is_file():
-        return None
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None          # 半截文件当作没有，重抓即可
+        detail = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return detail if isinstance(detail, dict) else None
 
 
 def save(user: str, detail: dict) -> Path:
@@ -157,7 +156,8 @@ def has_body(detail: dict | None) -> bool:
     **只有 URL 和标题不算「抓过」**——那些字段列表页就有。判据是 `description`
     有实际内容；空的、几十个字的占位都不算，否则 `/job-rank` 会拿一句话去打分。
     """
-    return bool(detail and len((detail.get("description") or "").strip()) >= _cli.JD_MIN_BODY)
+    body = (detail or {}).get("description")
+    return isinstance(body, str) and len(body.strip()) >= _cli.JD_MIN_BODY
 
 
 def _seen(user: str) -> tuple[Path, dict]:

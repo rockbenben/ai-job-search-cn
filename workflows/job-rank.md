@@ -660,6 +660,7 @@ python tools/archive.py --revive --apply   # 整个拉回热库（不加 --apply
 将本批待写记录存为 `job_scraper/evaluation-batch.json`（按活动用户解析），包含岗位 ID 和完整条目。
 运行 `python tools/validate_evaluations.py --input users/<活动用户>/job_scraper/evaluation-batch.json --keys <本批岗位ID...> --apply`。
 工具按当前职位和资料计算薪资分、把粗筛的强度和发展归到规定档位、重算综合分和结论，并清除待评时的降权标记。
+重算后为「可以考虑」及以上的岗位，工具会在写回前核对是否已保存该岗位的正文。缺正文时，按「回头补 JD」一节取到正文，再用 `python tools/jd_store.py --save <岗位ID> --apply` 保存。
 平台标为硕士或博士时，先核实正文并保存学历结论。校验失败时整批不写，修正依据或补上待确认标记后重跑。
 个人条件与职位依据分别保存，结论、评分和显示说明从本批同一份记录生成。
 写后复核可运行 `python tools/validate_evaluations.py --keys <本批岗位ID...>`。

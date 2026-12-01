@@ -211,6 +211,40 @@ class TheToolBehaves(unittest.TestCase):
         self.assertEqual(v["rank_verdict"], "值得投", "连判词一起被改了")
         self.assertEqual(v["status"], "ranked", "status 被改了")
 
+    def test_duplicates_keep_the_latest_date_for_existing_and_new_jobs(self):
+        new = self.rows[-1]
+        rows = [dict(HOT, date="2026-10-19"), dict(HOT, date="2026-10-15"),
+                dict(new, date="2026-10-11"), dict(new, date="2026-10-16")]
+        self.inp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.run_tool("--apply"), 0)
+        seen = self.read()
+        self.assertEqual(seen[_cli.job_key(HOT)]["date"], "2026-10-19")
+        self.assertEqual(seen[_cli.job_key(new)]["date"], "2026-10-16")
+        self.assertIn("刷了 1 个 date", self.buf.getvalue())
+
+    def test_archive_keys_cannot_refresh_an_unrelated_live_job(self):
+        key = _cli.job_key(HOT)
+        build(self.root, hot={key: HOT}, cold={key: COLD})
+        self.inp.write_text(json.dumps([dict(COLD, date="2026-10-20")]), encoding="utf-8")
+        self.assertEqual(self.run_tool("--apply"), 0)
+        self.assertEqual(self.read(), {key: HOT})
+
+    def test_deduplication_reads_history_with_utf8_bom(self):
+        archive = self.base / "archive.json"
+        archive.write_text(archive.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        store = self.base / "seen_jobs.json"
+        store.write_text(store.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        self.assertEqual(self.run_tool("--apply"), 0)
+        self.assertEqual(set(self.read()), {_cli.job_key(HOT), _cli.job_key(self.rows[-1])})
+        self.assertEqual(self.read()[_cli.job_key(HOT)]["date"], "2026-10-20")
+
+    def test_invalid_rows_do_not_get_logged_as_successful_searches(self):
+        before = (self.base / "seen_jobs.json").read_bytes()
+        self.inp.write_text(json.dumps([self.rows[-1], None]), encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "第 2 条"):
+            self.run_tool("--apply")
+        self.assertEqual((self.base / "seen_jobs.json").read_bytes(), before)
+
     def test_new_entries_enter_as_status_new(self):
         """判断是 `prescreen.py` / `/job-rank` 的活。这里下判断就是第二个真相。"""
         self.assertEqual(self.run_tool("--apply"), 0)
