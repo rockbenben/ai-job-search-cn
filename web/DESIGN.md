@@ -1,34 +1,51 @@
 ---
-version: alpha
-name: 仪表舱 · 总览页设计契约
-description: web/src 总览页（React 19 + antd 6 + cockpit.css）的设计系统正本。令牌取自 theme/tokens.ts 与 cockpit.css 的 :root，与代码一一对应；本文只登记已经存在或已裁定的规则，未决事项进 Open Decisions，不悄悄发明。
+version: beta
+name: 晴纸工作台 · 总览页设计契约
+description: web/src 总览页（React 19 + antd 6 + cockpit.css）的设计系统正本。令牌取自 theme/tokens.ts 与 cockpit.css 的 :root / [data-theme="dark"]，与代码一一对应；默认浅色纸面工作台，支持右上角一键切换深色。
 
 colors:
-  bay: &bay "#0d1218"
-  panel: &panel "#151c25"
-  panel-raised: &panel-raised "#1c2530"
-  edge: "#2a3542"
-  edge-strong: "#374553"
-  lit: &lit "#eaf1f7"
-  dim: &dim "#a8b4c2"
-  faint: &faint "#8494a5"
-  data: &data "#3ccbbf"
-  data-deep: "#1e6e68"
-  caution: "#e8ac3a"
-  lock: "#e86259"
-  lock-deep: &lock-deep "#803631"
+  bay: &bay "#F4F6F8"
+  panel: &panel "#FFFFFF"
+  panel-raised: &panel-raised "#EBF0F4"
+  edge: "#DCE3EA"
+  edge-strong: "#B8C4D0"
+  lit: &lit "#111827"
+  dim: &dim "#475569"
+  faint: &faint "#5A6778"
+  data: &data "#0F766E"
+  data-deep: "#115E59"
+  caution: "#A15C07"
+  lock: "#BE123C"
+  lock-deep: &lock-deep "#9F1239"
+  on-data: &on-data "#FFFFFF"
+  on-lock: &on-lock "#FFFFFF"
 
-  # 下面八个不是新配色，是上面语义色在 antd `ThemeConfig` 里的角色名（7 个色、8 个角色；见 tokens.ts
-  # 的 colorBgBase / colorText / colorPrimary…）。值用 YAML 锚点引用，一处字面量。
-  # 加 `antd-` 前缀是故意的：这些**不是 CSS 变量**，代码里只认 `--bay` 那一组。
+  # antd `ThemeConfig` 角色名映射（见 tokens.ts）
   antd-colorBgBase: *bay
   antd-colorBgContainer: *panel
   antd-colorBgElevated: *panel-raised
   antd-colorPrimary: *data
-  antd-onPrimary: *bay
+  antd-onPrimary: *on-data
   antd-colorText: *lit
   antd-colorTextSecondary: *dim
   antd-colorTextTertiary: *faint
+
+dark-colors:
+  bay: "#0F141B"
+  panel: "#161E27"
+  panel-raised: "#1E2834"
+  edge: "#2A3644"
+  edge-strong: "#3C4C5E"
+  lit: "#EDF2F7"
+  dim: "#A9B6C4"
+  faint: "#8999AA"
+  data: "#3CCBBF"
+  data-deep: "#1E6E68"
+  caution: "#E8AC3A"
+  lock: "#F06B63"
+  lock-deep: "#8A332E"
+  on-data: "#0F141B"
+  on-lock: "#EDF2F7"
 
 typography:
   display-score:
@@ -106,8 +123,10 @@ typography:
 
 rounded:
   none: 0px
-  xs: 1px
-  base: 2px
+  stamp: 2px
+  badge: 4px
+  control: 6px
+  panel: 10px
 
 spacing:
   xxs: 2px
@@ -123,43 +142,43 @@ spacing:
 components:
   stamp-pass:
     backgroundColor: "{colors.data}"
-    textColor: "{colors.bay}"
+    textColor: "{colors.on-data}"
     typography: "{typography.stamp-glyph}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.stamp}"
     width: 30px
     height: 30px
   stamp-fail:
     backgroundColor: "{colors.lock-deep}"
-    textColor: "{colors.lit}"
+    textColor: "{colors.on-lock}"
     typography: "{typography.stamp-glyph}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.stamp}"
     width: 30px
     height: 30px
   stamp-unknown:
     backgroundColor: "color-mix(in srgb, {colors.caution} 9%, transparent)"
     textColor: "{colors.caution}"
     typography: "{typography.stamp-glyph}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.stamp}"
     width: 30px
     height: 30px
   stamp-na:
     backgroundColor: transparent
     textColor: "{colors.faint}"
     typography: "{typography.stamp-glyph}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.stamp}"
     width: 30px
     height: 30px
   panel-card:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.lit}"
     typography: "{typography.body-md}"
-    rounded: "{rounded.none}"
+    rounded: "{rounded.panel}"
     padding: "{spacing.xxl}"
   rail-cell:
     backgroundColor: "{colors.panel-raised}"
     textColor: "{colors.data}"
     typography: "{typography.number-xl}"
-    rounded: "{rounded.none}"
+    rounded: "{rounded.control}"
     states:
       - default
       - hover
@@ -169,7 +188,7 @@ components:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.lit}"
     typography: "{typography.body-md}"
-    rounded: "{rounded.none}"
+    rounded: "{rounded.control}"
     height: 34px
     states:
       - default
@@ -180,8 +199,8 @@ components:
     backgroundColor: "{colors.panel-raised}"
     textColor: "{colors.dim}"
     typography: "{typography.meta-md}"
-    rounded: "{rounded.base}"
-    padding: "1px 6px"
+    rounded: "{rounded.badge}"
+    padding: "1px 7px"
     states:
       - default
       - hover
@@ -190,7 +209,7 @@ components:
     backgroundColor: transparent
     textColor: "{colors.dim}"
     typography: "{typography.body-sm}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     height: 34px
     states:
       - default
@@ -201,7 +220,7 @@ components:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.lit}"
     typography: "{typography.body-md}"
-    rounded: "{rounded.base}"
+    rounded: "{rounded.control}"
     height: 34px
     states:
       - default
@@ -250,15 +269,14 @@ states:
     requirement: 用 {colors.lock} 表述越界与不满足；ReassuranceIsNotStyledAsWarning 禁止把安慰渲染成警告。
 
 rules:
-  - 零圆角。borderRadius 一路压到 2（tokens.ts），判定类界面不许出现药丸形；3px 属于漂移。
+  - 克制微圆角与形制分工。外层工作面板 10px（--r-lg）、交互控件 6px（--r-md）、状态标签 4px（--r-sm）、四态判定方章 2px（--r-stamp），不使用药丸形（999px）。
   - 等宽字体只给纯数字与拉丁文，且不加字距——0.17em 摊在数字上会把一个数拆成几个。中文进 mono 类由 test_css_and_cjk_text 拦。
   - 汉字不许小于 12px（FLOOR=12.0），由 test_cjk_never_goes_below_the_floor 拦静态字面量；数据驱动的文案它测不到。
-  - 颜色只用 :root 的 13 个语义变量（8 个中性档 + 5 个语义色），不在应用代码里写 hex 或 rgba。语义名而非色名。
+  - 颜色只用语义 CSS 变量（中性档 + 语义色，浅色在 :root、深色在 [data-theme="dark"]），不在应用代码里写 hex 或 rgba。
   - 要半透明底纹就从语义色派生（color-mix(in srgb, var(--data) 8%, transparent)），不另写字面量。
   - 压暗用的黑色 alpha（方章斜纹、浮层投影）不算配色，不受上一条约束；除此之外不许出现 rgba。
   - 覆盖 antd 组件与本层控件的定点样式，作用域必须从 body 起，不能挂 .cockpit：面板（Modal）与 Tooltip 是 portal 到 body 的，挂在 .cockpit 底下的一条都进不去。钉在 test_css_and_cjk_text 的作用域判据上。
-  - 分层不靠投影。boxShadow 系列令牌全为 none，靠 {colors.edge} 线、间距和底色层级分开区块；「抬起」用 inset 描边画，不用外投影。
-  - 浮层是唯一的例外：盖在页面之上的那层允许一条真实外投影，用来压住背景，不用于卡片。
+  - 分层靠明度差、{colors.edge} 边线、微弱纸面阴影与留白，不堆重度投影；浮层用真实投影压住背景。
   - inline style 只许用于**由数据算出来的值**（进度条宽度、判词颜色）；静态样式一律进 class。
   - 写盘按钮点下去，屏幕上必须立刻有东西变（乐观更新 + 失败回滚）；不许用 spinner 或变灰冒充反馈。
   - 关掉 antd 进场动画（motion: false），因为 prefers-reduced-motion 下 antd 会把元素停在 opacity:0 那一帧。
@@ -268,33 +286,21 @@ rules:
   - 每一处「下一步」都要写出可以照敲的命令，且只写一条。
 ---
 
-# 仪表舱 · 总览页设计契约
+# 晴纸工作台 · 总览页设计契约
 
 ## Overview
 
-这一页是**本机跑的求职流水线总览**（`tools/serve.py` 端上 `web/dist`，端口 29029），
-不是公开站点。它的气质是「舱内仪表盘」：深色底、硬边、方章、数字对齐可比。
-使用者是一个人独用、盯着自己的数据做决定，所以密度优先于留白，
-判定结果优先于装饰。核心动作是「盖章 / 判定」，四条取向（零圆角、等宽数字、
-中文优先的字号下限、靠线不靠影）都从这里派生。
+这一页是**本机跑的求职流水线工作台**（`tools/serve.py` 端上 `web/dist`，端口 29029），
+不是公开站点。它的气质是「晴纸工作台」：浅色纸面底为默认（右上角支持一键切换深色并写入本地偏好）、
+克制微圆角、四态方章、等宽数字纵向对齐。桌面端（`> 1024px`）采用左右双栏 Master-Detail 布局——左侧扫描筛选岗位，右侧固定展示详情与「去投递 → 话术 → 记状态」三步行动卡；窄屏退回单栏表格就地展开，兼容全部可达性与触控要求。
 
 ## Colors
 
-`{colors.bay}` 是舱内底，`{colors.panel}` 是面板，`{colors.panel-raised}` 是抬起的面板
-（hover / 选中）。`{colors.edge}` 只作分隔线，`{colors.edge-strong}` 标可交互边界。
-文字三档 `{colors.lit}` / `{colors.dim}` / `{colors.faint}`，对最亮那层底
-`{colors.panel-raised}` 实测 13.58 / 7.35 / 4.98:1。
-语义色四个：`{colors.data}` 青＝读数与「满足」，`{colors.caution}` 琥珀＝待确认，
-`{colors.lock}` 红＝不满足与越界表述，`{colors.faint}` 兼作「跳过」。
-`{colors.data-deep}` 只用作青色边框的暗调；`{colors.lock-deep}` 是红色侧的对称位——
-斜纹方章的印面底色，掺黑比例照 `data-deep` 那一档，不是新色相。
+支持浅色（默认 `:root`）与深色（`[data-theme="dark"]`）两套调色板：`{colors.bay}` 为画布底，`{colors.panel}` 为主卡片面，`{colors.panel-raised}` 为次级底与悬停/选中底。
+浅色下文字三档 `{colors.lit}` / `{colors.dim}` / `{colors.faint}` 对最不利面 `#EBF0F4` 实测 15.46 / 6.60 / 5.02:1；深色下对最亮面 `#1E2834` 实测 13.24 / 7.23 / 5.11:1。
+语义色四个：`{colors.data}` 青＝读数与「满足」，`{colors.caution}` 琥珀＝待确认，`{colors.lock}` 红＝不满足与越界，`{colors.faint}` 兼作「跳过」；另有 `--on-data` / `--on-lock` 保证实心强调按钮与方章印文对比度 >= 5.47:1。
 
-对比度一律按**最亮的那层底**算——在最不利的一层成立，在 bay / panel 上自然更高。
-`tests/test_contrast.py` 把这些数当断言验，注释和色值对不上就红。
-
-frontmatter 里另有一组 `antd-color*` 键，值全是上面语义色的锚点，**不是第十三种颜色**：
-它们记的是 `tokens.ts` 把哪个语义色交给了 antd 的哪个角色，顺带让预览画布的对比度配对
-有名字可匹配。写代码时只用 `var(--bay)` 那一组；`antd-` 前缀就是为了让它一眼不像 CSS 变量。
+`tests/test_contrast.py` 会同时对 `palette`（浅色）与 `darkPalette`（深色）逐项校验，注释与色值对不上即红。
 
 ## Typography
 
@@ -329,29 +335,20 @@ serif  cockpit.css:30 --serif，只给方章的印文用
 
 ## Layout
 
-`.cockpit` 居中，`max-width: 1480px`，两侧留出 `{spacing.gutter}`（`clamp(16px, 2.5vw, 34px)`）。主栏依次显示下一步、投递进度切换、搜索和岗位表。侧栏集中显示五步进度、可复制命令、工具入口和可展开的提醒。
+`.cockpit` 居中，`max-width: 1480px`，两侧留出 `{spacing.gutter}`（`clamp(16px, 2.5vw, 34px)`）。顶部是精简的「下一步」行动条；主工作区（`#positions`）在宽屏（`> 1024px`）分为两栏（`.positions-split`：`minmax(380px, 430px) 1fr`）：左侧 `.list-pane` 集中放进度切换、搜索筛选与紧凑岗位卡片（`.split-item`），右侧 `.detail-pane` 吸顶显示当前选中岗位的完整详情与「1. 链接/PDF → 2. 结论/话术 → 3. 记状态」三步行动区。底部工具与进度区（`#workspace-tools` `.workspace-dock`）收纳五步流水线 `.rail`、工具按钮 `.deskbar` 与折叠提醒，页头提供一键直达锚点。
+
 ## Spacing
 
 组件内距从 `{spacing.xxs}` 到 `{spacing.xxl}` 取；`{spacing.section}` 用于区块之间。
-**观察到的实际用量比这套标度细**：gap 出现过 1/3/5/7/9/11/13 这些奇数档。
-本契约不主张把这些一次性往上取整——密集仪表盘里 1px 的差别是视觉事实，
-重新对齐一遍的收益抵不上抖动。规则只立一条：新写的间距优先用上面已命名的档。
+规则：新写的间距优先用已命名的档。
 
 ## Shapes
 
-只有三档：`{rounded.none}`、`{rounded.xs}`、`{rounded.base}`。
-出现第四个值就是漂移，不是「还有一档」——2026-09-30 那一轮 3px 就是照着这条清的。
-方章的 `::before` 用 `{rounded.base}`，与 antd 侧的 `borderRadius: 2` 同一个数。无 pill。
+四档圆角按语义层级递增：`--r-stamp: 2px`（四态方章）→ `--r-sm: 4px`（状态角标、排序按钮）→ `--r-md: 6px`（按钮、输入框、列表行）→ `--r-lg: 10px`（主工作区面板、详情卡、弹窗），不使用胶囊大圆角。
 
 ## Elevation & Depth
 
-没有外投影。`boxShadow` / `boxShadowSecondary` / `boxShadowTertiary` 全部 `none`，
-`primaryShadow` / `defaultShadow` 也全部 `none`。层次靠三件事：底色层级
-（bay → panel → panel-raised）、`{colors.edge}` 线、以及间距。
-「抬起」用 `inset` box-shadow 描边画（见方章与选中行），不是投影。
-
-**一处例外，也是有意的**：盖在整页之上的浮层留一条真实外投影——那层需要压住背景，
-靠边线和间距分不出「浮在上面」。除浮层之外任何区块都不许加外投影。
+层级主要依靠三档明度（`bay` → `panel` → `panel-raised`）、`{colors.edge}` 边线与轻度 `--panel-shadow` 分离；浮层与弹窗使用 `--shadow-float` 压住背景。
 
 ## Components
 
@@ -446,14 +443,12 @@ Don't：不要在应用代码里写 hex 或 `rgba()`；不要写 `border-radius:
 
 ## Responsive
 
-四个宽度断点：900 / 720 / 620 / 560（`max-width`），集中在 cockpit.css 的一节里，
+四个宽度断点：1024 / 720 / 620 / 560（`max-width`），与 `prefers-reduced-motion` 一起集中在 `cockpit.css` 的一节里，
 由 `BreakpointsStayTogether` 盯住不许散落。媒体查询选择器必须比被覆盖规则多一层特异性
 （`test_media_queries_actually_win`）。
-宽度超过 900px 时，岗位和工具并排。窄屏按阅读顺序先显示岗位，再显示进度和工具，页头提供跳转入口。
+宽度大于 1024px 时（`.positions-split`）呈现左侧岗位卡片列 + 右侧固定详情面板；`<= 1024px` 退回单栏 antd Table 就地展开，保证平板与手机不需横向滚动即可浏览与操作。
 窄屏的塌缩规则原来有 9 条挂在 `.cockpit` 下、进不了面板（含 `.portal-row`、`.cmdbook-row`
-那批），2026-09-30 改到 `body` 作用域后 390px 实测：`.portal-row` 两列、`.cmdbook-row` 一列。
-同一次实测还量到面板内容 2px 的假溢出（313>311）——与 cockpit.css 里那条
-「0.01px 溢出长出两条滚动条」同根源，缩放小数取整造成，没有长出滚动条。
+那批），改到 `body` 作用域后 390px 实测：`.portal-row` 两列、`.cmdbook-row` 一列。
 
 ## Known Gaps
 

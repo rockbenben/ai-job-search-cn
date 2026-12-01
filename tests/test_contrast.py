@@ -48,29 +48,37 @@ def contrast(a: str, b: str) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def palette() -> dict:
-    """`tokens.ts` 的 `palette` → `{名: #hex}`。"""
+def palette(name: str = "palette") -> dict:
+    """`tokens.ts` 的调色板（`palette` 浅色 / `darkPalette` 深色）→ `{名: #hex}`。"""
     src = TOKENS.read_text(encoding="utf-8")
-    body = re.search(r"export const palette\s*=\s*\{(.*?)\n\}", src, re.S)
-    assert body, "tokens.ts 里找不到 palette —— 调色板改名或搬走了"
+    body = re.search(rf"export const {name}\s*=\s*\{{(.*?)\n\}}", src, re.S)
+    assert body, f"tokens.ts 里找不到 {name} —— 调色板改名或搬走了"
     return {m.group(1): m.group(2)
             for m in re.finditer(r"(\w+)\s*:\s*\"(#[0-9A-Fa-f]{6})\"",
                                  body.group(1))}
 
 
-def documented_claims() -> dict:
+def documented_claims(name: str = "palette") -> dict:
     """调色板注释里承诺的比值 → `{名: 数}`。写了 `≈7.5:1` 就按 7.5 验。"""
     src = TOKENS.read_text(encoding="utf-8")
-    body = re.search(r"export const palette\s*=\s*\{(.*?)\n\}", src, re.S)
+    body = re.search(rf"export const {name}\s*=\s*\{{(.*?)\n\}}", src, re.S)
+    assert body, f"tokens.ts 里找不到 {name}"
     return {m.group(1): float(m.group(2))
             for m in re.finditer(
                 r"(\w+)\s*:\s*\"#[0-9A-Fa-f]{6}\"\s*,\s*//[^\n]*?≈\s*([\d.]+)\s*:\s*1",
                 body.group(1))}
 
 
-def lightest_surface(pal: dict) -> str:
-    return max((s for s in SURFACES if s in pal),
-               key=lambda s: relative_luminance(pal[s]))
+#: 特定前景→特定背景的配对（不是铺在三层面底上的正文色）
+PAIRED_BG = {"onData": "data", "onLock": "lockDeep"}
+
+
+def worst_surface(pal: dict) -> str:
+    """浅色主题按最深的那层面算，深色主题按最亮的那层面算——都是对比度最不利的一面。"""
+    is_light = relative_luminance(pal["bay"]) > 0.5
+    choose = min if is_light else max
+    return choose((s for s in SURFACES if s in pal),
+                  key=lambda s: relative_luminance(pal[s]))
 
 
 class DocumentedRatiosAreTrue(unittest.TestCase):
@@ -78,33 +86,45 @@ class DocumentedRatiosAreTrue(unittest.TestCase):
 
     def test_the_palette_documents_at_least_the_three_text_colors(self):
         """承诺没了，这条检查就成了无源之水。"""
-        claims = documented_claims()
-        for name in ("lit", "dim", "faint"):
-            self.assertIn(name, claims,
-                          f"{name} 的注释里不再写对比度了——那这条就没东西可验")
+        for pname in ("palette", "darkPalette"):
+            claims = documented_claims(pname)
+            for name in ("lit", "dim", "faint"):
+                self.assertIn(name, claims,
+                              f"{pname}.{name} 的注释里不再写对比度了——那这条就没东西可验")
 
     def test_every_documented_ratio_holds_on_the_lightest_surface(self):
-        pal, claims = palette(), documented_claims()
-        base = lightest_surface(pal)
         bad = []
-        for name, promised in claims.items():
-            got = contrast(pal[name], pal[base])
-            # ±0.6 的余量：注释写的是约数，但不能差到换一个档位
-            if abs(got - promised) > 0.6:
-                bad.append(f"{name}({pal[name]}) 对 {base}({pal[base]}) "
-                           f"实测 {got:.2f}:1，注释写 ≈{promised}:1")
+        for pname in ("palette", "darkPalette"):
+            pal, claims = palette(pname), documented_claims(pname)
+            base = worst_surface(pal)
+            for name, promised in claims.items():
+                bg_key = PAIRED_BG.get(name, base)
+                got = contrast(pal[name], pal[bg_key])
+                # ±0.6 的余量：注释写的是约数，但不能差到换一个档位
+                if abs(got - promised) > 0.6:
+                    bad.append(f"{pname}.{name}({pal[name]}) 对 {bg_key}({pal[bg_key]}) "
+                               f"实测 {got:.2f}:1，注释写 ≈{promised}:1")
         self.assertEqual(bad, [],
                          "调色板的注释和实际色值对不上了：\n" + "\n".join(bad))
 
     def test_text_colors_clear_the_aa_floor_everywhere(self):
-        """三层底都要过，所以按最亮那层算——在哪一层都成立才叫承诺。"""
-        pal = palette()
-        base = lightest_surface(pal)
-        bad = [f"{n} 只有 {contrast(pal[n], pal[base]):.2f}:1"
-               for n in ("lit", "dim", "faint", "data", "caution", "lock")
-               if n in pal and contrast(pal[n], pal[base]) < AA_TEXT]
+        """浅色与深色三层底都要过，在最不利的那层成立才叫承诺。"""
+        bad = []
+        for pname in ("palette", "darkPalette"):
+            pal = palette(pname)
+            base = worst_surface(pal)
+            for n in ("lit", "dim", "faint", "data", "caution", "lock"):
+                if n in pal:
+                    got = contrast(pal[n], pal[base])
+                    if got < AA_TEXT:
+                        bad.append(f"{pname}.{n} 对 {base} 只有 {got:.2f}:1")
+            for fg, bg in PAIRED_BG.items():
+                if fg in pal and bg in pal:
+                    got = contrast(pal[fg], pal[bg])
+                    if got < AA_TEXT:
+                        bad.append(f"{pname}.{fg} 对 {bg} 只有 {got:.2f}:1")
         self.assertEqual(bad, [],
-                         f"这些字色在最亮的底（{base}）上读不清，AA 要 {AA_TEXT}:1：\n"
+                         f"这些字色在最不利底面上读不清，AA 要 {AA_TEXT}:1：\n"
                          + "\n".join(bad))
 
 
@@ -112,7 +132,7 @@ class TheFocusRingIsVisible(unittest.TestCase):
     """antd 的焦点环走 `colorPrimaryBorder`，暗色算法推出来的值太暗。
 
     我们自己做的元素（`.rail-cell` / 表格行 / `.shelf-restore`）在 cockpit.css
-    里用 `var(--data)` 画环，实测 8.6:1；antd 那半边不接管就是 1.76:1。
+    里用 `var(--data)` 画环；antd 那半边不接管就是 1.76:1。
     只写一半，键盘用户在半个界面里看不见自己在哪。
     """
 
@@ -124,18 +144,20 @@ class TheFocusRingIsVisible(unittest.TestCase):
             "对面板底只有 1.76:1，焦点环等于没有")
 
     def test_the_focus_ring_clears_the_non_text_floor(self):
-        pal = palette()
         src = TOKENS.read_text(encoding="utf-8")
-        m = re.search(r"colorPrimaryBorder\s*:\s*(?:palette\.(\w+)|\"(#[0-9A-Fa-f]{6})\")",
-                      src)
+        m = re.search(
+            r"colorPrimaryBorder\s*:\s*(?:(?:palette|p)\.(\w+)|\"(#[0-9A-Fa-f]{6})\")",
+            src)
         self.assertIsNotNone(m, "colorPrimaryBorder 的取值读不出来")
-        color = pal[m.group(1)] if m.group(1) else m.group(2)
-        base = lightest_surface(pal)
-        got = contrast(color, pal[base])
-        self.assertGreaterEqual(
-            got, AA_NON_TEXT,
-            f"焦点环 {color} 对最亮的底 {base}({pal[base]}) 只有 {got:.2f}:1，"
-            f"WCAG 1.4.11 要 {AA_NON_TEXT}:1")
+        for pname in ("palette", "darkPalette"):
+            pal = palette(pname)
+            color = pal[m.group(1)] if m.group(1) else m.group(2)
+            base = worst_surface(pal)
+            got = contrast(color, pal[base])
+            self.assertGreaterEqual(
+                got, AA_NON_TEXT,
+                f"{pname} 焦点环 {color} 对 {base}({pal[base]}) 只有 {got:.2f}:1，"
+                f"WCAG 1.4.11 要 {AA_NON_TEXT}:1")
 
 
 class TheDetectorCanActuallyFail(unittest.TestCase):

@@ -55,7 +55,9 @@ class ItIsSaidInTheSameBreath(unittest.TestCase):
         #: 也别按字符数切：这一块后来又加了几段长注释（「把这个数变成入口」），
         #: 固定窗口当场把要验的那句话挤到外面，断言在半截文本上求值。
         i = APP.index("{materialsThin && (")
-        return APP[i:APP.index("\n            </div>", i)]
+        m = re.search(r"\n\s+</div>", APP[i:])
+        assert m, "找不到 mat-gap 的闭合 </div>"
+        return APP[i:i + m.start()]
 
     def test_the_note_sits_inside_the_gap_band(self):
         self.assertIn("mat-gap-have", self._band(),

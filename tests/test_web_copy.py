@@ -1213,14 +1213,19 @@ class FilteringCollapsesAnOffscreenSelection(unittest.TestCase):
         self.assertIn('updateSearch(query, value ?? "")', app)
 
     def test_the_scroll_offset_explains_itself(self):
-        """76 是魔数——必须写清它不是在避让 sticky 元素。"""
+        """76 是魔数——必须写清它不是在避让 sticky 元素（桌面分栏的右侧吸顶不走这段滚动）。"""
         src = (ROOT / "web" / "src" / "components" / "Shortlist.tsx").read_text(encoding="utf-8")
         seg = src.split("window.scrollY - 76")[0][-400:]
         self.assertIn("sticky", seg, "没交代这个偏移量是不是在避让吸顶元素")
         css = (ROOT / "web" / "src" / "theme" / "cockpit.css").read_text(encoding="utf-8")
-        self.assertNotIn("position: sticky", css,
-                         "页面出现了 sticky 元素——那个 76px 的余量要重新算，"
-                         "否则被点的行会被吸顶元素挡住")
+        sticky_blocks = [
+            css[max(0, m.start() - 80):m.start()]
+            for m in re.finditer(r"position:\s*sticky", css)
+        ]
+        bad = [b for b in sticky_blocks if ".detail-pane" not in b]
+        self.assertEqual(bad, [],
+                         "表格视图区域出现了非预期的 sticky 元素——"
+                         "否则 76px 的余量要重算，免得把行遮住")
 
 
 class MailtoNeverSilentlyTruncates(unittest.TestCase):

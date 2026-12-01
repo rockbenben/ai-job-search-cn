@@ -1,44 +1,63 @@
 import { theme, type ThemeConfig } from "antd";
 
 /**
- * 仪表舱 · 主题令牌
+ * 晴纸工作台 · 双主题令牌
  *
  * antd 组件只当底座（交互逻辑 + 可达性），视觉全部由这里的 token 与
- * `cockpit.css` 里的 CSS variables 接管。目标是让人看不出这是 antd 默认观感。
+ * `cockpit.css` 里的 CSS variables 接管。默认浅色纸面底、支持一键切换深色。
  *
- * 三条贯穿全局的取向，都是从项目本身读出来的，不是随手选的风格：
+ * 三条贯穿全局的取向：
  *
- * 1. **零圆角**。这个项目的核心动作是「盖章 / 判定」，方形是它的形制语言。
- *    antd 默认 6px 圆角会把方章变成药丸，所以 borderRadius 一路压到 2。
- * 2. **等宽数字**。分数、权重、薪资、年限全是要对齐比较的数，
- *    所以数字统一 tabular-nums，字体栈里 mono 优先。
- * 3. **中文优先的字号下限**。中文字形在同等 px 下比拉丁更吃尺寸，
- *    所以 fontSize 与 fontSizeSM 都压在 antd 默认之上——低于 13 的中文在深底上读不清。
- *    （这里原来抄着一个具体基线值，后来代码改过一轮，注释没跟上，就变成假的了。
- *    实际取值看下面的 `token`，判据看 `tests/test_cjk_never_goes_below_the_floor.py`。）
+ * 1. **克制微圆角**。面板 10px、按钮/输入框 6px、小标 4px，而招牌「四态方章」
+ *    继续守住 2px 硬朗印章形制，区分「内容容器」与「权威判定」。
+ * 2. **等宽数字**。分数、薪资、计数全部 tabular-nums，纵向对齐可比。
+ * 3. **中文优先的字号下限**。汉字最小 12px，正文 15px / 行高 1.7，浅底深底均过 AA。
  */
 
+export type ThemeMode = "light" | "dark";
+
 /**
- * 舱内配色。语义名而非色名，改色时不必改用处。
- *
- * 下面的对比度**一律按最亮的那层底 `panelRaised` 算**——在最不利的一层成立，
- * 在 bay / panel 上自然更高。原来三个数没按同一层算（`lit` 的 15:1 是对 panel，
- * 另两个是对 panelRaised），于是它们承诺的到底是什么，谁也说不清。
- * `tests/test_contrast.py` 把这些数当断言验：注释和色值对不上就红。
+ * 浅色模式调色板（默认）。对比度一律按最不利的那层底 `panelRaised`（#EBF0F4）算，
+ * 这样在纯白 `panel` / 灰白 `bay` 上自然更高。
+ * `tests/test_contrast.py` 把注释里的 ≈ 比值当断言验：注释和色值对不上就红。
  */
 export const palette = {
-  bay: "#0D1218", // 舱内底
-  panel: "#151C25", // 面板
-  panelRaised: "#1C2530", // 抬起的面板（hover / 选中）
-  edge: "#2A3542", // 分隔线
-  edgeStrong: "#374553", // 可交互边框
-  lit: "#EAF1F7", // 主文字 ≈13.6:1
-  dim: "#A8B4C2", // 次要文字 ≈7.4:1
-  faint: "#8494A5", // 弱文字 ≈5.0:1，AA 下限，再暗就读不清
-  data: "#3CCBBF", // 数据青：读数、通过
+  bay: "#F4F6F8", // 画布底（冷灰白）
+  panel: "#FFFFFF", // 主工作面 / 卡片底
+  panelRaised: "#EBF0F4", // 次级区块 / 悬浮 / 选中底（浅色最深面）
+  edge: "#DCE3EA", // 轻分隔线
+  edgeStrong: "#B8C4D0", // 可交互边框
+  lit: "#111827", // 主文字 ≈15.5:1
+  dim: "#475569", // 次要文字 ≈6.6:1
+  faint: "#5A6778", // 弱文字 ≈5.0:1，AA 下限
+  data: "#0F766E", // 深翠青：主强调、读数、满足 ≈4.8:1
+  dataDeep: "#115E59", // 翠青深调：边框与悬停
+  caution: "#A15C07", // 深琥珀：待确认、提醒 ≈4.5:1
+  lock: "#BE123C", // 绛红：不满足、越界 ≈5.5:1
+  lockDeep: "#9F1239", // 绛红深调：斜纹方章印面底色
+  onData: "#FFFFFF", // 强调底上的反白字 ≈5.5:1
+  onLock: "#FFFFFF", // 否决底上的反白字 ≈8.0:1
+} as const;
+
+/**
+ * 深色模式调色板。对比度一律按最亮的那层底 `panelRaised`（#1E2834）算。
+ */
+export const darkPalette = {
+  bay: "#0F141B", // 舱内底
+  panel: "#161E27", // 面板
+  panelRaised: "#1E2834", // 抬起的面板（深色最亮面）
+  edge: "#2A3644", // 分隔线
+  edgeStrong: "#3C4C5E", // 可交互边框
+  lit: "#EDF2F7", // 主文字 ≈13.2:1
+  dim: "#A9B6C4", // 次要文字 ≈7.2:1
+  faint: "#8999AA", // 弱文字 ≈5.1:1，AA 下限
+  data: "#3CCBBF", // 数据青：读数、通过 ≈7.5:1
   dataDeep: "#1E6E68", // 数据青的暗调，用于边框
-  caution: "#E8AC3A", // 琥珀：未知 / 待确认
-  lock: "#E86259", // 红：硬门不通过 / 越界表述
+  caution: "#E8AC3A", // 琥珀：未知 / 待确认 ≈7.4:1
+  lock: "#F06B63", // 红：不满足 / 越界 ≈5.0:1
+  lockDeep: "#8A332E", // 红的暗调：斜纹方章印面底色
+  onData: "#0F141B", // 强调底上的深字 ≈9.2:1
+  onLock: "#EDF2F7", // 否决底上的亮字 ≈7.2:1
 } as const;
 
 const FONT_SANS =
@@ -46,152 +65,137 @@ const FONT_SANS =
 const FONT_MONO =
   '"JetBrains Mono","IBM Plex Mono",ui-monospace,"Cascadia Mono",Consolas,monospace';
 
-export const cockpitTheme: ThemeConfig = {
-  // antd 6 起 CSS variables 主题**默认开启且不可关**（`cssVar` 只剩 prefix/key 两个
-  // 配置项，传 `true` 会 TS2559）。但 `cockpit.css` **不引用** `--ant-*`：那半句
-  // 以前写在这里，也写在 cockpit.css 顶上，两处都是抄来的说法、没有代码支撑，现在
-  // 一起改掉。这一层交给 antd 的颜色就是下面这些 token。
-  // 同时关掉 hash：类名稳定，覆盖选择器才写得出来。
-  hashed: false,
-  algorithm: theme.darkAlgorithm,
-  token: {
-    // **关掉 antd 的进场动画。**
-    //
-    // 实测 2026-08-24（浏览器开着「减少动态效果」）：点开设置那几个 Modal，
-    // 弹窗**根本不出现** —— DOM 里在、标题也对，`opacity` 卡在 0。
-    // antd 的 `ant-zoom-appear` / `ant-fade-appear` 把 `opacity: 0` 写在动画的
-    // **起始状态**里，靠动画跑完才回到 1；而 `cockpit.css` 在
-    // `prefers-reduced-motion` 下把动画整个关掉，元素就永远停在起始那一帧。
-    //
-    // 把时长改成 `0.01ms` 试过，仍然不出现：rc-motion 靠 `animationend`
-    // 摘掉那两个 class，短到那个程度它收不到。**所以从源头关**：
-    // 告诉 antd 不要动画，它就不会先把元素设成透明。
-    // 这一页本来就是静态设计，没有动画可损失。
-    motion: false,
+export function getCockpitTheme(mode: ThemeMode): ThemeConfig {
+  const p = mode === "dark" ? darkPalette : palette;
+  const isDark = mode === "dark";
 
-    colorPrimary: palette.data,
-    colorInfo: palette.data,
-    colorSuccess: palette.data,
-    colorWarning: palette.caution,
-    colorError: palette.lock,
+  return {
+    hashed: false,
+    algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    token: {
+      // 关掉 antd 进场动画，避免 prefers-reduced-motion 下弹窗停在 opacity: 0
+      motion: false,
 
-    colorBgBase: palette.bay,
-    colorTextBase: palette.lit,
-    colorBgContainer: palette.panel,
-    colorBgElevated: palette.panelRaised,
-    colorBgLayout: palette.bay,
-    colorBorder: palette.edge,
-    colorBorderSecondary: palette.edge,
+      colorPrimary: p.data,
+      colorInfo: p.data,
+      colorSuccess: p.data,
+      colorWarning: p.caution,
+      colorError: p.lock,
 
-    colorText: palette.lit,
-    colorTextSecondary: palette.dim,
-    colorTextTertiary: palette.faint,
-    // antd 的 quaternary 默认低到 ~2.5:1，中文在深底上直接糊掉。
-    // 这里拉到与 tertiary 同级，宁可少一层灰阶也不要读不清的字。
-    colorTextQuaternary: palette.faint,
+      colorBgBase: p.bay,
+      colorTextBase: p.lit,
+      colorBgContainer: p.panel,
+      colorBgElevated: p.panelRaised,
+      colorBgLayout: p.bay,
+      colorBorder: p.edge,
+      colorBorderSecondary: p.edge,
 
-    // **焦点环**。antd 所有 :focus-visible 都取这一个 token，暗色算法把它从
-    // colorPrimary 推导成 #204B47——实测画在面板底（#151C25）上只有 1.76:1，
-    // 按钮底（#0D1218）上 1.93:1，而 WCAG 1.4.11 对非文字元素要求 3:1。
-    // 深色底上那圈环基本看不见，键盘操作时不知道自己在哪。
-    // 我们自己做的元素（.rail-cell / 表格行 / .shelf-restore）早就在 cockpit.css
-    // 里用 var(--data) 画环，实测 8.6:1——这里把 antd 那半边拉齐到同一个颜色。
-    colorPrimaryBorder: palette.data,
+      colorText: p.lit,
+      colorTextSecondary: p.dim,
+      colorTextTertiary: p.faint,
+      colorTextQuaternary: p.faint,
 
-    // 方形语言：判定类界面不该有圆角。
-    borderRadius: 2,
-    borderRadiusLG: 2,
-    borderRadiusSM: 2,
-    borderRadiusXS: 1,
+      // 显式钉住焦点环颜色（WCAG 1.4.11 >= 3:1，避免 darkAlgorithm 推导出暗灰绿）
+      colorPrimaryBorder: p.data,
 
-    fontFamily: FONT_SANS,
-    fontFamilyCode: FONT_MONO,
-    fontSize: 15,
-    fontSizeSM: 13,
-    fontSizeLG: 16,
-    fontSizeHeading3: 20,
-    fontSizeHeading4: 16,
-    lineHeight: 1.7,
+      borderRadius: 6,
+      borderRadiusLG: 10,
+      borderRadiusSM: 4,
+      borderRadiusXS: 2,
 
-    controlHeight: 34,
-    controlOutlineWidth: 2,
-    // 去掉 antd 默认的柔和投影——仪表盘要硬边，靠线分层而非靠影。
-    boxShadow: "none",
-    boxShadowSecondary: "none",
-    boxShadowTertiary: "none",
-    wireframe: false,
-    motionDurationMid: "0.12s",
-  },
-  components: {
-    Table: {
-      headerBg: palette.panel,
-      headerColor: palette.faint,
-      headerSplitColor: palette.edge,
-      borderColor: palette.edge,
-      rowHoverBg: palette.panelRaised,
-      rowSelectedBg: palette.panelRaised,
-      rowSelectedHoverBg: palette.panelRaised,
-      cellPaddingBlock: 13,
-      cellPaddingInline: 16,
-      // 表头当作标签栏而不是标题栏
-      headerBorderRadius: 0,
+      fontFamily: FONT_SANS,
+      fontFamilyCode: FONT_MONO,
+      fontSize: 15,
+      fontSizeSM: 13,
+      fontSizeLG: 16,
+      fontSizeHeading3: 20,
+      fontSizeHeading4: 16,
+      lineHeight: 1.7,
+
+      controlHeight: 36,
+      controlOutlineWidth: 2,
+      boxShadow: isDark
+        ? "0 2px 8px rgba(0,0,0,0.32)"
+        : "0 1px 3px rgba(15,23,42,0.06)",
+      boxShadowSecondary: isDark
+        ? "0 10px 28px rgba(0,0,0,0.52)"
+        : "0 10px 28px rgba(15,23,42,0.10)",
+      boxShadowTertiary: "none",
+      wireframe: false,
+      motionDurationMid: "0.12s",
     },
-    Collapse: {
-      headerBg: palette.panel,
-      contentBg: palette.panel,
-      headerPadding: "11px 16px",
-      contentPadding: 0,
-      borderRadiusLG: 0,
+    components: {
+      Table: {
+        headerBg: p.panelRaised,
+        headerColor: p.dim,
+        headerSplitColor: p.edge,
+        borderColor: p.edge,
+        rowHoverBg: p.panelRaised,
+        rowSelectedBg: p.panelRaised,
+        rowSelectedHoverBg: p.panelRaised,
+        cellPaddingBlock: 12,
+        cellPaddingInline: 14,
+        headerBorderRadius: 0,
+      },
+      Collapse: {
+        headerBg: p.panel,
+        contentBg: p.panel,
+        headerPadding: "11px 16px",
+        contentPadding: 0,
+        borderRadiusLG: 10,
+      },
+      Tag: {
+        defaultBg: p.panelRaised,
+        defaultColor: p.dim,
+        borderRadiusSM: 4,
+      },
+      Descriptions: {
+        labelBg: "transparent",
+        titleColor: p.lit,
+        contentColor: p.dim,
+        itemPaddingBottom: 6,
+      },
+      Button: {
+        defaultBg: p.panel,
+        defaultBorderColor: p.edgeStrong,
+        defaultColor: p.lit,
+        primaryColor: p.onData,
+        primaryShadow: "none",
+        defaultShadow: "none",
+        fontWeight: 500,
+      },
+      Tooltip: {
+        colorBgSpotlight: isDark ? p.panelRaised : p.lit,
+        colorTextLightSolid: isDark ? p.lit : p.panel,
+        borderRadius: 6,
+      },
+      Progress: { defaultColor: p.data, remainingColor: p.panelRaised },
+      Divider: { colorSplit: p.edge },
+      Empty: { colorTextDescription: p.faint },
+      Select: {
+        optionSelectedBg: p.panelRaised,
+      },
+      Input: {
+        activeBorderColor: p.data,
+        hoverBorderColor: p.edgeStrong,
+      },
     },
-    Tag: {
-      defaultBg: palette.panelRaised,
-      defaultColor: palette.dim,
-      borderRadiusSM: 2,
-    },
-    Descriptions: {
-      labelBg: "transparent",
-      titleColor: palette.lit,
-      contentColor: palette.dim,
-      itemPaddingBottom: 6,
-    },
-    Button: {
-      defaultBg: "transparent",
-      defaultBorderColor: palette.edgeStrong,
-      defaultColor: palette.dim,
-      primaryShadow: "none",
-      defaultShadow: "none",
-      fontWeight: 500,
-    },
-    Tooltip: {
-      colorBgSpotlight: palette.panelRaised,
-      colorTextLightSolid: palette.lit,
-      borderRadius: 2,
-    },
-    Progress: { defaultColor: palette.data, remainingColor: palette.bay },
-    Divider: { colorSplit: palette.edge },
-    Empty: { colorTextDescription: palette.faint },
-  },
-};
+  };
+}
 
-/** 档位 → 语义色。判词是这个项目的最终输出，颜色跟着判词走。 */
+/** 档位 → 语义 CSS 变量，自动随浅色/深色主题切换。 */
 export type Verdict = "强匹配" | "值得投" | "可以考虑" | "不建议" | "跳过";
 
 export const verdictColor: Record<Verdict, string> = {
-  强匹配: palette.data,
-  值得投: palette.lit,
-  可以考虑: palette.caution,
-  不建议: palette.lock,
-  跳过: palette.faint,
+  强匹配: "var(--data)",
+  值得投: "var(--lit)",
+  可以考虑: "var(--caution)",
+  不建议: "var(--lock)",
+  跳过: "var(--faint)",
 };
 
 /**
- * ConfigProvider 上的组件配置（不属于主题令牌，但同样是「整页统一」的设定，
- * 所以和令牌放在一起，免得日后有人只找到一半）。
- *
- * `button.autoInsertSpace: false` —— antd 默认给**恰好两个汉字**的按钮中间插一个
- * 空格（它管这叫中文排版优化）。实测「挂了」上屏变成「挂 了」，正是本仓库一直在
- * 拦的那类「中文之间被塞进空格」。只是这次插空格的是**组件库**，不是我们的源码，
- * 所以那条扫 JSX 的检查看不见它——`tests/test_web_copy.py` 里另有一条按配置验。
+ * 关掉 antd 默认给恰好两个汉字的按钮中间插空格（避免「挂了」变「挂 了」）。
  */
 export const cockpitComponents = {
   button: { autoInsertSpace: false },

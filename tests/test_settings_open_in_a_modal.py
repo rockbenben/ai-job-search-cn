@@ -330,8 +330,8 @@ class ThePageGotShorter(unittest.TestCase):
 
 
     def test_tools_are_grouped_in_the_sidebar(self):
-        start = APP.index('<aside className="workspace-aside"')
-        end = APP.index("</aside>", start)
+        start = APP.index('<section className="workspace-dock" id="workspace-tools"')
+        end = APP.index("</section>", start)
         self.assertIn(DESKBAR, APP[start:end])
         self.assertIn('href="#workspace-tools"', APP)
 

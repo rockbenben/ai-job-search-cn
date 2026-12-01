@@ -267,7 +267,7 @@ class NothingWasQuietlyDeleted(unittest.TestCase):
 
 
     def test_material_reminders_are_outside_the_job_list(self):
-        start = APP.index('<details className="workspace-side-panel workspace-notices"')
+        start = APP.index('<details className="dock-card workspace-notices"')
         end = APP.index("</details>", start)
         self.assertEqual(APP[start:end].count('className="mat-gap"'), 2)
 
