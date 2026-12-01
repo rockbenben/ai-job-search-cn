@@ -1060,6 +1060,25 @@ def _clean_email_body(s: str) -> str:
     return s.strip()
 
 
+def outreach_fields(head: str, portal: str, via_headhunter=None) -> tuple[str, ...]:
+    """可用于这次投递的正文类型，优先使用话术抬头记录的路径。"""
+    routes = re.findall(r"^[ \t]*-?[ \t]*(?:渠道判定|投递路径)[ \t]*[：:][ \t]*(.*)$",
+                        head.replace("**", ""), re.M)
+    for route in routes:
+        if "无对话方" in route:
+            email = "邮箱" in route or "邮件" in route
+            form = any(word in route for word in ("网申", "表单", "报名", "校招", "考编"))
+            if email != form:
+                return ("emailBody",) if email else ("wangshen",)
+            return ("emailBody", "wangshen")
+        if "有对话方" in route:
+            return ("greeting",)
+    if _cli.has_chat_box(portal, via_headhunter) is True:
+        return ("greeting",)
+    # 旧材料没有标投递路径，站内信、邮箱和网申都可能适用。
+    return ("greeting", "emailBody", "wangshen")
+
+
 def parse_outreach(text: str) -> dict:
     # 冒号全角半角都认——标签是 AI 写的，两种都真实出现过。
     url_m = _cli.LINK_LINE.search(text)

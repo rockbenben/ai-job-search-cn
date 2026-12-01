@@ -31,7 +31,7 @@ from build_dashboard import (NO_REPLY_ALARM,  # noqa: E402
                              find_applications, application_index, match_application, is_parked, job_next_step, match_tracker,
                              is_optional, load_tracker, n_parked, n_processed,
                              n_waiting,
-                             next_step, parse_commands, profile_ready, resolve_score)
+                             next_step, outreach_fields, parse_commands, profile_ready, resolve_score)
 # 别名不是随手起的：这个文件里 `tracker` 是个**局部变量**（台账文件路径），
 # 直接 `import tracker` 会在函数里被它遮住，报的还是 AttributeError 那种绕远的错。
 import tracker as tk  # noqa: E402
@@ -91,6 +91,13 @@ SELLABLE_VERDICTS = _cli.VERDICTS[:3]     # 词表正本在 _cli，切片即子�
 #: 一个把「已经决定要投」和「还没决定要不要投」加在一起的数，读起来像进度，
 #: 其实是把 59 件需要动脑的事说成了 59 次复制粘贴。
 STRONG_VERDICTS = _cli.VERDICTS[:2]       # 同上
+
+
+def evaluation_saved(app) -> bool:
+    if not app or not app.get("evaluation"):
+        return False
+    score, verdict, _ = resolve_score({}, app)
+    return score is not None and 0 <= score <= 100 and verdict in _cli.VERDICTS
 
 
 def is_strong(verdict: str) -> bool:
@@ -3861,7 +3868,7 @@ def main(argv=None, *, show_next_step=True) -> int:
                                     and not e.get("salaryMonths")),
             **({"annual": annual} if annual else {}),
             "evaluated": bool(evaluated),
-            "evaluationSaved": bool((app or {}).get("evaluation") and score is not None and verdict),
+            "evaluationSaved": evaluation_saved(app),
             # **「没做深评」不等于「没读 JD」，这两件事此前被同一枚章代表。**
             #
             # 短名单那枚章的判据是 `!evaluated`，而它的字面与悬浮提示写的是
@@ -3988,6 +3995,8 @@ def main(argv=None, *, show_next_step=True) -> int:
             # 而邮件正文与网申自评是要**整段复制去投**的东西，截一刀就等于交一份
             # 断掉的材料——而且断在哪里用户看不出来。宁可 data.json 大一点。
             o = app.get("outreach") or {}
+            job["outreachFields"] = outreach_fields(
+                o.get("head") or "", job["channel"], job["viaHeadhunter"])
             # **四段都过 `plain()`。** `AGENTS.md`「给用户看的措辞」那条：
             # 凡是从文件正文流向界面的字段，显示层都要先剥掉 `**` 和反引号。
             #

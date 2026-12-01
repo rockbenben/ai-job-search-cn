@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import auto_progress
+from build_dashboard import outreach_fields, parse_evaluation, resolve_score
+from export_web_data import evaluation_saved
 import jd_store
 import score
 import scoring
@@ -71,6 +73,36 @@ class LogicOptimizationTests(unittest.TestCase):
         jobs = [{"id": "a", "verdict": "值得投", "applied": True},
                 {"id": "b", "verdict": "值得投", "prefTags": ["agency"]}]
         self.assertEqual(auto_progress.progress(jobs, 2, {"agency": False})["eligible"], 0)
+
+    def test_draft_evaluation_cannot_borrow_the_preliminary_rating(self):
+        preliminary = {"rank_score": 82, "rank_verdict": "粗筛：值得投"}
+        for draft in ("# 深评草稿", "综合得分：82/100", "## 结论：值得投",
+                      "综合得分：182/100\n## 结论：值得投"):
+            with self.subTest(draft=draft):
+                app = {"evaluation": parse_evaluation(draft)}
+                self.assertFalse(evaluation_saved(app))
+        app = {"evaluation": parse_evaluation("# 深评草稿")}
+        self.assertEqual(resolve_score(preliminary, app)[:2], (82, "粗筛：值得投"))
+        app["evaluation"] = parse_evaluation("综合得分：78/100\n## 结论：值得投")
+        self.assertTrue(evaluation_saved(app))
+
+    def test_materials_match_the_application_route(self):
+        base = {"id": "a", "verdict": "值得投", "evaluationSaved": True}
+        cases = [
+            ("", "BOSS 直聘", "emailBody", "greeting"),
+            ("- 渠道判定：**有对话方 · 站内信**", "猎聘", "wangshen", "greeting"),
+            ("- 投递路径：公共邮箱（无对话方）", "BOSS 直聘", "wangshen", "emailBody"),
+            ("- 投递路径：校招报名系统（无对话方）", "", "emailBody", "wangshen"),
+        ]
+        for head, portal, wrong, right in cases:
+            with self.subTest(head=head, portal=portal):
+                job = dict(base, channel=portal, materials={wrong: "旧话术"})
+                if head:
+                    job["outreachFields"] = outreach_fields(head, portal)
+                self.assertEqual(auto_progress.progress([job])["pending"], ["a"])
+                self.assertFalse(auto_progress.progress([job], 1)["complete"])
+                job["materials"][right] = "本次投递话术"
+                self.assertTrue(auto_progress.progress([job], 1)["complete"])
 
     def test_auto_picks_up_partial_materials_and_reopens_search_after_a_failed_job(self):
         strong = {"verdict": "值得投", "evaluated": True, "evaluationSaved": True}

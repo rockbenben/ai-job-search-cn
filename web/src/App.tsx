@@ -5,7 +5,7 @@ import { HrAnswers } from "./components/HrAnswers";
 import { CommandBook } from "./components/CommandBook";
 import { BaseResume } from "./components/BaseResume";
 import { ResumeRead } from "./components/ResumeRead";
-import { JobReadout } from "./components/JobReadout";
+import { JobReadout, JobStatusProvider } from "./components/JobReadout";
 import { App as AntApp, Button, Collapse, Input, Select, ConfigProvider, Modal } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import { cockpitComponents, getCockpitTheme, type ThemeMode } from "./theme/tokens";
@@ -568,6 +568,7 @@ export default function App() {
   return (
     <ConfigProvider theme={cockpitTheme} locale={zhCN} button={cockpitComponents.button}>
       <AntApp>
+        <JobStatusProvider key={activeUser}>
         <CodeToolProvider initialTool={snap.detectedTool}>
           <div className="cockpit">
             <header className="mast">
@@ -1214,6 +1215,7 @@ export default function App() {
             </p>
           </div>
         </CodeToolProvider>
+        </JobStatusProvider>
       </AntApp>
     </ConfigProvider>
   );

@@ -5777,7 +5777,7 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
         if _cli.decided_status(entry, decisions.get(key)) != "new":
             continue
         portal = entry.get("portal")
-        body = details.get(jd_store.key_for(entry.get("url") or "", entry.get("title") or ""))
+        body = jd_store.detail_for(details, entry)
         if jd_store.has_body(body):
             cached[portal or "渠道未记"] += 1
         elif portal:

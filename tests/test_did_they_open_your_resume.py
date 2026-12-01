@@ -141,7 +141,7 @@ class ThePanelCanRecordIt(unittest.TestCase):
 
     def test_the_buttons_are_on_applied_jobs_only(self):
         i = JR.index('className="act-group act-viewed"')
-        self.assertIn("job.applied && hasServer() && !marked", JR[max(0, i - 300):i])
+        self.assertIn("job.applied && hasServer() && canAct", JR[max(0, i - 300):i])
 
     def test_the_buttons_are_a_toggle(self):
         """再点一下要能撤销 —— 标错了没有退路，用户就不敢标第一下。"""

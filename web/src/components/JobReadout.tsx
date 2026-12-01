@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useContext, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { Cmd, CopyButton, CopyIcon } from "./Cmd";
 import { App as AntApp, Button } from "antd";
 // 「这道门算不算还没查到」只有一份实现，别在这里另写（`GateStamp` 是它的家）。
@@ -128,6 +128,35 @@ const ADVISES_AGAINST = /^[*_ \-—·]*(不投|别投|不建议投|不要投)/;
 
 const PRIMARY_STEP_VALUES = new Set(["applied", "interview", "offer", "hired"]);
 
+type Marked = {
+  prev: string | null;
+  label: string;
+  then: string;
+  value: string;
+  pending?: boolean;
+  version?: string;
+};
+
+type JobStatus = {
+  marked: Marked | null;
+  reason: string;
+  busy: string;
+  statusErr: string;
+};
+
+const EMPTY_STATUS: JobStatus = { marked: null, reason: "", busy: "", statusErr: "" };
+type StatusByJob = Record<string, JobStatus>;
+const JobStatusContext = createContext<{
+  statuses: StatusByJob;
+  setStatuses: Dispatch<SetStateAction<StatusByJob>>;
+} | null>(null);
+
+export function JobStatusProvider({ children }: { children: ReactNode }) {
+  // 宽屏切岗会卸载详情，撤销所需的版本和拒绝原因要留到用户点回该岗。
+  const [statuses, setStatuses] = useState<StatusByJob>({});
+  return <JobStatusContext.Provider value={{ statuses, setStatuses }}>{children}</JobStatusContext.Provider>;
+}
+
 function ReadoutBody({
   job,
   onExclude,
@@ -137,15 +166,20 @@ function ReadoutBody({
   baseResumePdf,
   baseResumePdfStale,
 }: JobReadoutActionProps) {
-  const [marked, setMarked] = useState<
-    { prev: string | null; label: string; then: string; value: string;
-      pending?: boolean; version?: string } | null
-  >(null);
-  const [reason, setReason] = useState("");
-  const [reasonSaved, setReasonSaved] = useState(false);
-  const [busy, setBusy] = useState("");
-  const [statusErr, setStatusErr] = useState("");
+  const statusStore = useContext(JobStatusContext);
+  if (!statusStore) throw new Error("JobStatusProvider is required");
+  const { statuses, setStatuses } = statusStore;
+  const { marked, reason, busy, statusErr } = statuses[job.id] ?? EMPTY_STATUS;
+  const setStatus = (update: Partial<JobStatus> | ((current: JobStatus) => Partial<JobStatus>)) =>
+    setStatuses((all) => {
+      const current = all[job.id] ?? EMPTY_STATUS;
+      return { ...all, [job.id]: { ...current, ...(typeof update === "function" ? update(current) : update) } };
+    });
+  const setMarked = (update: SetStateAction<Marked | null>) =>
+    setStatus(({ marked: current }) => ({ marked: typeof update === "function" ? update(current) : update }));
+  const setStatusErr = (statusErr: string) => setStatus({ statusErr });
   const steps = hasServer() ? job.nextStatuses ?? [] : [];
+  const canAct = !busy && (!marked || (!marked.pending && job.applied?.status === marked.value));
   const { message } = AntApp.useApp();
 
   async function mark(value: string, label: string) {
@@ -154,8 +188,9 @@ function ReadoutBody({
     onChanged?.(true, "now");
     try {
       const r = await postStatus(job.id, value);
-      setMarked((m) => (m && m.value === value
-        ? { ...m, prev: r.prev, then: r.then, version: r.version, pending: false } : m));
+      setStatus(({ marked: current }) => current?.value === value
+        ? { marked: { ...current, prev: r.prev, then: r.then, version: r.version, pending: false }, reason: "" }
+        : {});
       onChanged?.(true, "settled");
       if (value === "applied") {
         const key = `status-${job.id}`;
@@ -177,7 +212,7 @@ function ReadoutBody({
       }
     } catch (e) {
       const why = (e as Error).message || "没写进去";
-      setMarked(null);
+      setMarked(marked);
       setStatusErr(why);
       message.error({
         key: `status-${job.id}`,
@@ -190,39 +225,33 @@ function ReadoutBody({
   }
 
   async function saveReason(value: string) {
-    setBusy("reason");
-    setStatusErr("");
-    const prevReason = reason;
-    const prevSaved = reasonSaved;
-    setReason(reasons.find((r) => r.value === value)?.label || value);
-    setReasonSaved(true);
+    if (!marked || marked.pending || busy) return;
+    setStatus({ busy: "reason", statusErr: "", reason: reasons.find((r) => r.value === value)?.label || value });
     try {
       const result = await postStatus(job.id, "rejected", value);
       setMarked((current) => current ? { ...current, version: result.version } : current);
       onChanged?.();
     } catch (e) {
-      setReason(prevReason);
-      setReasonSaved(prevSaved);
-      setStatusErr((e as Error).message || "没写进去");
+      setStatus({ reason, statusErr: (e as Error).message || "没写进去" });
     } finally {
-      setBusy("");
+      setStatus({ busy: "" });
     }
   }
 
   async function undo() {
     if (!marked || marked.pending) return;
-    setBusy("undo");
-    setStatusErr("");
+    if (busy) return;
     const snapshot = marked;
-    setMarked(null);
+    setStatus({ busy: "undo", statusErr: "", marked: null });
     try {
       await postStatusUndo(job.id, snapshot.prev, snapshot.version);
+      setStatus({ reason: "" });
       onChanged?.();
     } catch (e) {
       setMarked(snapshot);
       setStatusErr((e as Error).message || "撤不掉");
     } finally {
-      setBusy("");
+      setStatus({ busy: "" });
     }
   }
 
@@ -233,6 +262,7 @@ function ReadoutBody({
     });
     try {
       await postStatusUndo(job.id, prev, version);
+      setStatus(({ marked: current }) => current?.version === version ? { marked: null, reason: "" } : {});
       onChanged?.();
       message.success({
         key, className: "cockpit-flash", content: "已撤销", duration: 2,
@@ -478,7 +508,7 @@ function ReadoutBody({
         {/* Step 3: 记状态与移出名单 */}
         {(steps.length > 0 || (job.applied && hasServer()) || onExclude || onExpire || marked || statusErr) && (
           <div className="act-decision">
-            {steps.length > 0 && !marked && (
+            {steps.length > 0 && canAct && (
               <span className="act-group act-advance">
                 {steps.map((s) => (
                   <Button
@@ -492,7 +522,7 @@ function ReadoutBody({
                 ))}
               </span>
             )}
-            {job.applied && hasServer() && !marked && (
+            {job.applied && hasServer() && canAct && (
               <span className="act-group act-viewed">
                 <span className="act-viewed-q">对方点开简历了吗</span>
                 {([[true, "点开了"], [false, "还没点开"]] as const).map(
@@ -511,7 +541,7 @@ function ReadoutBody({
                   ))}
               </span>
             )}
-            {(onExclude || onExpire) && !marked && job.nextStep && (
+            {(onExclude || onExpire) && canAct && job.nextStep && (
               <span className="act-group act-remove">
                 <span className="act-sep" aria-hidden />
                 {onExclude && (
@@ -543,19 +573,19 @@ function ReadoutBody({
                 )}
               </span>
             )}
-            {marked && marked.value === "rejected" && reasons.length > 0 && (
+            {marked && marked.value === "rejected" && !marked.pending && reasons.length > 0 && (
               <div className="why-row">
                 <span className="why-k">
-                  {reasonSaved ? "记下了" : "知道原因的话点一下（可以不填）"}
+                  {reason ? "记下了" : "知道原因的话点一下（可以不填）"}
                 </span>
-                {!reasonSaved && reasons.map((r) => (
+                {!reason && reasons.map((r) => (
                   <button type="button" key={r.value} className="why-chip"
                           disabled={Boolean(busy)}
                           onClick={() => saveReason(r.value)}>
                     {r.label}
                   </button>
                 ))}
-                {reasonSaved && <b>{reason}</b>}
+                {reason && <b>{reason}</b>}
               </div>
             )}
             {statusErr && (

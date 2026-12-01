@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import _cli
-from build_dashboard import is_parked
+from build_dashboard import is_parked, outreach_fields
 from export_web_data import is_strong
 from query_yield import norm
 
@@ -22,9 +22,10 @@ def progress(jobs, target=None, prefs=None, *, deferred=()):
     deferred = set(deferred)
     for job in eligible:
         materials = job.get("materials") or {}
+        fields = job.get("outreachFields") or outreach_fields(
+            "", job.get("channel") or "", job.get("viaHeadhunter"))
         if (job.get("evaluationSaved") and not job.get("restale") and not job.get("blocked")
-                and any((materials.get(field) or "").strip()
-                        for field in ("greeting", "emailBody", "wangshen"))):
+                and any((materials.get(field) or "").strip() for field in fields)):
             ready += 1
         elif job["id"] in deferred:
             postponed.append(job["id"])

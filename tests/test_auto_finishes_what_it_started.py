@@ -92,8 +92,10 @@ class TheQueueCheckFires(unittest.TestCase):
                {"round_id": "r", "portal": "boss-browser", "outcome": "captcha"}]
         seen = self._seen("boss-browser")
         details = ap.jd_store.DetailIndex()
-        for key in ("u0", "u1"):
-            details.add(dict(seen[key], description="负责产品需求调研与版本规划。" * 8))
+        seen["u0"]["title"] = "产品经理"
+        body = "负责产品需求调研与版本规划。" * 8
+        details.add({"url": seen["u0"]["url"], "description": body})
+        details.add(dict(seen["u1"], description=body))
         decisions = {"u1": {"decision": "skipped"}}
         with (patch.object(ap, "_query_log", return_value=log),
               patch.object(ap._cli, "load_user_state", return_value=decisions),

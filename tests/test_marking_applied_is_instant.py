@@ -107,7 +107,7 @@ class TheRowLeavesImmediately(unittest.TestCase):
         i_await = body.index("await postStatus")
         self.assertLess(i_set, i_await,
                         "setMarked 还在 await 后面——界面又要等网络了")
-        self.assertIn("setMarked(null)", body, "失败时没回滚")
+        self.assertIn("setMarked(marked)", body, "失败时没恢复上一次操作")
 
     def test_the_row_and_the_advance_are_triggered_before_the_write(self):
         """**第四层**：让行走、让下一条打开的那个**触发**也不许等写盘。
