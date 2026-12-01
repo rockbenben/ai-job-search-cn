@@ -86,6 +86,23 @@ class TheQueueCheckFires(unittest.TestCase):
             log.append({"round_id": "round", "portal": "boss-browser", "outcome": "ok"})
             self.assertIn("boss-browser 3 个", ap.check_queue_left_on_a_live_channel(seen, {})[0][2])
 
+    def test_cached_body_keeps_a_job_rateable_during_verification(self):
+        day = ap._dt.date.today().isoformat()
+        log = [{"round_id": "r", "date": day, "expected": ["BOSS"]},
+               {"round_id": "r", "portal": "boss-browser", "outcome": "captcha"}]
+        seen = self._seen("boss-browser")
+        details = ap.jd_store.DetailIndex()
+        for key in ("u0", "u1"):
+            details.add(dict(seen[key], description="负责产品需求调研与版本规划。" * 8))
+        decisions = {"u1": {"decision": "skipped"}}
+        with (patch.object(ap, "_query_log", return_value=log),
+              patch.object(ap._cli, "load_user_state", return_value=decisions),
+              patch.object(pb, "load", return_value={}),
+              patch.object(ap, "_SELECTED_USER") as selected):
+            selected.get.return_value = "fixture"
+            rows = ap.check_queue_left_on_a_live_channel(seen, details)
+        self.assertIn("boss-browser 1 个", rows[0][2])
+
 
 class TheDuplicateVerdictCheckFires(unittest.TestCase):
     """判据是 **JD 正文**，不是标题。第一版按标题分组，一轮误报 49 组 ——

@@ -468,7 +468,7 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
     def test_target_is_checked_before_the_refill_branch(self):
         lines = self._loop_block()
         tgt = next((i for i, l in enumerate(lines)
-                    if "--target" in l and "跳出" in l), None)
+                    if "stop_search 为真" in l and "进入出材料阶段" in l), None)
         refill = next((i for i, l in enumerate(lines) if "允许补货" in l), None)
         self.assertIsNotNone(tgt, "循环里找不到 --target 的跳出判据了")
         self.assertIsNotNone(refill, "循环里找不到补货那一支了")
@@ -476,6 +476,14 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
             tgt, refill,
             "`--target` 的判据排在补货之后 —— 而 rank 会评到排空、补货那一支以"
             "「回到 1」收尾，所以它永远够不着：`--target 20` 攒够了照样继续抓")
+
+    def test_auto_owns_both_handoffs_and_checks_the_final_round(self):
+        lines = "\n".join(self._loop_block())
+        self.assertIn("/job-scrape --no-rank", lines)
+        self.assertIn("/job-rank --auto --no-apply", lines)
+        self.assertIn("先完成当前轮的评分，再跳出循环", lines)
+        rank = RANK.read_text(encoding="utf-8")
+        self.assertIn("收到 `--no-apply` 时，写回、刷新总览和报告照常完成", rank)
 
     def test_the_stop_table_still_lists_target(self):
         """停手条件表里那一行也要在 —— 两处说的是同一件事，缺一处就又对不上。"""

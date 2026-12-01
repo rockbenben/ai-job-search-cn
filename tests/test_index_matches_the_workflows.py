@@ -65,8 +65,7 @@ INTERNAL = {
     # `--browser-scrape` 2026-08-19 退役：抓哪几家改成只看面板勾选，它成了默认行为。
     # 正文里只剩「仍然收，但给不给都一样」这句兼容说明，不再是一个开关，所以不进豁免名单
     # ——留着它 test_exemptions_are_not_stale 会为一个已经不存在的开关放行。
-    "job-auto": {"--top": "不是 auto 自己的开关——它转调 /job-apply 时按 --target 传，"
-                          "用户要限量该写 /job-auto --target N",
+    "job-auto": {
                  # 下面四个是 `prescreen.py` 的命令行参数，2026-08-13 起在 job-auto.md
                  # 里列成一张「从哪读」的表——**它们不是 `/job-auto` 的开关**，
                  # 用户永远不会敲 `/job-auto --edu-floor`，是 auto 内部转传给

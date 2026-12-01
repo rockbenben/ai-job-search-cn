@@ -220,6 +220,7 @@ def main(argv=None) -> int:
     ap.add_argument("--portal", metavar="渠道", help="内部渠道键（如 liepin-search）")
     ap.add_argument("--start-round", action="store_true", help="登记一轮抓取并打印轮次 ID")
     ap.add_argument("--round-id", metavar="轮次ID", help="把本次查询关联到已登记的一轮")
+    ap.add_argument("--page", type=int, help="本次查询的页码，翻页时填写")
     ap.add_argument("--outcome", choices=ATTEMPT_OUTCOMES,
                     help="记录未取得结果的原因，不读候选文件")
     ap.add_argument("--expected", nargs="*", choices=PORTALS,
@@ -234,8 +235,11 @@ def main(argv=None) -> int:
     # argparse 拦下（报「缺 --input」），那个不存在的用户**根本没被校验**——
     # 而「读不到数据 → 当成还没开始 → 导出一份空面板」正是
     # `test_cli_contract` 钉的那件事。先认用户，再问输入。
-    if args.start_round and any((args.input, args.portal, args.query, args.round_id, args.outcome)):
+    if args.start_round and any((args.input, args.portal, args.query, args.round_id, args.outcome,
+                                 args.page is not None)):
         ap.error("--start-round 不接受查询结果或渠道参数")
+    if args.page is not None and (args.page <= 0 or not args.round_id):
+        ap.error("--page 需要正整数页码和 --round-id")
     if args.expected is not None and not args.start_round:
         ap.error("--expected 需要 --start-round")
     if args.round_id and args.portal not in PORTAL_ALIAS:
@@ -276,10 +280,13 @@ def main(argv=None) -> int:
         if not args.apply:
             print(_cli.DRY_RUN_NOTE)
             return 0
-        data.setdefault("query_log", []).append({
+        record = {
             "round_id": args.round_id, "date": today, "portal": args.portal,
             "query": args.query or "", "outcome": args.outcome,
-        })
+        }
+        if args.page is not None:
+            record["page"] = args.page
+        data.setdefault("query_log", []).append(record)
         _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1), expect=stamp)
         print("已记录渠道结果")
         return 0
@@ -331,6 +338,8 @@ def main(argv=None) -> int:
         entry["date"] = date
         entry["first_seen"] = today
         entry["status"] = "new"
+        if args.round_id:
+            entry["scrape_round_id"] = args.round_id
         if args.query:
             entry["found_by"] = args.query
         elif row.get("found_by"):
@@ -358,6 +367,8 @@ def main(argv=None) -> int:
                   "date": today, "rows": len(rows), "new": len(added)}
         if args.round_id:
             record.update(round_id=args.round_id, outcome="ok")
+        if args.page is not None:
+            record["page"] = args.page
         ql.append(record)
 
     print(f"候选 {len(rows)} 条 · 新增 {len(added)} · "

@@ -3861,6 +3861,7 @@ def main(argv=None, *, show_next_step=True) -> int:
                                     and not e.get("salaryMonths")),
             **({"annual": annual} if annual else {}),
             "evaluated": bool(evaluated),
+            "evaluationSaved": bool((app or {}).get("evaluation") and score is not None and verdict),
             # **「没做深评」不等于「没读 JD」，这两件事此前被同一枚章代表。**
             #
             # 短名单那枚章的判据是 `!evaluated`，而它的字面与悬浮提示写的是

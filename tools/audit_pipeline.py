@@ -5766,12 +5766,23 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
     except Exception:
         return []
 
-    left = _c.Counter(e.get("portal") for e in seen.values()
-                      if e.get("status") == "new")
-    if not left:
-        return []
     user = (_SELECTED_USER.get() or _cli.read_active_user()[0])
     if not user:
+        return []
+    path = _cli.store_dir(user, ROOT) / "seen_jobs.json"
+    decisions = _cli.load_user_state(path)
+    left = _c.Counter()
+    cached = _c.Counter()
+    for key, entry in seen.items():
+        if _cli.decided_status(entry, decisions.get(key)) != "new":
+            continue
+        portal = entry.get("portal")
+        body = details.get(jd_store.key_for(entry.get("url") or "", entry.get("title") or ""))
+        if jd_store.has_body(body):
+            cached[portal or "渠道未记"] += 1
+        elif portal:
+            left[portal] += 1
+    if not (left or cached):
         return []
     try:
         data = _pb.load(user)
@@ -5785,7 +5796,7 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
         _, outcomes = _round_coverage(log, recent)
         waiting = {(_LANES[lane], _pb.lane_of(lane)) for lane, state in outcomes.items()
                    if state in _ATTEMPT_STATUS}
-    live = []
+    live = cached.copy()
     for portal, n in left.items():
         if not portal:
             continue
@@ -5796,17 +5807,15 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
         except Exception:
             continue
         if not st.get("blocked"):
-            live.append((portal, n))
+            live[portal] += n
     if not live:
         return []
-    live.sort(key=lambda x: -x[1])
-    tot = sum(n for _, n in live)
-    rows = "、".join(f"{p} {n} 个" for p, n in live)
+    tot = sum(live.values())
+    rows = "、".join(f"{p} {n} 个" for p, n in live.most_common())
     return [("error", "还有待评的岗，而它的渠道并没有停",
-             f"{tot} 个岗还没评，而它们的渠道是通的（{rows}）。"
+             f"{tot} 个岗还没评，但已有职位正文或可继续取正文（{rows}）。"
              f"`job-auto` 的循环里没有「队列非空」这个出口 —— "
-             f"已经记录渠道阻塞的待评岗位不计在内。"
-             f"渠道通着还剩着，说明这一轮没跑完。评完：/job-rank")]
+             f"渠道阻塞只影响缺正文的岗位。继续评完：/job-rank")]
 
 
 def check_flag_fields_carry_a_sentence(seen, details) -> list:

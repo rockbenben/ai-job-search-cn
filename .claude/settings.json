@@ -14,6 +14,7 @@
       "Bash(python tools/applied_jds.py:*)",
       "Bash(python tools/archive.py:*)",
       "Bash(python tools/audit_pipeline.py:*)",
+      "Bash(python tools/auto_progress.py:*)",
       "Bash(python tools/check_outreach.py:*)",
       "Bash(python tools/doctor.py:*)",
       "Bash(python tools/export_web_data.py:*)",

@@ -599,6 +599,7 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/applied_jds.py
   python tools/archive.py
   python tools/audit_pipeline.py
+  python tools/auto_progress.py
   python tools/check_outreach.py
   python tools/doctor.py
   python tools/export_web_data.py
@@ -649,9 +650,8 @@ CLI 直接起不来（装了 Bun 的话可以改用 `bun run …` 绕过）。�
 ### 跑 `/job-auto` 时它反复问「要不要跑 `python tools/…`」
 
 **那是预期行为，不是坏了。** 共享清单由 `tools/gen_entries.py` 按各工作流实际要跑的命令
-派生（当前 34 条：23 个 `python tools/*.py` 前缀、typst、node 与 bun 跑 CLI、`pdftotext`、
-`agent-browser`、技能入口与读写网页那几项）。仍有个别没进清单
-（如 `python tools/auto_progress.py`），所以第一次跑可能被问上一两次 ——
+派生，涵盖工作流脚本、Typst、招聘渠道命令和浏览器等工具。超出共享清单的操作
+仍可能需要授权 ——
 它承诺的「中途不用你盯着」说的是**不用你做判断**，不是「不会向你要授权」。
 
 三种做法，选一个：

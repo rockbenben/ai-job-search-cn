@@ -149,8 +149,8 @@ class TheMaterialsQuestionIsAnsweredByTheSnapshot(unittest.TestCase):
                       "「别自己再筛一遍」这条没了，auto 那边的指针就悬空了")
 
     def test_auto_forbids_hand_rolling_it(self):
-        self.assertIn("别先自己判断", AUTO, "auto 没禁止自己算「还有没有活」")
-        self.assertIn("空集就是没活", AUTO, "没写清空集是结论，不是要再验证的猜测")
+        self.assertIn("材料队列以 `auto_progress.py` 的 `pending` 为准", AUTO)
+        self.assertIn("无目标时处理所有 pending", AUTO)
 
     def test_auto_records_why_company_names_are_the_wrong_key(self):
         """不写清错在哪个键，下一个人还会拿公司名去匹配。"""

@@ -1,4 +1,4 @@
-"""计算自动流程目标进度。每次从当前总览重新计算，可在中断后恢复。"""
+"""核对自动流程的补货轮次和材料进度。"""
 import argparse
 import json
 from pathlib import Path
@@ -6,42 +6,135 @@ from pathlib import Path
 import _cli
 from build_dashboard import is_parked
 from export_web_data import is_strong
+from query_yield import norm
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def progress(jobs, target, prefs=None):
+def progress(jobs, target=None, prefs=None, *, deferred=()):
     prefs = prefs or {}
     eligible = [j for j in jobs if not is_parked(j) and not j.get("applied")
                 and is_strong(j.get("verdict") or "")
                 and not any(prefs.get(tag) is False for tag in j.get("prefTags") or [])]
-    # 只有评估和开场白均已落盘才算交付，深评降档后自然退出目标集合。
-    ready = [j for j in eligible if j.get("evaluated")
-             and any(((j.get("materials") or {}).get(field) or "").strip()
-                     for field in ("greeting", "emailBody", "wangshen"))]
-    remaining = max(0, target - len(ready))
-    return {"target": target, "ready": len(ready), "eligible": len(eligible),
-            "remaining": remaining, "stop_search": len(eligible) >= target,
-            "complete": remaining == 0,
-            "pending": [j["id"] for j in eligible if j not in ready]}
+    ready = 0
+    pending = []
+    postponed = []
+    deferred = set(deferred)
+    for job in eligible:
+        materials = job.get("materials") or {}
+        if (job.get("evaluationSaved") and not job.get("restale") and not job.get("blocked")
+                and any((materials.get(field) or "").strip()
+                        for field in ("greeting", "emailBody", "wangshen"))):
+            ready += 1
+        elif job["id"] in deferred:
+            postponed.append(job["id"])
+        else:
+            pending.append(job["id"])
+    available = ready + len(pending)
+    remaining = max(0, target - ready) if target is not None else None
+    return {"target": target, "ready": ready, "eligible": available, "ranked": len(eligible),
+            "remaining": remaining, "stop_search": target is not None and available >= target,
+            "complete": remaining == 0 if target is not None else not (pending or postponed),
+            "pending": pending, "deferred": postponed}
+
+
+def round_progress(log, seen, round_ids, decisions=None):
+    """用本次运行传入的轮次 ID 区分零产出、未抓完和未评完。"""
+    rounds = {}
+    attempts = {}
+    for event in log:
+        if not isinstance(event, dict) or event.get("round_id") not in round_ids:
+            continue
+        rid = event["round_id"]
+        if isinstance(event.get("expected"), list):
+            rounds[rid] = {"id": rid, "expected": sorted(set(event["expected"])),
+                           "new": 0, "strong": 0, "unrated": 0}
+            attempts[rid] = {}
+        elif rid in rounds:
+            site = norm(event.get("portal"))
+            if site not in rounds[rid]["expected"]:
+                continue
+            query = event.get("query") or ""
+            page = event.get("page")
+            new = event.get("new")
+            ok = event.get("outcome", "ok") == "ok" and type(new) is int and new >= 0
+            if ok:
+                # 同平台换渠道成功也算恢复。无关键词的失败属于登录等前置检查。
+                attempts[rid].pop((site, "", None), None)
+                rounds[rid]["new"] += new
+            attempts[rid][site, query, page] = ok
+
+    decisions = decisions or {}
+    attributed = dict.fromkeys(rounds, 0)
+    for key, entry in seen.items():
+        if not isinstance(entry, dict):
+            continue
+        rid = entry.get("scrape_round_id")
+        if rid not in rounds:
+            continue
+        attributed[rid] += 1
+        status = _cli.decided_status(entry, decisions.get(key))
+        verdict = _cli.strip_triage(entry.get("rank_verdict"))
+        if status == "ranked" and (verdict in _cli.VERDICTS or verdict.startswith(_cli.GATE_FAIL_PREFIXES)):
+            rounds[rid]["strong"] += is_strong(verdict)
+        elif status not in ("skipped", "expired"):
+            rounds[rid]["unrated"] += 1
+
+    for rid, row in rounds.items():
+        successful = {site for (site, _, _), ok in attempts[rid].items() if ok}
+        failed = {site for (site, _, _), ok in attempts[rid].items() if not ok}
+        row["incomplete"] = sorted((set(row["expected"]) - successful) | failed)
+        row["searched"] = bool(row["expected"]) and not row["incomplete"]
+        # 旧轮次记录了数量，但岗位可能没有轮次标记，不能据此认定已评完。
+        row["unrated"] += max(0, row["new"] - attributed[rid])
+
+    requested = list(dict.fromkeys(round_ids))
+    missing = [rid for rid in requested if rid not in rounds]
+    latest = requested[-2:]
+    comparable = (not missing and len(latest) == 2
+                  and all(rounds[rid]["searched"] for rid in latest)
+                  and rounds[latest[0]]["expected"] == rounds[latest[1]]["expected"])
+    return {"rounds": [rounds[rid] for rid in requested if rid in rounds], "missing": missing,
+            "stop_empty": comparable and all(rounds[rid]["new"] == 0 for rid in latest),
+            "stop_paging": comparable and all(
+                rounds[rid]["new"] > 0 and not (rounds[rid]["unrated"] or rounds[rid]["strong"])
+                for rid in latest)}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", type=int)
+    parser.add_argument("--target", type=int, help="材料就绪的目标数量，缺省列出全部待备岗位")
+    parser.add_argument("--deferred-id", action="append", default=[],
+                        help="本次运行确认暂时做不了的岗位 ID，可重复")
+    parser.add_argument("--round-id", action="append", default=[],
+                        help="核对本次搜索的轮次 ID，按运行顺序传入最近两轮")
     parser.add_argument("--user", default="", help=_cli.HELP_USER)
     args = parser.parse_args(argv)
     user = _cli.pick_user(args.user, root=ROOT)
-    if args.target is None or args.target <= 0:
+    if args.target is not None and args.target <= 0:
         parser.error("请提供大于零的 --target 目标数量")
-    data = json.loads((_cli.dashboard_dir(user, ROOT) / "data.json").read_text(encoding="utf-8"))
-    if data.get("activeUser") != user:
-        raise SystemExit("总览用户不一致，请运行 python tools/export_web_data.py 后重试")
-    prefs_file = ROOT / "users" / user / "job_scraper/prefs.json"
-    prefs = json.loads(prefs_file.read_text(encoding="utf-8")) if prefs_file.is_file() else {}
-    print(json.dumps(progress(data["jobs"], args.target, prefs), ensure_ascii=False, indent=2))
+    if args.round_id and (args.target is not None or args.deferred_id):
+        parser.error("请分开核对搜索轮次和材料进度")
+    if args.round_id:
+        path = _cli.store_dir(user, ROOT) / "seen_jobs.json"
+        if not path.is_file():
+            raise SystemExit(_cli.no_store(path))
+        store = _cli.read_json(path)
+        seen = {**_cli.archived(user, ROOT), **_cli.seen_of(store)}
+        result = round_progress(store.get("query_log") or [], seen, args.round_id,
+                                _cli.load_user_state(path, strict=True))
+    else:
+        path = _cli.dashboard_dir(user, ROOT) / "data.json"
+        if not path.is_file():
+            raise SystemExit("请先运行 python tools/export_web_data.py 刷新总览数据")
+        data = _cli.read_json(path)
+        if data.get("activeUser") != user:
+            raise SystemExit("总览用户不一致，请运行 python tools/export_web_data.py 后重试")
+        prefs = {row["key"]: row["enabled"] for row in data.get("prefs") or []}
+        result = progress(data["jobs"], args.target, prefs, deferred=args.deferred_id)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(_cli.run_cli(main))

@@ -33,6 +33,7 @@ from _live import user_or_skip  # noqa: E402
 import datetime as _dt  # noqa: E402
 import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
+import auto_progress  # noqa: E402
 import ingest  # noqa: E402
 import query_yield  # noqa: E402
 
@@ -245,6 +246,36 @@ class ADryChannelIsReported(unittest.TestCase):
             self.assertEqual(ap.check_a_whole_channel_sat_out_the_round({}, {}), [])
             doc = json.loads(path.read_text(encoding="utf-8"))
             self.assertIn(("智能体", "猎聘"), query_yield.ran(doc))
+
+    def test_ingest_and_round_progress_agree_on_new_jobs(self):
+        import contextlib
+        import io
+
+        with (Fake([]) as fake, patch.object(ingest, "ROOT", fake.root),
+              patch.object(auto_progress, "ROOT", fake.root)):
+            args = ["--user", "u", "--apply"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(ingest.main(args + ["--start-round", "--expected", "猎聘"]), 0)
+            round_id = out.getvalue().strip()
+            store = fake.root / "users/u/job_scraper/seen_jobs.json"
+            source = fake.root / "batch.json"
+            source.write_text(json.dumps([{"url": "https://example.com/job", "title": "产品经理",
+                                           "company": "示例公司"}]), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ingest.main(args + ["--round-id", round_id, "--portal", "liepin-search",
+                                                     "--input", str(source), "--page", "2"]), 0)
+            doc = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(doc["query_log"][-1]["page"], 2)
+            entry = next(iter(doc["seen"].values()))
+            self.assertEqual(entry["scrape_round_id"], round_id)
+            entry.update(status="ranked", rank_verdict="粗筛：值得投")
+            store.write_text(json.dumps(doc), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(auto_progress.main(["--user", "u", "--round-id", round_id]), 0)
+            summary = json.loads(out.getvalue())["rounds"][0]
+            self.assertEqual((summary["new"], summary["strong"], summary["unrated"]), (1, 1, 0))
 
 
 class TheBlockedLaneMustHandOver(unittest.TestCase):

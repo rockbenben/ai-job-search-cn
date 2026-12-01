@@ -57,7 +57,7 @@ class LogicOptimizationTests(unittest.TestCase):
         self.assertEqual(jd_store.detail_for(details, {"url": "https://example.com/a", "title": "产品经理"})["description"], "旧正文")
 
     def test_target_is_complete_only_after_materials_are_saved(self):
-        job = {"id": "a", "verdict": "值得投", "evaluated": True,
+        job = {"id": "a", "verdict": "值得投", "evaluated": True, "evaluationSaved": True,
                "materials": {"greeting": "您好"}}
         pending = dict(job, id="b", materials={})
         result = auto_progress.progress([job, pending, dict(job, id="c", dupOf="a")], 2)
@@ -71,6 +71,63 @@ class LogicOptimizationTests(unittest.TestCase):
         jobs = [{"id": "a", "verdict": "值得投", "applied": True},
                 {"id": "b", "verdict": "值得投", "prefTags": ["agency"]}]
         self.assertEqual(auto_progress.progress(jobs, 2, {"agency": False})["eligible"], 0)
+
+    def test_auto_picks_up_partial_materials_and_reopens_search_after_a_failed_job(self):
+        strong = {"verdict": "值得投", "evaluated": True, "evaluationSaved": True}
+        ready = dict(strong, id="ready", materials={"wangshen": "已备好网申自评"})
+        stale = dict(ready, id="stale", restale="评估过时")
+        resume_only = dict(strong, id="resume", materials={"resumePdf": "resume.pdf"})
+        no_evaluation = dict(ready, id="missing", evaluationSaved=False)
+        jobs = [ready, stale, resume_only, no_evaluation]
+        result = auto_progress.progress(jobs, 4)
+        self.assertEqual(result["ready"], 1)
+        self.assertEqual(result["pending"], ["stale", "resume", "missing"])
+        self.assertTrue(result["stop_search"])
+        result = auto_progress.progress(jobs, 4, deferred={"stale"})
+        self.assertFalse(result["stop_search"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["pending"], ["resume", "missing"])
+        self.assertEqual(result["deferred"], ["stale"])
+        self.assertEqual(result["ranked"], 4)
+        self.assertEqual(auto_progress.progress(jobs)["pending"], ["stale", "resume", "missing"])
+
+    def test_search_does_not_count_an_incomplete_round_as_empty(self):
+        def event(round_id, **fields):
+            return dict(fields, round_id=round_id)
+
+        log = []
+        for round_id in ("a", "b"):
+            log.extend([
+                event(round_id, expected=["猎聘", "BOSS"]),
+                event(round_id, portal="liepin-search", query="产品", outcome="ok", new=0),
+                event(round_id, portal="boss-browser", query="产品", outcome="ok", new=0),
+            ])
+        log.extend([
+            event("b", portal="liepin-search", query="运营", page=2, outcome="rate_limited"),
+            event("b", portal="liepin-search", query="运营", page=3, outcome="ok", new=0),
+        ])
+        report = auto_progress.round_progress(log, {}, ["a", "b"])
+        self.assertFalse(report["stop_empty"])
+        self.assertEqual(report["rounds"][-1]["incomplete"], ["猎聘"])
+        log.append(event("b", portal="liepin-browser", query="运营", page=2, outcome="ok", new=0))
+        self.assertTrue(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
+        self.assertFalse(auto_progress.round_progress(log, {}, ["a", "a"])["stop_empty"])
+
+    def test_paged_stop_only_counts_the_rounds_own_rated_jobs(self):
+        log = [{"round_id": round_id, **fields} for round_id in ("a", "b") for fields in (
+            {"expected": ["猎聘"]}, {"portal": "liepin-search", "outcome": "ok", "new": 1})]
+        seen = {"x": {"scrape_round_id": "a", "status": "ranked", "rank_verdict": "不建议"},
+                "y": {"scrape_round_id": "b", "status": "new"},
+                "older": {"status": "ranked", "rank_verdict": "值得投"}}
+        self.assertFalse(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
+        seen["y"].update(status="ranked", rank_verdict="粗筛：值得投")
+        self.assertFalse(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
+        seen["y"]["rank_verdict"] = "不建议"
+        self.assertTrue(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
+        del seen["y"]
+        report = auto_progress.round_progress(log, seen, ["a", "b"])
+        self.assertFalse(report["stop_paging"])
+        self.assertEqual(report["rounds"][-1]["unrated"], 1)
 
     def test_exclusion_requires_both_real_sources(self):
         entry = {"title": "产品经理", "rank_verdict": "硬门 FAIL (候选人明确排除)",
