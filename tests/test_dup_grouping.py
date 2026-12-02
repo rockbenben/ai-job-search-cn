@@ -32,6 +32,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -78,6 +79,49 @@ def entry(url, title, score, salary="30-40k·14薪"):
 
 
 class SameJdPostingsCollapse(unittest.TestCase):
+    def test_manual_note_with_shared_url_keeps_the_applied_job_identity(self):
+        import serve
+        import tracker
+        from tests.test_materials_and_status_reach_the_panel import _app_dir
+
+        primary = entry("https://example.org/primary", "产品经理", 90)
+        duplicate = entry("https://example.org/shared", "高级产品经理", 80)
+        sibling = entry(duplicate["url"], "设计师", 70)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _mk(root, {"primary": primary, "duplicate": duplicate, "sibling": sibling}, {})
+            user_dir = root / "users" / "张三"
+            apps = user_dir / "documents" / "applications"
+            target = _app_dir(apps, "公司_产品经理", primary["url"], with_pdf=False, with_outreach=True)
+            note = _app_dir(apps, "公司_高级产品经理", duplicate["url"], with_pdf=False)
+            (note / "同岗重复挂牌.md").write_text(f"见 `{target.name}/posting.md`", encoding="utf-8")
+            path = user_dir / "job_search_tracker.csv"
+            tracker.set_status(path, None, duplicate, "applied", "2026-09-01")
+
+            out = root / "dashboard"
+            with (
+                patch.object(ex, "ROOT", root),
+                patch.object(ex, "OUT_DIR", out),
+                patch.object(serve, "ROOT", root),
+                patch.object(serve, "_PINNED_USER", "张三"),
+            ):
+                self.assertEqual(ex.main(show_next_step=False), 0)
+                snapshot = json.loads((out / "data.json").read_text(encoding="utf-8"))
+                jobs = {j["title"]: j for j in snapshot["jobs"]}
+                visible = jobs[primary["title"]]
+                original = jobs[duplicate["title"]]
+                self.assertEqual(original["dupOf"], visible["id"])
+                self.assertNotIn("dupOf", jobs[sibling["title"]])
+                self.assertIn("interview", [s["value"] for s in visible["nextStatuses"]])
+                job_id = visible["applied"]["jobId"]
+                self.assertEqual(job_id, original["id"])
+                result = serve.apply_status(job_id, "interview")
+                self.assertTrue(result["ok"], result)
+                self.assertEqual([(r["role"], r["status"]) for r in tracker.load(path)[1]],
+                                 [(duplicate["title"], "interview")])
+                self.assertTrue(serve.undo_status(job_id, result["prev"], result["version"])["ok"])
+                self.assertEqual(tracker.load(path)[1][0]["status"], "applied")
+
     def test_shared_prefix_with_different_tail_stays_visible(self):
         first = entry("https://x/first", "产品经理", 70)
         second = entry("https://x/second", "产品经理", 60)

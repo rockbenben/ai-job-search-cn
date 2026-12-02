@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
 from archive import collect_applied_keys  # noqa: E402  复用面板同一套匹配
-from build_dashboard import load_tracker, match_tracker  # noqa: E402
+from build_dashboard import load_tracker, match_tracker, tracker_index  # noqa: E402
 from gap_split import read_pair  # noqa: E402  回读那两个分只有这一份实现
 import jd_store  # noqa: E402  「算不算抓到了正文」的正本
 import tracker  # noqa: E402  状态说人话的正本，别另写一张表
@@ -82,6 +82,7 @@ def gather(user: str) -> dict:
     # `export_web_data.py:44` 为这个坑专门 `import tracker as tk`，
     # 这个新文件又把它踩了一遍，只是暂时还没人在 `gather()` 里用到模块。
     trows = load_tracker(ROOT / "users" / user / "job_search_tracker.csv")
+    rows_by_url = tracker_index(trows)
     details = ROOT / "users" / user / "job_scraper" / "details"
 
     import export_web_data as ex          # 只为 plain()，别造第二套换词表
@@ -110,7 +111,7 @@ def gather(user: str) -> dict:
         title = e.get("title") or ""
         row = match_tracker(
             {"company": e.get("company") or "", "title": title, "url": url},
-            url, trows) or {}
+            url, trows, index=rows_by_url) or {}
         b = _dig(e)
         rows.append({
             "key": k, "url": url, "title": title,

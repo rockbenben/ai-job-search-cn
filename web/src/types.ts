@@ -366,7 +366,7 @@ export interface Job {
    */
   /** `statusLabel` 是 `status` 码的中文说法（tracker.say 译好带来）——
    *  上屏用它；`status` 是给统计的英文码，不直接渲染（AGENTS.md 措辞规则）。 */
-  applied?: { date: string; status: string; statusLabel?: string; channel: string };
+  applied?: { jobId?: string; date: string; status: string; statusLabel?: string; channel: string };
   /**
    * 从当前状态**走得到**的下一步，由 `tools/tracker.py` 的 `NEXT` 算好带过来。
    *

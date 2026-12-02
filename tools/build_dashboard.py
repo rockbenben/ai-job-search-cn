@@ -324,8 +324,12 @@ def application_index(applications, entries):
 
 def match_application(entry: dict, applications: list, entries, *, index=None) -> dict | None:
     url = _cli.norm_url(entry.get("url") or "").split("#", 1)[0]
+    if not url:
+        return None
     candidates = index[0].get(url, []) if index is not None else [a for a in applications
-                  if url and _cli.norm_url(a.get("url") or "").split("#", 1)[0] == url]
+                  if _cli.norm_url(a.get("url") or "").split("#", 1)[0] == url]
+    if not candidates:
+        return None
     peers = index[1].get(url, []) if index is not None else [e for e in entries
              if _cli.norm_url(e.get("url") or "").split("#", 1)[0] == url]
     exact = [a for a in candidates if a.get("url") == entry.get("url")]
@@ -1776,7 +1780,15 @@ def normalize_role(role: str) -> str:
     return normalize_key(re.sub(r"[（(](?:社招|急招)[）)]$", "", role or ""))
 
 
-def match_tracker(job: dict, url: str, tracker: list, *, strict=False):
+def tracker_index(rows: list) -> dict[str, list]:
+    """按归一化链接分组。空链接组保留手工记录的原始顺序。"""
+    by_url = {}
+    for row in rows:
+        by_url.setdefault(_cli.norm_url(row.get("source")), []).append(row)
+    return by_url
+
+
+def match_tracker(job: dict, url: str, tracker: list, *, strict=False, index=None):
     """source URL 精确优先；退化 company+role 模糊（与 /job-html-report 同法）。
 
     **URL 比对前先剥协议**（`_cli.norm_url`）。同一个岗在台账里存 `https://`、
@@ -1787,37 +1799,26 @@ def match_tracker(job: dict, url: str, tracker: list, *, strict=False):
     同名材料目录、`validThrough` vs `deadline`、http vs https），这是第五处。
     """
     key = _cli.norm_url(url)
-    exact = [row for row in tracker
-             if key and _cli.norm_url(row.get("source")) == key
-             and normalize_role(row.get("role") or "") == normalize_role(job.get("title") or "")]
+    if index is None:
+        index = tracker_index(tracker)
+    same_url = index.get(key, []) if key else []
+    title = normalize_role(job.get("title") or "")
+    exact = [row for row in same_url if normalize_role(row.get("role") or "") == title]
     if len(exact) == 1:
         return exact[0]
     if len(exact) > 1:
         if strict:
             raise ValueError("同一岗位有多条投递记录，请先核对投递记录")
         return None
-    same_url = [row for row in tracker if key and _cli.norm_url(row.get("source")) == key]
     if len(same_url) > 1:
         if strict:
             raise ValueError("这个链接对应多个岗位，请先核对完整职位名")
         return None
-    for row in tracker:
-        if key and _cli.norm_url(row.get("source")) == key:
-            # URL 相同不足以断定是同一个职位：51job 实测同一详情 URL 下挂着两个不同
-            # 职位（同公司的两个岗）。只比 URL 会让「投了甲」把同 URL 的乙也标成已投，
-            # 乙随之从待投区消失。行里填了 role 就一并比对；没填（手工记的行常见）
-            # 才退回只比 URL，避免因缺列而漏匹配。
-            role = (row.get("role") or "").strip()
-            if role and normalize_role(role) != normalize_role(job.get("title", "")):
-                continue
-            return row
-    for row in tracker:
-        # 已经钉在**另一个** URL 上的投递记录行，记录的是另一次投递，不是这个岗。少了这条，
-        # 同公司的新岗会被子串模糊匹配吃掉（「后端工程师」是「后端工程师（社招）」的
-        # 子串），于是一个全新职位被标成已投、从待投区消失，ranked_urls 也随之为空。
-        source = _cli.norm_url(row.get("source"))
-        if key and source:
-            continue
+    # 手工记录可能没填职位名，只有链接唯一时才可单凭链接认领。
+    if same_url and not (same_url[0].get("role") or "").strip():
+        return same_url[0]
+    # 有链接的岗只对无链接记录做模糊匹配；两边都有链接时，跨链接就是另一笔投递。
+    for row in (index.get("", []) if key else tracker):
         # **脱敏串不构成公司身份。** 猎聘给猎头岗打的「某知名公司」「某上海互联网
         # 公司」是占位符不是名字：全库 2638 个岗里 1355 个脱敏，光「某知名公司」
         # 一个串就出现 158 次 —— 那是 158 家不同的用人方。拿它当键做模糊匹配，

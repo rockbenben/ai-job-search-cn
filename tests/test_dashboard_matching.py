@@ -98,6 +98,14 @@ class DuplicateAppDirTests(unittest.TestCase):
                              "email_subject": "", "email_body": "", "wangshen": ""},
                 "evaluation": None, "interview_preps": list(preps)}
 
+    def test_missing_links_do_not_attach_an_unrelated_directory(self):
+        entry = dict(_job("后端工程师"), url="")
+        app = dict(self._app("另一家公司_设计师", resume=True), url="")
+        index = bd.application_index([app], [entry])
+        for lookup in (None, index):
+            with self.subTest(indexed=lookup is not None):
+                self.assertIsNone(bd.match_application(entry, [app], [entry], index=lookup))
+
     def test_richer_directory_wins_and_collision_is_reported(self):
         seen = {"https://a.example/1": {
             "url": "https://a.example/1", "title": "后端工程师",

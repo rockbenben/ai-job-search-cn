@@ -57,7 +57,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import _cli  # noqa: E402
-from build_dashboard import find_applications, load_tracker, match_tracker  # noqa: E402
+from build_dashboard import find_applications, load_tracker, match_tracker, tracker_index  # noqa: E402
 from export_web_data import is_out_verdict  # noqa: E402
 
 #: 出局多少天后才归档。太短会把「刚判完、用户还没来得及翻案」的岗埋掉；
@@ -120,11 +120,12 @@ def collect_applied_keys(user: str, seen: dict) -> set:
     rows = load_tracker(path)
     if not rows:
         return set()
+    rows_by_url = tracker_index(rows)
     hit = set()
     for k, e in seen.items():
         job = {"company": e.get("company") or "", "title": e.get("title") or "",
                "url": e.get("url") or ""}
-        if match_tracker(job, job["url"], rows):
+        if match_tracker(job, job["url"], rows, index=rows_by_url):
             hit.add(k)
     return hit
 

@@ -54,7 +54,7 @@ class RestoreBrowserTest(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=True)
             try:
-                page = browser.new_page()
+                page = browser.new_page(viewport={"width": 900, "height": 780})
                 page.set_default_timeout(5000)
                 page.route("**/*", respond)
                 page.add_init_script(
@@ -143,7 +143,7 @@ class RestoreBrowserTest(unittest.TestCase):
                     "window.__API_TOKEN__='demo';window.__API_USER__='example';"
                 )
                 page.goto("http://review.localhost/")
-                row = page.locator('tr[data-row-key="review-local"]')
+                row = page.locator(".split-item").filter(has_text=fixture["title"])
                 row.wait_for()
                 initial = list(requested)
                 block_scripts = True

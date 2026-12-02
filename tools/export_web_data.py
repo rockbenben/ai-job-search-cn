@@ -30,7 +30,7 @@ from build_dashboard import (NO_REPLY_ALARM,  # noqa: E402
                              _OFFER_STATUSES as OFFER_STATUSES,
                              find_applications, application_index, match_application, is_parked, job_next_step, match_tracker,
                              is_optional, load_tracker, n_parked, n_processed,
-                             n_waiting,
+                             n_waiting, tracker_index,
                              next_step, outreach_fields, parse_commands, profile_ready, resolve_score)
 # 别名不是随手起的：这个文件里 `tracker` 是个**局部变量**（台账文件路径），
 # 直接 `import tracker` 会在函数里被它遮住，报的还是 AttributeError 那种绕远的错。
@@ -4264,7 +4264,6 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 任一条不满足就不动它 —— 自己有评估的那几份是有人**特意**分开评的，
     # 归并等于把他做过的判断抹掉。
     n_manual = 0
-    url2job = {_cli.norm_url(j["url"]): j for j in jobs if j.get("url")}
     for a in all_apps:
         d = app_root / a["dir"]
         note = d / "同岗重复挂牌.md"
@@ -4272,7 +4271,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             continue
         if (d / "evaluation.md").is_file() or (d / "outreach.md").is_file():
             continue
-        me = url2job.get(_cli.norm_url(a.get("url") or ""))
+        me = directory_jobs.get(a["dir"])
         if me is None or me.get("dupOf"):
             continue
         text = note.read_text(encoding="utf-8", errors="replace")
@@ -4347,11 +4346,11 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 于是整个导出裸抛、data.json 一个都不生成，面板直接空掉——而 load_tracker
     # 早就把这一课写在注释里，`serve.py` 读同一个文件走的就是它。
     trows = [r for r in load_tracker(tracker) if (r.get("company") or "").strip()]
-
+    rows_by_url = tracker_index(trows)
     for j in jobs:
         # match_tracker 只读 title / company，导出的 job 字典本来就有这两项，
         # 不必回头去 seen 里取。
-        r = match_tracker(j, j.get("url") or "", trows)
+        r = match_tracker(j, j.get("url") or "", trows, index=rows_by_url)
         # 「这个状态接下来能点什么」由 Python 算好带过去，**TS 侧不另写一套状态机**。
         # 两份状态机迟早会分叉，而分叉的样子是：页面画出一个按钮，服务端拒绝它。
         # 台账里没有这一行 = 还没投，它也有下一步（「我投了」），所以这句要在
@@ -4361,7 +4360,7 @@ def main(argv=None, *, show_next_step=True) -> int:
         if not r:
             continue
         status = (r.get("status") or "applied").strip()
-        j["applied"] = {"date": (r.get("date") or "").strip(),
+        j["applied"] = {"jobId": j["id"], "date": (r.get("date") or "").strip(),
                         "status": status,
                         # 状态码是给统计用的英文值，页面上要说人话——由状态机的
                         # `say()` 译，不让 TS 侧另抄一份词表。

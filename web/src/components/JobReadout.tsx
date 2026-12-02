@@ -169,11 +169,13 @@ function ReadoutBody({
   const statusStore = useContext(JobStatusContext);
   if (!statusStore) throw new Error("JobStatusProvider is required");
   const { statuses, setStatuses } = statusStore;
-  const { marked, reason, busy, statusErr } = statuses[job.id] ?? EMPTY_STATUS;
+  // 同岗合并后，屏幕上显示主岗位，状态和撤销仍属于实际投递的那一条。
+  const statusJobId = job.applied?.jobId ?? job.id;
+  const { marked, reason, busy, statusErr } = statuses[statusJobId] ?? EMPTY_STATUS;
   const setStatus = (update: Partial<JobStatus> | ((current: JobStatus) => Partial<JobStatus>)) =>
     setStatuses((all) => {
-      const current = all[job.id] ?? EMPTY_STATUS;
-      return { ...all, [job.id]: { ...current, ...(typeof update === "function" ? update(current) : update) } };
+      const current = all[statusJobId] ?? EMPTY_STATUS;
+      return { ...all, [statusJobId]: { ...current, ...(typeof update === "function" ? update(current) : update) } };
     });
   const setMarked = (update: SetStateAction<Marked | null>) =>
     setStatus(({ marked: current }) => ({ marked: typeof update === "function" ? update(current) : update }));
@@ -187,7 +189,7 @@ function ReadoutBody({
     setMarked({ prev: null, label, then: "", value, pending: true });
     onChanged?.(true, "now");
     try {
-      const r = await postStatus(job.id, value);
+      const r = await postStatus(statusJobId, value);
       setStatus(({ marked: current }) => current?.value === value
         ? { marked: { ...current, prev: r.prev, then: r.then, version: r.version, pending: false }, reason: "" }
         : {});
@@ -228,7 +230,7 @@ function ReadoutBody({
     if (!marked || marked.pending || busy) return;
     setStatus({ busy: "reason", statusErr: "", reason: reasons.find((r) => r.value === value)?.label || value });
     try {
-      const result = await postStatus(job.id, "rejected", value);
+      const result = await postStatus(statusJobId, "rejected", value);
       setMarked((current) => current ? { ...current, version: result.version } : current);
       onChanged?.();
     } catch (e) {
@@ -244,7 +246,7 @@ function ReadoutBody({
     const snapshot = marked;
     setStatus({ busy: "undo", statusErr: "", marked: null });
     try {
-      await postStatusUndo(job.id, snapshot.prev, snapshot.version);
+      await postStatusUndo(statusJobId, snapshot.prev, snapshot.version);
       setStatus({ reason: "" });
       onChanged?.();
     } catch (e) {
@@ -261,7 +263,7 @@ function ReadoutBody({
       content: "正在撤销…", duration: 0,
     });
     try {
-      await postStatusUndo(job.id, prev, version);
+      await postStatusUndo(statusJobId, prev, version);
       setStatus(({ marked: current }) => current?.version === version ? { marked: null, reason: "" } : {});
       onChanged?.();
       message.success({
