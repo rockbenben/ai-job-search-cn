@@ -225,7 +225,7 @@ def load_rows(user: str) -> list:
     早就写着「不要在这里内联一份 DictReader」。
     """
     p = ROOT / "users" / user / "job_search_tracker.csv"
-    return [r for r in _cli.read_tracker_rows(p)
+    return [r for r in _cli.read_tracker_rows(p, submitted_only=True)
             if (r.get("company") or "").strip()]
 
 

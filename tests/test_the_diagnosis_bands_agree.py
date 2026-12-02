@@ -68,7 +68,7 @@ class TheChainStaysReadableEndToEnd(unittest.TestCase):
     """
 
     def test_the_bands_are_in_diagnosis_order(self):
-        order = ["有多少没到用人方手里", "投的地方对不对", "还有一条没试过的路"]
+        order = ["有多少没到用人方手里", "投的地方对不对", "投过的直招公司"]
         pos = [PANEL.index(k) for k in order]
         self.assertEqual(pos, sorted(pos), f"诊断链的顺序乱了：{order}")
 

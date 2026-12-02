@@ -75,7 +75,7 @@ class TheNumberAccountsForWhatItDrops(unittest.TestCase):
         **两边都现算**，不读快照里那两个数：快照是上一次导出的产物，照它比
         等于拿结果验结果 —— 变异实测把 `_parked_sent` 整个短路，这一条一声不响。
         """
-        applied = sum(1 for j in self.jobs if j.get("applied"))
+        applied = sum(1 for j in self.jobs if j.get("applied") and not j.get("dupOf"))
         n_cell = sum(1 for j in self.jobs
                      if "applied" in (j.get("funnels") or []))
         n_parked, _ = ex._parked_sent(self.jobs)

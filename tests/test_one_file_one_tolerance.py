@@ -212,7 +212,7 @@ class TheTrackerIsReadTheRobustWay(unittest.TestCase):
 
     def test_export_uses_load_tracker(self):
         src = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-        self.assertIn("load_tracker(tracker)", src)
+        self.assertIn("load_tracker(tracker", src)
         self.assertNotIn("import csv as _csv", src,
                          "又内联了一份 DictReader——那份没有编码兜底")
 

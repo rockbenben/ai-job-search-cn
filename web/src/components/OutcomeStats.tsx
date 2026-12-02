@@ -262,25 +262,12 @@ export function OutcomeStatsPanel({ s }: { s: OutcomeStats }) {
         </div>
       )}
 
-      {/* ── 换一种到达方式 ──
-          这是诊断链的最后一环，前两环在上面：一半是猎头代招（没到用人方手里）、
-          三个网站都是 0（不是选哪个网站的问题）。那剩下的就不是「再投一次」，
-          而是**换一种到达方式**。
-
-          内推是这些岗唯一不靠海投的一条路（**回复率谁也没量过**：一条内推记录都
-          没有，`06-outreach-templates.md` 对「哪条路回复率高」的答案就是「没数据」）
-          —— 而这个仓库此前
-          **一次都没把它当作建议说过**（只在两份报表文档里作为 `channel` 的
-          一个可能取值出现）。
-
-          落到具体的家上才有用：猎头岗和匿名岗没有人可找，只有具名的直招公司
-          才谈得上找人引荐。所以给的是那个数和几个例子，不是一句「去找内推」。 */}
       {(s.directCos ?? 0) >= 3 && s.repliedRate === 0 && (
         <div className="ostats-band">
-          <div className="kicker">还有一条没试过的路</div>
+          <div className="kicker">投过的直招公司</div>
           <p className="ostats-note">
             <span>
-              {`投过的公司里有 ${s.directCos} 家是具名的企业直招（${(s.directCosSample ?? []).join("、")}…）——这些是找得到人的。国内内推的回复率比网申高一个量级，而你这 ${s.total} 个投递里一次都没走过这条路。与其再投一个，不如在这 ${s.directCos} 家里找一个能说上话的人。`}
+              {`你投过 ${s.directCos} 家公开了名称的直招公司${s.directCosSample?.length ? `，包括${s.directCosSample.join("、")}` : ""}。如果有熟人在其中一家公司，可以问问后续岗位的内推机会。`}
             </span>
           </p>
         </div>

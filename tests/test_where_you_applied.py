@@ -76,6 +76,13 @@ class TheSplitComesFromGapSplit(unittest.TestCase):
 
 
 class OnlyTheAppliedBatchCounts(unittest.TestCase):
+    def test_other_roles_with_the_same_url_cannot_fill_out_the_sample(self):
+        url = "https://example.org/shared"
+        jobs = [dict(_job(url), title="已投岗位")]
+        seen = {title: dict(_entry(url, 80, 30), title=title)
+                for title in ["已投岗位", *(f"其它岗位{i}" for i in range(10))]}
+        self.assertIsNone(X.applied_fit(jobs, seen))
+
     def test_jobs_never_applied_to_are_excluded(self):
         """全库那份会被宽泛抓取的噪音淹掉（实测 593 份里「两样都差」占 372）。"""
         jobs = [_job("a"), _job("b", applied=False)]

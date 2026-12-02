@@ -19,8 +19,7 @@
 JD 正文有没有。**归并成主题、判断缺口该不该补，是 `/job-upskill` 的事** ——
 那需要读 JD 正文和候选人资料，不是数数能得出的。
 
-「哪些岗算投过的」**不另写匹配规则**：复用 `archive.collect_applied_keys`，
-它用的又是面板同一个 `build_dashboard.match_tracker`。这个仓库为
+「哪些岗算投过的」与归档和面板共用 `build_dashboard.matched_tracker_rows`。这个仓库为
 「同一个岗有多把钥匙」付过五次学费，不再添第六把。
 
 ## 用法
@@ -41,8 +40,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
-from archive import collect_applied_keys  # noqa: E402  复用面板同一套匹配
-from build_dashboard import load_tracker, match_tracker, tracker_index  # noqa: E402
+from build_dashboard import load_tracker, matched_tracker_rows  # noqa: E402
 from gap_split import read_pair  # noqa: E402  回读那两个分只有这一份实现
 import jd_store  # noqa: E402  「算不算抓到了正文」的正本
 import tracker  # noqa: E402  状态说人话的正本，别另写一张表
@@ -76,13 +74,12 @@ def gather(user: str) -> dict:
     if not sj.is_file():
         return {"user": user, "rows": [], "reason": "还没有职位库"}
     seen = _cli.seen_of(_cli.read_json(sj))
-    keys = collect_applied_keys(user, seen)
     # **别叫 `tracker`。** 模块顶上 `import tracker` 是给 `render()` 用的
     # （`tracker.say(...)`），局部同名会把整个函数里的模块名遮住 ——
     # `export_web_data.py:44` 为这个坑专门 `import tracker as tk`，
     # 这个新文件又把它踩了一遍，只是暂时还没人在 `gather()` 里用到模块。
-    trows = load_tracker(ROOT / "users" / user / "job_search_tracker.csv")
-    rows_by_url = tracker_index(trows)
+    trows = load_tracker(ROOT / "users" / user / "job_search_tracker.csv", submitted_only=True)
+    matched = matched_tracker_rows(seen, trows)
     details = ROOT / "users" / user / "job_scraper" / "details"
 
     import export_web_data as ex          # 只为 plain()，别造第二套换词表
@@ -105,13 +102,11 @@ def gather(user: str) -> dict:
             return False
 
     rows = []
-    for k in sorted(keys):
+    for k in sorted(matched):
         e = seen.get(k) or {}
         url = e.get("url") or ""
         title = e.get("title") or ""
-        row = match_tracker(
-            {"company": e.get("company") or "", "title": title, "url": url},
-            url, trows, index=rows_by_url) or {}
+        row = matched[k]
         b = _dig(e)
         rows.append({
             "key": k, "url": url, "title": title,

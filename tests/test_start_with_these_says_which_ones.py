@@ -101,9 +101,9 @@ class TheNumberReachesEachJob(unittest.TestCase):
         就地展开的字典推导，这条照样绿。
         """
         line = next(l for l in EX.splitlines() if "_q = _days_since(" in l)
-        self.assertIn("_first_seen_all.get(", line)
+        self.assertIn('source_entries[j["id"]].get("first_seen")', line)
         # 顶上那个计数读的必须是同一份
-        self.assertIn('_days_since(_first_seen_all.get(j.get("url")) or "")', EX)
+        self.assertIn('"ready_old": sum(1 for j in jobs if j["queuedLong"])', EX)
 
     def test_the_reason_is_recorded(self):
         i = EX.index('"queuedDays": None,')
@@ -122,9 +122,7 @@ class TheNumberReachesEachJob(unittest.TestCase):
 
     def test_the_old_excuse_is_gone(self):
         """那句「面板不显示它，不必多带一列」不许再作为一条生效的理由。"""
-        self.assertEqual(EX.count("不必为一个计数多带一列出去"), 1)
-        i = EX.index("不必为一个计数多带一列出去")
-        self.assertIn("已经变成循环", EX[i:i + 200])
+        self.assertNotIn("不必为一个计数多带一列出去", EX)
 
 
 class TheFlagCarriesTheJudgement(unittest.TestCase):

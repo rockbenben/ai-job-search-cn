@@ -255,9 +255,13 @@ def load(path: Path) -> tuple[list[str], list[dict]]:
         return list(HEADER), []
     try:
         with path.open(encoding="utf-8-sig", newline="") as fh:
-            r = csv.DictReader(fh)
+            r = csv.DictReader(fh, restval="", strict=True)
             rows = list(r)
             cols = list(r.fieldnames or HEADER)
+            if len(cols) != len(set(cols)) or any(None in row for row in rows):
+                raise Unreadable(f"投递记录 {path.name} 有重名列或多出的单元格，请核对表头和逗号后重试")
+    except csv.Error as exc:
+        raise Unreadable(f"投递记录 {path.name} 的 CSV 格式有误，请核对引号和逗号后重试") from exc
     except UnicodeDecodeError as exc:
         raise Unreadable(
             f"投递记录 {path.name} 不是 UTF-8（{exc.reason}）——"
@@ -334,9 +338,12 @@ def note(day: str, status: str) -> str:
 ROW_GONE = "投递记录里找不到这一行了——刷新一下页面再试"
 
 
-def row_version(row: dict) -> str:
+def row_version(row: dict, *, include_empty: bool = False) -> str:
     import hashlib
     import json
+    if not include_empty:
+        # 别的记录补了新列，本行只是多了空格位，撤销仍应有效。
+        row = {key: value for key, value in row.items() if value not in ("", None)}
     return hashlib.sha256(json.dumps(row, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
@@ -379,16 +386,13 @@ def set_status(path: Path, row, job: dict, status: str, day: str,
     hit["notes"] = "; ".join(x for x in [(hit.get("notes") or "").strip(),
                                          note(day, status)] if x)
     if reason is not None:
-        # 存量 CSV 没这一列（2026-08-13 才加）。**在这里补上**，不然
-        # `save()` 按 `cols` 写盘，值会被静默丢掉——写成功了、盘上没有。
-        if "outcome_reason" not in cols:
-            cols.append("outcome_reason")
-            for r in rows:
-                r.setdefault("outcome_reason", "")
         hit["outcome_reason"] = reason
         lab = REASON_LABEL.get(reason)
         if lab and reason != "other":
             hit["notes"] = "; ".join(x for x in [hit["notes"], f"原因：{lab}"] if x)
+    # 老表可能缺备注、状态或来源列。只在末尾补本次实际写到的列，
+    # 使返回的撤销版本和重新打开 CSV 后的行一致。
+    cols.extend(c for c in hit if c not in cols)
     save(path, cols, rows)
     return {"ok": True, "prev": prev, "created": created, "version": row_version(hit),
             "company": hit.get("company"), "role": hit.get("role"),
@@ -407,7 +411,8 @@ def undo(path: Path, row, prev, day: str, *, version: str | None = None) -> dict
     if hit is None:
         return {"ok": False, "error": ROW_GONE}
     expected = version if version is not None else row_version(row)
-    if row_version(hit) != expected:
+    # 已打开的旧页面可能仍持有包含空列的版本。
+    if row_version(hit) != expected and row_version(hit, include_empty=True) != expected:
         return {"ok": False, "code": "stale_write",
                 "error": "这条投递记录后来已更新，刷新后再核对"}
     if prev is None:

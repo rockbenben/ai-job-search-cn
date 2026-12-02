@@ -87,6 +87,10 @@ class SameJdPostingsCollapse(unittest.TestCase):
         primary = entry("https://example.org/primary", "产品经理", 90)
         duplicate = entry("https://example.org/shared", "高级产品经理", 80)
         sibling = entry(duplicate["url"], "设计师", 70)
+        for job in (primary, duplicate, sibling):
+            job["company"] = "甲科技"
+        primary["isHeadhunter"] = True
+        duplicate["isHeadhunter"] = False
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             _mk(root, {"primary": primary, "duplicate": duplicate, "sibling": sibling}, {})
@@ -97,6 +101,9 @@ class SameJdPostingsCollapse(unittest.TestCase):
             (note / "同岗重复挂牌.md").write_text(f"见 `{target.name}/posting.md`", encoding="utf-8")
             path = user_dir / "job_search_tracker.csv"
             tracker.set_status(path, None, duplicate, "applied", "2026-09-01")
+            cols, rows = tracker.load(path)
+            tracker.save(path, cols, [*rows, {"role": sibling["title"], "source": sibling["url"],
+                                               "company": sibling["company"], "status": " "}])
 
             out = root / "dashboard"
             with (
@@ -112,15 +119,50 @@ class SameJdPostingsCollapse(unittest.TestCase):
                 original = jobs[duplicate["title"]]
                 self.assertEqual(original["dupOf"], visible["id"])
                 self.assertNotIn("dupOf", jobs[sibling["title"]])
+                self.assertNotIn("applied", jobs[sibling["title"]])
+                self.assertIn("已经投过 1 个岗", jobs[sibling["title"]]["sameCompanyWarn"])
+                self.assertEqual(snapshot["outcomeStats"]["total"], 1)
+                self.assertEqual(snapshot["outcomeStats"]["viaAgency"], 0)
                 self.assertIn("interview", [s["value"] for s in visible["nextStatuses"]])
                 job_id = visible["applied"]["jobId"]
                 self.assertEqual(job_id, original["id"])
                 result = serve.apply_status(job_id, "interview")
                 self.assertTrue(result["ok"], result)
-                self.assertEqual([(r["role"], r["status"]) for r in tracker.load(path)[1]],
-                                 [(duplicate["title"], "interview")])
+                self.assertEqual([r["status"] for r in tracker.load(path)[1]], ["interview", " "])
                 self.assertTrue(serve.undo_status(job_id, result["prev"], result["version"])["ok"])
                 self.assertEqual(tracker.load(path)[1][0]["status"], "applied")
+                self.assertFalse(serve.apply_status(job_id, "applied", reason="salary")["ok"])
+                self.assertTrue(serve.apply_status(job_id, "rejected", reason="salary")["ok"])
+                self.assertTrue(serve.apply_hr_viewed(job_id, False)["ok"])
+                self.assertEqual(ex.main(show_next_step=False), 0)
+                snapshot = json.loads((out / "data.json").read_text(encoding="utf-8"))
+                rejected = snapshot["outcomeStats"]
+                self.assertEqual(rejected["reasons"], [{"k": "薪资谈不拢", "n": 1}])
+                self.assertEqual(rejected["directCosSample"], ["甲科技"])
+                self.assertEqual(rejected["unviewedDirect"], 1)
+                self.assertIs(next(j for j in snapshot["jobs"] if j["id"] == visible["id"])["hrViewed"], False)
+
+    def test_ambiguous_manual_application_stays_unmatched_until_a_link_is_added(self):
+        import serve
+        import tracker
+        from build_dashboard import matched_tracker_rows
+
+        entries = {key: dict(entry(f"https://example.org/{key}", "研发工程师", 75), company="甲科技")
+                   for key in ("one", "two")}
+        row = {"company": "甲科技", "role": "研发工程师", "status": "applied"}
+        self.assertEqual(matched_tracker_rows(entries, [row]), {})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            _mk(root, entries, {})
+            path = root / "users" / "张三" / "job_search_tracker.csv"
+            tracker.save(path, tracker.HEADER, [row])
+            before = path.read_bytes()
+            job_id = ex.stable_id(entries["one"]["url"], row["role"])
+            with patch.object(serve, "ROOT", root), patch.object(serve, "_PINNED_USER", "张三"):
+                self.assertEqual(serve.apply_status(job_id, "interview")["code"], "ambiguous_tracker")
+            self.assertEqual(path.read_bytes(), before)
+        row["source"] = entries["two"]["url"]
+        self.assertEqual(matched_tracker_rows(entries, [row]), {"two": row})
 
     def test_shared_prefix_with_different_tail_stays_visible(self):
         first = entry("https://x/first", "产品经理", 70)

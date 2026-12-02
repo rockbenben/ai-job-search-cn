@@ -372,7 +372,7 @@ def dedup_apps_by_url(apps) -> dict:
                                              len(r["interview_preps"])))
         out[a["url"]] = richer
         print(f"警告: 投递目录 {prev['dir']} 与 {a['dir']} 指向同一职位链接，"
-              f"面板只显示 {richer['dir']}", file=sys.stderr)
+              "总览会结合职位名匹配材料", file=sys.stderr)
     return out
 
 
@@ -1714,14 +1714,14 @@ def find_applications(apps_dir: Path) -> list:
     return apps
 
 
-def load_tracker(path: Path) -> list:
+def load_tracker(path: Path, *, submitted_only=False) -> list:
     """投递记录 CSV。**读法在 `_cli.read_tracker_rows`，这里只是那个名字。**
 
     八个调用方引的是这个名字，所以壳留着；BOM 与 GBK 那两条的判据和理由
     都搬去了正本 —— `followups` 反过来被本文件 import（`parse_date`），
     直接引就成环，那也是它当初自己开一份、又漏接 `UnicodeDecodeError` 的原因。
     """
-    return _cli.read_tracker_rows(path)
+    return _cli.read_tracker_rows(path, submitted_only=submitted_only)
 
 
 #: 占位符那条正则原来**在这里也编译了一份**（`_PLACEHOLDER_RE`），与
@@ -1818,6 +1818,7 @@ def match_tracker(job: dict, url: str, tracker: list, *, strict=False, index=Non
     if same_url and not (same_url[0].get("role") or "").strip():
         return same_url[0]
     # 有链接的岗只对无链接记录做模糊匹配；两边都有链接时，跨链接就是另一笔投递。
+    matches = []
     for row in (index.get("", []) if key else tracker):
         # **脱敏串不构成公司身份。** 猎聘给猎头岗打的「某知名公司」「某上海互联网
         # 公司」是占位符不是名字：全库 2638 个岗里 1355 个脱敏，光「某知名公司」
@@ -1832,8 +1833,42 @@ def match_tracker(job: dict, url: str, tracker: list, *, strict=False, index=Non
         if _fuzzy(row.get("company", ""), job.get("company", "")) and _fuzzy(
             row.get("role", ""), job.get("title", "")
         ):
-            return row
-    return None
+            matches.append(row)
+    if len(matches) > 1:
+        exact = [row for row in matches if normalize_role(row.get("role") or "") == title]
+        matches = exact or matches
+    if len(matches) > 1 and strict:
+        raise ValueError("有多条手工投递记录可能是这个岗位，请先核对职位名和链接")
+    return matches[0] if len(matches) == 1 else None
+
+
+def matched_tracker_rows(entries: dict, rows: list) -> dict:
+    """一行只归一个岗位。精确链接、职位名优先，仍有歧义的手工记录留给用户核对。"""
+    if not rows:
+        return {}
+    index = tracker_index(rows)
+    claims = {}
+    for key, entry in entries.items():
+        if not isinstance(entry, dict):
+            continue
+        url = entry.get("url") or ""
+        row = match_tracker(entry, url, rows, index=index)
+        if row is not None:
+            claims.setdefault(id(row), []).append(key)
+
+    result = {}
+    for row in rows:
+        candidates = claims.get(id(row), [])
+        if len(candidates) > 1:
+            source = _cli.norm_url(row.get("source"))
+            linked = [key for key in candidates if source and _cli.norm_url(entries[key].get("url")) == source]
+            candidates = linked or candidates
+            title = normalize_role(row.get("role") or "")
+            named = [key for key in candidates if title and normalize_role(entries[key].get("title") or "") == title]
+            candidates = named or candidates
+        if len(candidates) == 1:
+            result[candidates[0]] = row
+    return result
 
 
 _INTERVIEW_STATUSES = {"interview", "offer", "hired"}
@@ -1850,7 +1885,7 @@ _OFFER_STATUSES = {"offer"}
 
 def derive_stage(job: dict, app, trow) -> str:
     """spec「职位 → 阶段派生」的优先级，从高到低。"""
-    if trow is not None:
+    if trow and (trow.get("status") or "").strip():
         return "applied"
     if job.get("status") == "expired":
         return "expired"

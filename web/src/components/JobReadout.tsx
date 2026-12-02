@@ -286,7 +286,7 @@ function ReadoutBody({
     setViewed(v ?? undefined);
     setStatusErr("");
     try {
-      await postHrViewed(job.id, v);
+      await postHrViewed(job.hrViewedJobId ?? statusJobId, v);
       onChanged?.();
     } catch (e) {
       setViewed(was);

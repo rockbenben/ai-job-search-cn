@@ -174,7 +174,7 @@ def tracker_pairs(user: str) -> set:
     if not p.is_file():
         return set()
     out = set()
-    for r in _cli.read_tracker_rows(p):
+    for r in _cli.read_tracker_rows(p, submitted_only=True):
         c = str(r.get("company") or "").strip()
         t = str(r.get("role") or "").strip()
         if c or t:

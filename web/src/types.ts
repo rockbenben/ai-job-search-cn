@@ -366,7 +366,7 @@ export interface Job {
    */
   /** `statusLabel` 是 `status` 码的中文说法（tracker.say 译好带来）——
    *  上屏用它；`status` 是给统计的英文码，不直接渲染（AGENTS.md 措辞规则）。 */
-  applied?: { jobId?: string; date: string; status: string; statusLabel?: string; channel: string };
+  applied?: { jobId?: string; date: string; status: string; statusLabel?: string; channel: string; outcome_reason?: string };
   /**
    * 从当前状态**走得到**的下一步，由 `tools/tracker.py` 的 `NEXT` 算好带过来。
    *
@@ -387,6 +387,7 @@ export interface Job {
    * **`undefined` 和 `false` 不是一回事** —— 一个是没查，一个是查过、没打开。
    */
   hrViewed?: boolean;
+  hrViewedJobId?: string;
   /**
    * 这个岗在流水线的哪几格里（`materials` / `applied` / `interview`）。
    *

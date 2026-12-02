@@ -28,9 +28,9 @@ from build_dashboard import (NO_REPLY_ALARM,  # noqa: E402
                              _INTERVIEW_STATUSES as INTERVIEW_STATUSES,
                              dedup_apps_by_url,
                              _OFFER_STATUSES as OFFER_STATUSES,
-                             find_applications, application_index, match_application, is_parked, job_next_step, match_tracker,
+                             find_applications, application_index, match_application, is_parked, job_next_step,
                              is_optional, load_tracker, n_parked, n_processed,
-                             n_waiting, tracker_index,
+                             n_waiting, matched_tracker_rows,
                              next_step, outreach_fields, parse_commands, profile_ready, resolve_score)
 # 别名不是随手起的：这个文件里 `tracker` 是个**局部变量**（台账文件路径），
 # 直接 `import tracker` 会在函数里被它遮住，报的还是 AttributeError 那种绕远的错。
@@ -135,6 +135,16 @@ except Exception:      # pragma: no cover - 只在 followups.py 被删/改坏时
     SILENT_DAYS = 10
 
 
+def _owns_application(job: dict) -> bool:
+    """一笔投递只在原岗位上统计，主岗位上展示的副本不再计数。"""
+    applied = job.get("applied")
+    if not applied:
+        return False
+    if applied.get("jobId"):
+        return applied["jobId"] == job.get("id")
+    return not job.get("dupOf")
+
+
 def applied_fit(jobs: list, seen: dict) -> dict | None:
     """**投出去的那批**按 `gap_split` 的四格分。分不出返回 None —— 不猜。
 
@@ -161,9 +171,20 @@ def applied_fit(jobs: list, seen: dict) -> dict | None:
     就不成立 —— 「两样都差」占 372，只算投过的 78 份它掉到 7、「选岗问题」升到 49。
     **投过的那批天然干净，因为用户自己已经把不对路的筛掉了。**
     """
-    applied_urls = {j.get("url") for j in jobs
-                    if j.get("applied") and not j.get("dupOf") and j.get("url")}
-    out = _fit_of(seen, applied_urls)
+    applied_ids, open_ids = set(), set()
+    for job in jobs:
+        if not (job.get("id") or job.get("url")):
+            continue
+        job_id = job.get("id") or stable_id(job["url"], job.get("title") or "")
+        if _owns_application(job):
+            applied_ids.add(job_id)
+        elif not job.get("applied") and not is_parked(job) and is_sellable(job.get("verdict") or ""):
+            open_ids.add(job_id)
+    if not applied_ids:
+        return None
+    by_id = {stable_id(e.get("url") or key, e.get("title") or ""): e
+             for key, e in seen.items() if isinstance(e, dict)}
+    out = _fit_of(by_id, applied_ids)
     if out is None:
         return None
     # **还没投的那批也分一遍。** 「往主场方向投」这句建议，只有在手上真的挑得出
@@ -171,28 +192,22 @@ def applied_fit(jobs: list, seen: dict) -> dict | None:
     # 分数 54-59，一个都没进「值得投」。那句话真正的意思是
     # **「去改搜索词多抓这类」**，而不是「从现有名单里挑」。差别很大：
     # 一个是今晚能做的事，一个是明天才有的结果。
-    open_urls = {j.get("url") for j in jobs
-                 if j.get("url") and not j.get("dupOf") and not j.get("applied")
-                 and not j.get("skipped") and not j.get("expired")
-                 # 「能进可投名单的三档」= `_cli.VERDICTS[:3]`。**不在这里内联一份**
-                 # ——那张词表的代码侧唯一定义在 `_cli`，切片即子集
-                 # （`test_shared_vocab_single_source` 盯着，我刚被它拦下一次）。
-                 and any(k in (j.get("verdict") or "") for k in _cli.VERDICTS[:3])}
-    out["open"] = _fit_of(seen, open_urls)
+    out["open"] = _fit_of(by_id, open_ids)
     return out
 
 
-def _fit_of(seen: dict, urls: set) -> dict | None:
-    """给定一批链接，按 `gap_split` 的四格数。样本不足 10 返回 None —— 不猜。"""
+def _fit_of(by_id: dict, ids: set) -> dict | None:
+    """按岗位身份回查原始评分。样本不足 10 返回 None。"""
     try:
         import gap_split as gs
     except Exception:
         return None
-    if not urls:
+    if not ids:
         return None
     box = {k: 0 for k in (gs.HOME, gs.PICK, gs.LEARN, gs.OFF)}
-    for e in seen.values():
-        if not isinstance(e, dict) or e.get("url") not in urls:
+    for job_id in ids:
+        e = by_id.get(job_id)
+        if e is None:
             continue
         pair = gs.read_pair(e)
         if not pair:
@@ -246,13 +261,13 @@ def outcome_stats(jobs: list, trows: list, seen: dict | None = None) -> dict:
 
     for j in jobs:
         app = j.get("applied")
-        if not app or j.get("dupOf"):
+        if not _owns_application(j):
             continue
         st = (app.get("status") or "").strip().lower()
         d = days_since(app.get("date"))
-        if st in ("interview", "offer", "hired", "interview_only"):
+        if st in ("interview", "offer", "hired", "interview_only", "offer declined", "offer_declined"):
             bucket, replied = "约面或更远", True
-        elif st in ("rejected", "offer declined", "offer_declined"):
+        elif st == "rejected":
             bucket, replied = "被拒", True
         elif st == "withdrawn":
             bucket, replied = "我撤回了", None
@@ -306,8 +321,9 @@ def outcome_stats(jobs: list, trows: list, seen: dict | None = None) -> dict:
                 viewed[1] += 1
         # **具名的企业直招有几家。** 这是「内推够得着的范围」——
         # 猎头岗和匿名岗没有人可找，只有真名实姓的用人方才谈得上找人引荐。
-        elif not j.get("anonymousEmployer") and (j.get("company") or "").strip():
-            direct_cos.add((j.get("company") or "").strip())
+        company = (j.get("company") or "").strip()
+        if j.get("viaHeadhunter") is False and company and not j.get("anonymousEmployer"):
+            direct_cos.add(company)
         if decided and ((j.get("materials") or {}).get("greeting") or "").strip():
             chat[0] += 1
         ch = (app.get("channel") or "").strip()
@@ -327,7 +343,7 @@ def outcome_stats(jobs: list, trows: list, seen: dict | None = None) -> dict:
                 c[1] += 1
 
         r = (app.get("outcome_reason") or "").strip()
-        if r:
+        if st == "rejected" and r:
             reasons[tk.REASON_LABEL.get(r, r)] = reasons.get(
                 tk.REASON_LABEL.get(r, r), 0) + 1
 
@@ -445,7 +461,7 @@ def _parked_sent(jobs: list) -> tuple:
     今天 4 个全是判词出局（其中 1 个他后来还标了不投）。明天可能全是「已下线」。
     写死一句，语料一变那句话就成了假话。
     """
-    parked = [j for j in jobs if j.get("applied") and not (j.get("funnels") or [])]
+    parked = [j for j in jobs if j.get("applied") and not j.get("dupOf") and not j.get("funnels")]
     if not parked:
         return 0, ""
     why = []
@@ -3687,6 +3703,7 @@ def main(argv=None, *, show_next_step=True) -> int:
     jobs, n_pdf, n_drift = [], 0, 0
     app_index = application_index(all_apps, seen.values())
     directory_jobs = {}
+    source_entries = {}
     # **`k` 是职位库的键，链接一律从 `e["url"]` 取。** 键既可能是
     # `<url>#<职位名>`，也可能是稳定 id（当前库就是后者）；`ustate.get(...)`
     # 要的却是键。这一行原来把它命名为 `url`，让「取链接」和「取键」看起来
@@ -4120,6 +4137,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             if mats:
                 job["materials"] = mats
         jobs.append(job)
+        source_entries[job["id"]] = e
         if app is not None:
             directory_jobs[app["dir"]] = job
 
@@ -4340,17 +4358,16 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 而且知道 51job 同一详情 URL 下会挂两个不同职位——只比 URL 会让「投了甲」把同 URL
     # 的乙也标成已投，乙随之从待投区消失。同一件事只留一个实现。
     tracker = ud / "job_search_tracker.csv"
-    trows: list[dict] = []
     # 走 `build_dashboard.load_tracker`，**不要在这里内联一份 DictReader**：
     # 那份没有 UnicodeDecodeError 兜底。用户在 Excel 里打开台账再保存就是 GBK，
     # 于是整个导出裸抛、data.json 一个都不生成，面板直接空掉——而 load_tracker
     # 早就把这一课写在注释里，`serve.py` 读同一个文件走的就是它。
-    trows = [r for r in load_tracker(tracker) if (r.get("company") or "").strip()]
-    rows_by_url = tracker_index(trows)
+    trows = load_tracker(tracker, submitted_only=True)
+    matched = matched_tracker_rows(source_entries, trows)
+    matched_jobs = []
     for j in jobs:
-        # match_tracker 只读 title / company，导出的 job 字典本来就有这两项，
-        # 不必回头去 seen 里取。
-        r = match_tracker(j, j.get("url") or "", trows, index=rows_by_url)
+        # 写回用职位库的原始标题和链接；显示用的薪资替换和无链接岗位的键都不能参与匹配。
+        r = matched.get(j["id"])
         # 「这个状态接下来能点什么」由 Python 算好带过去，**TS 侧不另写一套状态机**。
         # 两份状态机迟早会分叉，而分叉的样子是：页面画出一个按钮，服务端拒绝它。
         # 台账里没有这一行 = 还没投，它也有下一步（「我投了」），所以这句要在
@@ -4359,9 +4376,11 @@ def main(argv=None, *, show_next_step=True) -> int:
         j["nextStatuses"] = tk.next_steps((r.get("status") or "") if r else "")
         if not r:
             continue
-        status = (r.get("status") or "applied").strip()
+        status = r["status"].strip()
+        matched_jobs.append(j)
         j["applied"] = {"jobId": j["id"], "date": (r.get("date") or "").strip(),
                         "status": status,
+                        **({"outcome_reason": r["outcome_reason"]} if r.get("outcome_reason") else {}),
                         # 状态码是给统计用的英文值，页面上要说人话——由状态机的
                         # `say()` 译，不让 TS 侧另抄一份词表。
                         "statusLabel": tk.say(status),
@@ -4379,6 +4398,12 @@ def main(argv=None, *, show_next_step=True) -> int:
             if primary is not None and not primary.get("applied"):
                 primary["applied"] = j["applied"]
                 primary["nextStatuses"] = j["nextStatuses"]
+                if "hrViewed" in j:
+                    primary["hrViewed"] = j["hrViewed"]
+                elif "hrViewed" in primary:
+                    # 旧版按钮把标记写在显示的主岗位；继续在原位置读取、修改和撤销。
+                    j["hrViewed"] = primary["hrViewed"]
+                    primary["hrViewedJobId"] = primary["id"]
     # **这家你已经投过几个了。** 同在 applied 回接之后算，理由和下一步一样。
     #
     # 国内投递里同一家公司连投多个岗是有代价的：大厂的 ATS 把同一人的记录
@@ -4399,18 +4424,12 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 它认四种写法）。只数个数的那一版说不出「短期内」是真是假 —— 判据见
     # `SAME_COMPANY_DAYS`。
     _sent_at: dict[str, list[str]] = collections.defaultdict(list)
-    for j in jobs:
+    for j in matched_jobs:
         _a = j.get("applied")
         _k = cluster_key(j.get("company") or "")
         if _a and _k:
             _sent_at[_k].append((_a.get("date") or "").strip())
     _now = _dt.date.today()
-    # `url → first_seen`。原来它只在下面算 `counts["ready_old"]` 时才建，
-    # 注释写着「面板不显示它，不必为一个计数多带一列出去」——
-    # 而那句话已经变成循环（见 `queuedDays` 那段）。现在逐岗也要用它。
-    _first_seen_all = {e.get("url"): e.get("first_seen")
-                       for e in seen.values()
-                       if isinstance(e, dict) and e.get("url")}
 
     # 逐岗的下一步**必须在 applied 回接之后算**——它要看投递状态。
     # 放在前面算的话，已投/已面的岗会被判成「材料就绪，去投递」。
@@ -4422,7 +4441,7 @@ def main(argv=None, *, show_next_step=True) -> int:
         # **它在你手上排了多久**（见这个键上面那段说明）。判据要看 `funnels`，
         # 所以填在这儿，不在上面那个字典字面量里。
         if "materials" in j["funnels"] and "applied" not in j["funnels"]:
-            _q = _days_since(_first_seen_all.get(j.get("url")) or "", _now)
+            _q = _days_since(source_entries[j["id"]].get("first_seen") or "", _now)
             if _q is not None:
                 # **原始天数全给，「够不够久」单独标一个。**
                 #
@@ -4474,7 +4493,7 @@ def main(argv=None, *, show_next_step=True) -> int:
     #
     # 少了这一行，那边 `counts.get("offers", 0)` 恒为 0：修法只落在单页版上，
     # 而用户看的是这一份。同一个数两处各建一份，正是这次要修的形状本身。
-    n_offer = sum(1 for j in jobs
+    n_offer = sum(1 for j in matched_jobs
                   if j.get("applied")
                   and (j["applied"].get("status") or "").strip().lower()
                   in OFFER_STATUSES)
@@ -4495,19 +4514,15 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 会排掉「投了之后又标不投」「深评判出局」的岗：那些台账行明明匹配上了，
     # 只是页面上不占行。拿 n_sent 判会把它们说成「公司名/岗位名写法不一致」，
     # 诊断指错方向（纯 UI 操作就能触发：点「我投了」再点「不投这个岗」）。
-    n_matched = sum(1 for j in jobs if j.get("applied"))
+    n_matched = len(matched_jobs)
     if len(trows) > n_matched:
         # 说出来，别静默。对不上多半是公司名/岗位名写法不一致，用户能自己改 CSV。
         # **不把这几条算进格子里**：格子点开只能显示匹配上的岗，算进去就又回到
         # 「数字比点开看到的多」——那正是这次要修的东西。
-        print(f"  投递记录 {len(trows)} 条，其中 {len(trows) - n_matched} 条在职位列表里"
-              f"匹配不到对应岗位（公司名或岗位名写法不一致）；"
-              f"流水线只数匹配上的，点开才看得到")
+        print(f"  投递记录 {len(trows)} 条，能确定对应岗位的有 {n_matched} 条，"
+              f"另有 {len(trows) - n_matched} 条未计入总览。")
 
     # 下一步用面板那套 next_step 算 —— 两个页面不能各给各的建议
-    # `url → first_seen` 上面已经建过一份（`_first_seen_all`）——
-    # 逐岗的 `queuedDays` 和这里的 `ready_old` 用的是**同一个**，
-    # 两份各建一遍就是等它们哪天不一致。
     counts = {
         "scraped": len(seen), "ranked": n_ranked, "materials": n_mat,
         "applied": n_sent, "interviewing": n_intv, "offers": n_offer,
@@ -4531,11 +4546,7 @@ def main(argv=None, *, show_next_step=True) -> int:
         # **≤7 天 2/27、8-14 天 2/95、>14 天 8/34（23%）** ——
         # 超过两周那一档，将近四分之一已经没了。
         # 阈值直接用 `STALE_POSTING_DAYS`（14），不另立一个数。
-        "ready_old": sum(
-            1 for j in jobs
-            if "materials" in j["funnels"] and "applied" not in j["funnels"]
-            and (lambda a: a is not None and a > STALE_POSTING_DAYS)(
-                _days_since(_first_seen_all.get(j.get("url")) or ""))),
+        "ready_old": sum(1 for j in jobs if j["queuedLong"]),
         # 这批里**可以直接发**的那两档（见 `STRONG_VERDICTS`）。
         # 分开数是因为「可以考虑」那一档的定义是「先问清楚再决定」，
         # 把它和「值得投」加成一个数去催人发，等于替用户做了他还没做的决定。
@@ -4581,7 +4592,7 @@ def main(argv=None, *, show_next_step=True) -> int:
     # **守卫钉的是夹具，活的那条导出路径当时没有闸门。**
     top = next((j["url"] for j in jobs
                 if j["score"] is not None and not j.get("materials")
-                and not j.get("expired") and not j.get("skipped")
+                and not is_parked(j) and not j.get("applied")
                 and is_sellable(j.get("verdict") or "")), None)
     # 「现在还能投几个」——`next_step` 靠它判断名单是不是快见底了。
     # 口径必须与页面那份行集一致（`App.tsx` 的 `sellable`）：排掉重复挂法、

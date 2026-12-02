@@ -44,45 +44,30 @@ class TheCountIsProduced(unittest.TestCase):
     def test_the_key_exists(self):
         self.assertIn('"ready_old": sum(', EX, "导出侧还没有这个数")
 
-    def test_it_uses_the_existing_threshold(self):
-        """14 天这个数仓库里已经有了（`STALE_POSTING_DAYS`），别再立一个。
+    def test_shared_url_roles_use_their_own_queue_age(self):
+        import json
+        import tempfile
+        from datetime import date, timedelta
+        from unittest.mock import patch
+        from tests.test_dup_grouping import _mk, entry
+        from tests.test_materials_and_status_reach_the_panel import _app_dir
 
-        **要那行代码，不是常量名出现过。** 上面那段注释里就写着
-        「阈值直接用 `STALE_POSTING_DAYS`（14）」—— 只验名字的话，
-        把代码里的比较换成 `> 21` 照样绿（变异实测）。"""
-        i = EX.index('"ready_old": sum(')
-        self.assertIn("a > STALE_POSTING_DAYS", EX[i:i + 400],
-                      "比较那一行没用共享阈值")
-
-    def test_it_counts_the_same_set_as_ready(self):
-        """分子必须是 `ready` 的子集 —— 口径一分叉，两个数就没法一起读。"""
-        i = EX.index('"ready_old": sum(')
-        seg = EX[i:i + 400]
-        self.assertIn('"materials" in j["funnels"]', seg)
-        self.assertIn('"applied" not in j["funnels"]', seg)
-
-    def test_it_reads_first_seen_not_the_posting_date(self):
-        """用 `date` 就变成另一个问题了（而且只有 10% 的岗有）。
-
-        **变量名 2026-08-25 改过：`_first_seen` → `_first_seen_all`。**
-        那天逐岗也开始要这个数（`queuedDays`，名单上标「排了 N 天没发」），
-        于是那份查找表提前建、两处共用；原来那份局部的删掉了。
-        """
-        i = EX.index('"ready_old": sum(')
-        self.assertIn("_first_seen_all.get(", EX[i:i + 400])
-
-    def test_the_lookup_is_built_from_seen(self):
-        self.assertIn('_first_seen_all = {e.get("url"): e.get("first_seen")', EX)
-
-    def test_only_one_lookup_is_built(self):
-        """**两处必须读同一份。** 各建一份就是等它们哪天不一致。"""
-        self.assertEqual(EX.count('= {e.get("url"): e.get("first_seen")'), 1,
-                         "又建了第二份 first_seen 查找表")
-
-    def test_the_per_job_field_reads_the_same_one(self):
-        """逐岗那个 `queuedDays` 和这里的计数同源 —— 否则一屏两个数。"""
-        line = next(l for l in EX.splitlines() if "_q = _days_since(" in l)
-        self.assertIn("_first_seen_all.get(", line)
+        url = "https://example.org/shared"
+        jobs = {}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out = root / "dashboard"
+            apps = root / "users" / "张三" / "documents" / "applications"
+            for title, days in (("销售", ex.STALE_POSTING_DAYS + 1), ("研发", 0)):
+                jobs[title] = dict(entry(url, title, 80), company="甲科技",
+                                   first_seen=(date.today() - timedelta(days=days)).isoformat())
+                _app_dir(apps, f"甲科技_{title}", url, with_pdf=False, with_outreach=True)
+            _mk(root, jobs, {})
+            with patch.object(ex, "ROOT", root), patch.object(ex, "OUT_DIR", out):
+                self.assertEqual(ex.main(show_next_step=False), 0)
+            snapshot = json.loads((out / "data.json").read_text(encoding="utf-8"))
+        ages = {j["title"]: (j["queuedDays"], j["queuedLong"]) for j in snapshot["jobs"]}
+        self.assertEqual(ages, {"销售": (ex.STALE_POSTING_DAYS + 1, True), "研发": (0, False)})
 
     def test_the_two_ages_are_distinguished(self):
         i = EX.index('"ready_old": sum(')

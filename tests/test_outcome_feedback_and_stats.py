@@ -26,6 +26,38 @@ import tracker as tk  # noqa: E402
 
 class ReasonIsOptionalAndTyped(unittest.TestCase):
 
+    def test_legacy_csv_can_be_updated_and_undone_using_the_returned_version(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "tracker.csv"
+            path.write_text("company,role,status,source,custom\n甲,研发,applied,https://example.org/a\n"
+                            "乙,销售,applied,,保留\n", encoding="utf-8-sig")
+            cols, rows = tk.load(path)
+            result = tk.set_status(path, rows[0], {}, "interview", "2026-09-01")
+            new_cols, updated = tk.load(path)
+            self.assertEqual(new_cols, [*cols, "notes"])
+            self.assertEqual(result["version"], tk.row_version(updated[0]))
+            other = tk.set_status(path, updated[1], {}, "rejected", "2026-09-01", reason="salary")
+            self.assertTrue(other["ok"])
+            self.assertTrue(tk.undo(path, updated[0], result["prev"], "2026-09-01",
+                                    version=result["version"])["ok"])
+            self.assertEqual(tk.load(path)[1][0]["status"], "applied")
+            self.assertEqual(tk.load(path)[1][1]["custom"], "保留")
+            self.assertEqual(tk.load(path)[1][1]["outcome_reason"], "salary")
+            self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"))
+
+    def test_malformed_csv_is_preserved_on_write(self):
+        import tempfile
+        for csv in ("role,role\n甲,乙\n", "role,status\n甲,applied,额外内容\n",
+                    'role,status\n"没有闭合,applied\n'):
+            with self.subTest(csv=csv), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "tracker.csv"
+                path.write_text(csv, encoding="utf-8")
+                before = path.read_bytes()
+                with self.assertRaises(tk.Unreadable):
+                    tk.set_status(path, None, {"title": "丙"}, "applied", "2026-09-01")
+                self.assertEqual(path.read_bytes(), before)
+
     def test_first_option_is_no_reason_given(self):
         """最常见的情况要排第一个——多数拒信不说理由。"""
         self.assertEqual(tk.REASONS[0][0], "no_reason")
@@ -215,6 +247,15 @@ class TheBucketsAddUp(unittest.TestCase):
     def _stats(self, jobs):
         import export_web_data as ex
         return ex.outcome_stats(jobs, [])
+
+    def test_declining_an_offer_records_a_reply_from_the_direct_employer(self):
+        stats = self._stats([{"applied": {"status": "offer declined", "outcome_reason": "salary"},
+                              "company": "甲科技", "viaHeadhunter": False}])
+        counts = {b["k"]: b["n"] for b in stats["buckets"]}
+        self.assertEqual(counts["约面或更远"], 1)
+        self.assertEqual(counts.get("被拒", 0), 0)
+        self.assertEqual(stats["directCosSample"], ["甲科技"])
+        self.assertEqual(stats["reasons"], [])
 
     def test_every_applied_job_lands_in_exactly_one_bucket(self):
         import export_web_data as ex

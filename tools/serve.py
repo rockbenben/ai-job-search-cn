@@ -411,7 +411,8 @@ def _job_and_row(job_id: str):
     """
     user = active_user()
     data = _read_store(seen_path(user))
-    _, entry = find_entry(_cli.seen_of(data), job_id)
+    seen = _cli.seen_of(data)
+    key, entry = find_entry(seen, job_id)
     if entry is None:
         return None, None, None
     path = ROOT / "users" / user / "job_search_tracker.csv"
@@ -420,7 +421,10 @@ def _job_and_row(job_id: str):
     # 写路径用严格的 `tracker.load`：GBK 台账降级成空表再写回，会把整份
     # 中文记录覆盖成一行。读/显示那条仍走 `bd.load_tracker` 的宽容版。
     _, trows = tracker.load(path)
-    return job, path, bd.match_tracker(job, job["url"], trows, strict=True)
+    row = bd.match_tracker(job, job["url"], trows, strict=True)
+    if row is not None and bd.matched_tracker_rows(seen, trows).get(key) is not row:
+        raise ValueError("这条投递记录可能对应多个岗位，请先核对职位名和链接")
+    return job, path, row
 
 
 def apply_status(job_id: str, status: str, reason: str | None = None) -> dict:
@@ -434,9 +438,13 @@ def apply_status(job_id: str, status: str, reason: str | None = None) -> dict:
         job, path, row = _job_and_row(job_id)
     except tracker.Unreadable as exc:
         return {"ok": False, "error": str(exc), "code": "tracker_unreadable"}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "code": "ambiguous_tracker"}
     if job is None:
         return not_found()
     now = (row.get("status") or "").strip() if row else ""
+    if reason and status != "rejected":
+        return {"ok": False, "error": "请刷新并核对投递状态。确认被拒后，点「挂了」再选原因。"}
     # **补一条原因不是状态转移**：状态不变，只往当前这一行补一个字段。所以它不过
     # `can_go`——终结态按设计没有任何后继（`tracker.NEXT` 不给，那是 `undo` 里
     # 「无条件清空原因」的前提），补原因走 `can_go` 必然被自己挡下来，
@@ -465,6 +473,8 @@ def undo_status(job_id: str, prev, version: str | None = None) -> dict:
         job, path, row = _job_and_row(job_id)
     except tracker.Unreadable as exc:
         return {"ok": False, "error": str(exc), "code": "tracker_unreadable"}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "code": "ambiguous_tracker"}
     if job is None:
         return not_found()
     if row is None:
@@ -1122,7 +1132,7 @@ class Handler(BaseHTTPRequestHandler):
                     sys.stderr.write(f"  {_LOG_VERB.get(path, path)}：{what}" + chr(10))
             # 台账读不出来不是「这个岗没了」——给 409 和 code，页面才能说
             # 「投递记录是 GBK，另存为 UTF-8」，而不是让用户去找一个还在的岗。
-            if not result.get("ok") and result.get("code") in ("tracker_unreadable", "stale_write"):
+            if not result.get("ok") and result.get("code") in ("tracker_unreadable", "stale_write", "ambiguous_tracker"):
                 return self._json(409, result)
             return self._json(200 if result.get("ok") else 404, result)
         except NoActiveUser as exc:

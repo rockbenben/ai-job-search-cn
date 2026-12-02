@@ -167,9 +167,7 @@ class InterviewStageIsNotHardcodedToZero(unittest.TestCase):
     def test_it_reuses_the_shared_matcher(self):
         """别再写第二套匹配。共享那份知道 51job 同 URL 挂两个岗的陷阱。"""
         import export_web_data as ex
-        self.assertTrue(hasattr(ex, "match_tracker"),
-                        "没复用 build_dashboard.match_tracker")
-        self.assertIs(ex.match_tracker, bd.match_tracker)
+        self.assertIs(ex.matched_tracker_rows, bd.matched_tracker_rows)
 
     def test_interview_statuses_come_from_one_place(self):
         import export_web_data as ex

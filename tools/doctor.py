@@ -776,6 +776,8 @@ def count_ready(udir, seen: dict) -> tuple[int, int | None, int | None]:
         try:
             with tr.open(encoding="utf-8-sig", newline="") as fh:
                 for row in _csv.DictReader(fh):
+                    if "status" in row and not (row["status"] or "").strip():
+                        continue
                     u = (row.get("source") or "").strip()
                     if u:
                         sent_urls.add(u.split("#", 1)[0])
@@ -1623,8 +1625,10 @@ def check_repo(want_user: str = "") -> dict:
 
             with tracker.open(encoding="utf-8-sig", newline="") as fh:
                 for row in csv.DictReader(fh):
-                    n_applied += 1
                     s = (row.get("status") or row.get("Status") or "").strip().lower()
+                    if not s:
+                        continue
+                    n_applied += 1
                     if s in OFFER_STATUSES:
                         n_offer += 1
                     elif s in INTERVIEW_STATUSES:

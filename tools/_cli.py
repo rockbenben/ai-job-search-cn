@@ -845,7 +845,7 @@ def read_json(path, *, default=None):
         raise SystemExit(2) from None
 
 
-def read_tracker_rows(path) -> list:
+def read_tracker_rows(path, *, submitted_only=False) -> list:
     """投递记录 CSV → `[{列名: 值}]`。读不了就报一句、返回空，不抛栈。
 
     ## 两个坑各中过一次
@@ -873,7 +873,10 @@ def read_tracker_rows(path) -> list:
         return []
     try:
         with p.open(encoding="utf-8-sig", newline="") as fh:
-            return list(_csv.DictReader(fh))
+            rows = _csv.DictReader(fh)
+            if submitted_only:
+                return [row for row in rows if (row.get("status") or "").strip()]
+            return list(rows)
     except UnicodeDecodeError as exc:
         print(f"警告: {p} 不是 UTF-8（{exc.reason}），本次跳过投递记录匹配；"
               f"请把它另存为 UTF-8 CSV", file=sys.stderr)
@@ -2601,6 +2604,8 @@ def sendable_state(user: str, seen: dict):
     tr = ROOT / "users" / user / "job_search_tracker.csv"
     # 台账可能是 Excel 存出来的（BOM/GBK）；读法只留 `read_tracker_rows` 一份。
     for r in read_tracker_rows(tr):
+        if "status" in r and not (r["status"] or "").strip():
+            continue
         u = (r.get("source") or "").strip()
         if u:
             applied.add(u)
