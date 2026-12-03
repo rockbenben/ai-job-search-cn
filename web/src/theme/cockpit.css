@@ -1794,6 +1794,7 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
 .portal-sw input { cursor: pointer; }
 .portal-sw b { color: var(--lit); font-weight: 600; }
 .portal-how { color: var(--dim); }
+.portal-search-link { display: block; width: fit-content; }
 .portal-how i { font-style: normal; color: var(--faint); margin-left: 4px; }
 .portal-n { color: var(--lit); font-variant-numeric: tabular-nums; }
 .portal-n b { font-family: var(--mono); font-weight: 600; }

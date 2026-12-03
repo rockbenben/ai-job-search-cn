@@ -1,9 +1,32 @@
 """招聘网页上可复核的搜索条件、工作城市和正文范围。"""
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 
 DOMAINS = {"猎聘": "liepin.com", "BOSS": "zhipin.com", "智联": "zhaopin.com", "前程无忧": "51job.com"}
+
+
+def liepin_search_link(raw, query):
+    """只重建已观察到的官方关键词、城市搜索，不复制会话参数。"""
+    if not isinstance(raw, str) or not isinstance(query, str) or not query.strip():
+        return None
+    try:
+        url = urlsplit(raw)
+    except ValueError:
+        return None
+    if (url.scheme != "https" or url.netloc != "www.liepin.com"
+            or url.path.rstrip("/") != "/zhaopin"):
+        return None
+    params = parse_qs(url.query, keep_blank_values=True)
+    if params.get("key") != [query]:
+        return None
+    filters = {}
+    for name in ("city", "dq"):
+        if name in params:
+            if len(params[name]) != 1 or not re.fullmatch(r"[0-9]{3,9}", params[name][0]):
+                return None
+            filters[name] = params[name][0]
+    return "https://www.liepin.com/zhaopin/?" + urlencode({**filters, "key": query})
 
 
 def verified_search(evidence, site, query, city, rows):

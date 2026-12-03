@@ -455,6 +455,10 @@ export function Portals({ portals, onChanged, staleDays }: {
               {(["list", "detail", "salary"] as const).map(stage => p.pageResults?.[stage] && (
                 <span key={stage}><br />{{list: "列表", detail: "详情", salary: "薪资"}[stage]}最近一次{p.pageResults[stage]}</span>
               ))}
+              {p.pageResults?.searchUrl && (
+                <a className="portal-search-link" href={p.pageResults.searchUrl}
+                   target="_blank" rel="noopener noreferrer">打开猎聘搜索结果</a>
+              )}
             </span>
 
             <span className="portal-n">

@@ -455,6 +455,12 @@ def main(argv=None) -> int:
                               if k in meta}
         if args.round_id:
             record.update(round_id=args.round_id, outcome="ok")
+        page_evidence = meta.get("browserSearch")
+        if browser_query and site == "猎聘" and isinstance(page_evidence, dict):
+            search_link = browser_results.liepin_search_link(
+                page_evidence.get("resultsUrl") or page_evidence.get("url"), query)
+            if search_link:
+                record["searchUrl"] = search_link
         if counts is not None:
             record["coverage"] = counts
         if retry_without_age:

@@ -933,6 +933,11 @@ def latest_page_results(qlog):
             outcome = check.get("outcome", "ok")
             if rounds.get(site) == rid and outcome in labels:
                 results[site][stage] = labels[outcome]
+                if site == "猎聘" and stage == "list":
+                    results[site].pop("searchUrl", None)
+                    link = browser_results.liepin_search_link(check.get("searchUrl"), check.get("query"))
+                    if link:
+                        results[site]["searchUrl"] = link
                 coverage = check.get("coverage")
                 if stage == "list" and coverage:
                     results[site][stage] += (

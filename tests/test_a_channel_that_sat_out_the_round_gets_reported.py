@@ -42,6 +42,30 @@ import query_yield  # noqa: E402
 
 
 class BrowserPageEvidence(unittest.TestCase):
+    def test_blank_liepin_tab_preserves_only_an_official_search_link(self):
+        query = "智能体 产品经理"
+        url = "https://www.liepin.com/zhaopin/?city=020&dq=020&key=智能体+产品经理"
+        for bad in (url.replace("www.liepin.com", "www.liepin.com.example.org"),
+                    url.replace("city=020", "city=abc"), url.replace("key=", "other="),
+                    url.replace("/zhaopin/", "/login/"), "about:blank"):
+            self.assertIsNone(browser_results.liepin_search_link(bad, query))
+        with Fake([{"round_id": "r", "expected": ["猎聘"]}]) as fake, patch.object(ingest, "ROOT", fake.root):
+            batch = fake.root / "page.json"
+            batch.write_text(json.dumps({"jobs": [{"title": "先前显示的职位"}], "meta": {"browserSearch": {
+                "query": query, "city": "上海", "state": "results", "url": "about:blank",
+                "resultsUrl": url + "&tracking=private"}}}), encoding="utf-8")
+            ingest.main(["--user", "u", "--apply", "--round-id", "r", "--portal", "liepin-browser",
+                         "--query", query, "--city", "上海", "--input", str(batch)])
+            store = fake.root / "users/u/job_scraper/seen_jobs.json"
+            doc = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(doc["seen"], {})
+            result = export_web_data.latest_page_results(doc["query_log"])["猎聘"]
+            self.assertEqual(result["list"], "搜索未完成")
+            self.assertEqual(result["searchUrl"], browser_results.liepin_search_link(url, query))
+            self.assertNotIn("tracking", result["searchUrl"])
+            doc["query_log"].append({"round_id": "r", "portal": "liepin-browser", "outcome": "captcha"})
+            self.assertNotIn("searchUrl", export_web_data.latest_page_results(doc["query_log"])["猎聘"])
+
     def test_form_text_alone_cannot_confirm_the_submitted_search(self):
         page = {"state": "results", "city": "上海", "query": "智能体"}
         base = "https://www.zhipin.com/web/geek/jobs"

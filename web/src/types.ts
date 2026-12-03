@@ -744,7 +744,7 @@ export interface CommandGroup {
  * 需要知道是这个原因，而不是以为工具坏了。
  */
 export interface Portal {
-  pageResults?: Partial<Record<"list" | "detail" | "salary", string>>;
+  pageResults?: Partial<Record<"list" | "detail" | "salary" | "searchUrl", string>>;
   pageHolds?: { label: string; command: string }[];
   name: string;
   /** 开着没。关掉之后 `/job-scrape` 跳过它 */
