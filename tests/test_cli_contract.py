@@ -111,6 +111,7 @@ class PerUserToolsAcceptUser(unittest.TestCase):
     NO_USER_DATA = {
         # 开发侧检查工具，不读任何人的资料
         "lint_skills.py": "检查两族技能壳与 workflows 的接线",
+        "browser_context.py": "读取操作系统的默认 HTTPS 浏览器及其默认个人资料，与求职工作区用户无关",
         "security_guards.py": "检查权限白名单与 gitignore 规则",
         # 下面两个碰用户数据，但「按用户切换」对它们没有意义
         "verify_pdf.py": "按位置参数收 PDF 路径，路径里已经带着是谁的了",

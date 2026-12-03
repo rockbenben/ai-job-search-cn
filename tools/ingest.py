@@ -325,7 +325,12 @@ def main(argv=None) -> int:
         else:
             header.setdefault("page_checks", []).append(dict(record, stage=args.stage, url=args.job_url))
         _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1), expect=stamp)
-        print("已记录渠道结果")
+        if args.outcome == "captcha":
+            step = {"list": "职位列表", "detail": "职位详情", "salary": "薪资"}[args.stage]
+            print(f"{PORTAL_ALIAS[args.portal]}的{step}需要本人验证。请在原浏览器标签页完成验证，"
+                  "然后回复「已处理」，我会从这里接着查。")
+        else:
+            print("已记录渠道结果")
         return 0
     rows, meta = load_batch(args.input)
     portal = args.portal or meta.get("portal") or ""

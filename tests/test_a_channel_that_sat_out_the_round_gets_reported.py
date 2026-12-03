@@ -20,6 +20,8 @@
 而这两件事的下一步正好相反 —— 前者说明这条渠道这轮挖空了，后者说明它漏了。
 """
 import json
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
@@ -317,13 +319,19 @@ class ADryChannelIsReported(unittest.TestCase):
             batch.write_text(json.dumps(rows), encoding="utf-8")
             for _ in range(2):
                 ingest.main(args + ["--input", str(batch)])
-            ingest.main(args + ["--stage", "detail", "--job-url", rows[0]["url"], "--outcome", "captcha"])
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                ingest.main(args + ["--stage", "detail", "--job-url", rows[0]["url"], "--outcome", "captcha"])
+            self.assertIn("BOSS的职位详情需要本人验证", output.getvalue())
             doc = json.loads(store.read_text(encoding="utf-8"))
             self.assertEqual(len(doc["seen"]), 1)
             entry = next(iter(doc["seen"].values()))
             self.assertEqual(entry["otherLocations"], [{"url": rows[1]["url"], "location": "上海·嘉定"}])
             log = doc["query_log"]
             self.assertEqual(export_web_data.latest_page_results(log)["BOSS"], {"detail": "需验证", "list": "可读"})
+            ingest.main(args + ["--stage", "detail", "--job-url", rows[0]["url"], "--outcome", "ok"])
+            updated = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(export_web_data.latest_page_results(updated["query_log"])["BOSS"]["detail"], "可读")
             self.assertTrue(auto_progress.round_progress(log, doc["seen"], ["r1"])["rounds"][0]["searched"])
 
     def test_city_mismatch_requires_another_search(self):

@@ -18,6 +18,7 @@ import { loadHidden, saveHidden, isHidden, compile, appliedCompanySet,
 import { GATE_FAIL, type Job } from "./types";
 import { loadSnapshot, type Snapshot } from "./data/load";
 import { Portals, blockNeedsYou } from "./components/Portals";
+import { verificationNotice } from "./data/portal-verification";
 import {
   hasServer, loadDelta, saveDelta, deltaFrom, applyDelta, postSkip, postRestore,
   postExpire,
@@ -376,14 +377,15 @@ export default function App() {
 
   const blockedNeedsYou = portals.filter((p) => p.blocked && blockNeedsYou(p));
   const blockedNeedsIp = portals.filter((p) => p.blocked && !blockNeedsYou(p));
+  const verifyNotice = verificationNotice(portals);
   const settingsAlarm =
-    blockedNeedsYou.length
+    verifyNotice || (blockedNeedsYou.length
       ? `${blockedNeedsYou.map((p) => p.name).join("、")} 被拦住了`
       : blockedNeedsIp.length
         ? `${blockedNeedsIp.map((p) => p.name).join("、")} 被平台限流了，换个网络再试`
         : need.length
           ? `还差 ${need.length} 项要装`
-          : "";
+          : "");
 
   //: ⚠️ 这两个 hook 必须留在下面那个提前 `return` 之前，否则 snap===null 分支变化会导致页面整个空白而构建是绿的。
   const [nsHead, nsWhy] = useMemo(() => {
@@ -448,6 +450,7 @@ export default function App() {
       alarm: settingsAlarm.includes("要装") ? "" : settingsAlarm,
       // 复用 blockNeedsYou 判定，按钮上只亮提示标记不弹窗打断
       chips: [
+        ...(verifyNotice ? [{ tone: "alarm" as const, text: verifyNotice }] : []),
         ...(portals.filter((p) => p.blocked && blockNeedsYou(p)).length
           ? [{ tone: "alarm" as const,
                text: `${blockedNeedsYou.map((p) => p.name).join("、")} 被拦住了` }]
@@ -584,7 +587,7 @@ export default function App() {
                   <button
                     type="button"
                     className="mast-alarm"
-                    onClick={() => setDesk(blockedNeedsYou.length || blockedNeedsIp.length ? "portals" : "env")}
+                    onClick={() => setDesk(verifyNotice || blockedNeedsYou.length || blockedNeedsIp.length ? "portals" : "env")}
                   >
                     {settingsAlarm}
                   </button>
