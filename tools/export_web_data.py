@@ -549,13 +549,10 @@ PORTAL_FACTS = {
     "BOSS": {"how": "浏览器读页面", "needsLogin": True, "jd": True,
              "note": "要你在 Chrome 里登录。能投的比例是四家里最高的（约七个岗出一个），"
                      "但一次只给 15 个、没有下一页——抓完就是抓完了，反复抓没用"},
-    "智联": {"how": "浏览器读页面", "needsLogin": True, "jd": True,
-             "note": "要你在 Chrome 里登录。卡片字段最全、详情页最好读，"
-                     "但上海这边挂的薪资普遍偏低，够得着你底线的不多"},
-    "前程无忧": {"how": "浏览器读页面", "needsLogin": True, "jd": True,
-                 "note": "要你在 Chrome 里登录，否则返回的是本地泛招聘。能翻 50 页最深，"
-                         "但它的列表页不给逐个职位的链接，读不到职位描述——"
-                         "抓回来的岗大多只能凭标题和薪资判，至今 0 个能投"},
+    "智联": {"how": "浏览器读页面", "needsLogin": False, "jd": True,
+             "note": "公开搜索能看到岗位和部分职位正文。个性化推荐需要登录，部分岗位的薪资未公开。"},
+    "前程无忧": {"how": "浏览器读页面", "needsLogin": False, "jd": True,
+                 "note": "登录后可看个性化岗位。也能按城市和关键词搜索，打开职位详情时可能需要本人验证。"},
 }
 
 
@@ -910,6 +907,32 @@ def off_supply(portals: list):
     return (top.get("name") or "?", n, round(n * 100 / tot), held)
 
 
+def latest_page_results(qlog):
+    """各站最近登记的一轮，每一步只显示最后一次读取的结果。"""
+    labels = {"ok": "可读", "unavailable": "未公开", "captcha": "需验证",
+              "login_required": "需登录", "load_failed": "未加载", "rate_limited": "被限流",
+              "city_mismatch": "城市待核对", "missing_dates": "日期不全"}
+    rounds, results = {}, {}
+    for event in qlog or []:
+        rid = event.get("round_id")
+        if not rid:
+            continue
+        if "expected" in event:
+            for site in event["expected"]:
+                rounds[site] = rid
+                results[site] = {}
+            checks = event.get("page_checks") or []
+        else:
+            checks = [event]
+        for check in checks:
+            site = qy.norm(check.get("portal"))
+            stage = check.get("stage", "list")
+            outcome = check.get("outcome", "ok")
+            if rounds.get(site) == rid and outcome in labels:
+                results[site][stage] = labels[outcome]
+    return results
+
+
 def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
     """给面板的「招聘网站」那一块：每个渠道抓了多少、最近哪天抓的、开着还是关着。
 
@@ -917,6 +940,7 @@ def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
     """
     on = portals_enabled(user)
     budget = _portal_budget(user)
+    page_results = latest_page_results(qlog)
     by = collections.defaultdict(
         lambda: {"jobs": 0, "sellable": 0, "everSellable": 0, "withJd": 0})
     # **JD 落库率要单列。** 2026-08-19 实测：猎聘 66.3%，而 BOSS 0.8%、智联 1.4%、
@@ -991,6 +1015,7 @@ def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
             "name": name, "enabled": on.get(name, True),
             "how": f["how"], "needsLogin": f["needsLogin"], "jd": f["jd"],
             "note": f["note"],
+            "pageResults": page_results.get(name, {}),
             "jobs": by[name]["jobs"], "sellable": by[name]["sellable"],
             # 累计判过「能投」的（不减已投/已下线/已跳过）—— 判据见上面
             # `ever_ids` 那段：这个才是「这家给过我几个」。
@@ -1476,7 +1501,12 @@ def _block_state(budget: dict, name: str) -> dict:
     can_scrape = any(
         not pb.block_state(budget or {}, name, now, lg)["blocked"]
         for lg in pb.lanes_of(name))
+    browser = pb.channel_of(name, "browser")
+    holds = [stage for stage in pb.PAGE_STAGES if pb.page_hold(budget or {}, browser, stage)]
     return {"blocked": st["blocked"], "canScrape": can_scrape,
+            **({"pageHolds": [{"label": pb.PAGE_STAGES[s],
+                               "command": f"python tools/portal_budget.py --clear {browser} --stage {s}"}
+                              for s in holds]} if holds else {}),
             "blockedWhy": st["why"],
             "blockedHeldHours": (max(1, round(st["held_minutes"] / 60))
                                  if st["blocked"] else 0),
@@ -2886,6 +2916,39 @@ def plain(text: str) -> str:
     return _CJK_GAP.sub("", out)
 
 
+def requirement_conflicts(entry, description):
+    """只显示能回到卡片和正文核实的原话；旧评分也可从明确的年限要求还原。"""
+    fields = {"工作年限": "workYears", "学历": "eduLevel", "地点": "location", "薪资": "salary"}
+    conflicts = []
+    breakdown = entry.get("rank_breakdown") or {}
+    records = breakdown.get("条件差异") if isinstance(breakdown, dict) else None
+    for item in records if isinstance(records, list) else []:
+        if not isinstance(item, dict):
+            continue
+        field = item.get("项目")
+        card, body = item.get("卡片"), item.get("正文")
+        if (isinstance(field, str) and field in fields and isinstance(card, str) and card.strip()
+                and card in str(entry.get(fields[field]) or "")
+                and isinstance(body, str) and body.strip() and body in description):
+            conflicts.append({"field": field, "card": plain(card), "body": plain(body)})
+    if any(c["field"] == "工作年限" for c in conflicts):
+        return conflicts
+    card = str(entry.get("workYears") or "").strip()
+    bounds = re.fullmatch(r"(\d{1,2})\s*[-~至–]\s*(\d{1,2})\s*年", card)
+    if bounds:
+        for clause in re.split(r"[。；;！？\n，,]", description):
+            years = re.search(r"(?<!\d)(\d{1,2})\s*年(?:及)?以上[^。；，]{0,45}?经验", clause)
+            if not years or re.search(r"优先|加分|最好|其中", clause):
+                continue
+            minimum = int(years[1])
+            if minimum > int(bounds[2]) or (
+                minimum < int(bounds[1]) and re.search(r"(工作|从业)经验", years[0])
+            ):
+                conflicts.append({"field": "工作年限", "card": card, "body": clean(years[0])})
+                break
+    return conflicts
+
+
 def gates_from_breakdown(entry: dict) -> list[dict]:
     """粗筛存下的那份门判定 → 面板形状。**没有 `evaluation.md` 时的唯一来源。**
 
@@ -4141,6 +4204,14 @@ def main(argv=None, *, show_next_step=True) -> int:
                     mats["generatedOn"] = o["generated_on"]
                 job["materials"] = mats
         jobs.append(job)
+        locations = [{"location": plain(item["location"]), "url": item["url"]}
+                     for item in e.get("otherLocations") or []
+                     if isinstance(item, dict) and isinstance(item.get("location"), str)
+                     and item["location"].strip() and isinstance(item.get("url"), str)
+                     and item["url"].startswith(("https://", "http://"))]
+        if locations:
+            job["primaryLocation"] = plain(e.get("location") or "")
+            job["otherLocations"] = locations
         source_entries[job["id"]] = e
         if app is not None:
             directory_jobs[app["dir"]] = job
@@ -4164,6 +4235,9 @@ def main(argv=None, *, show_next_step=True) -> int:
             desc = json.loads(p.read_text(encoding="utf-8")).get("description") or ""
         except json.JSONDecodeError:
             continue
+        conflicts = requirement_conflicts(source_entries[job["id"]], desc)
+        if conflicts:
+            job["requirementConflicts"] = conflicts
         norm = re.sub(r"\s+", "", desc)
         if len(norm) < 80:
             continue          # 太短的正文撞车概率高，不归组

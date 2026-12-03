@@ -51,6 +51,8 @@ def round_progress(log, seen, round_ids, decisions=None):
             rounds[rid] = {"id": rid, "expected": sorted(set(event["expected"])),
                            "new": 0, "strong": 0, "unrated": 0}
             attempts[rid] = {}
+            if event.get("page_checks"):
+                rounds[rid]["page_checks"] = event["page_checks"]
         elif rid in rounds:
             site = norm(event.get("portal"))
             if site not in rounds[rid]["expected"]:
@@ -59,6 +61,8 @@ def round_progress(log, seen, round_ids, decisions=None):
             city = str(event.get("city") or "").strip()
             page = event.get("page")
             new = event.get("new")
+            if event.get("outcome") == "city_mismatch" and type(new) is int and new > 0:
+                rounds[rid]["new"] += new
             ok = event.get("outcome", "ok") == "ok" and type(new) is int and new >= 0
             if ok:
                 # 同平台换渠道成功也算恢复。无关键词的失败属于登录等前置检查。

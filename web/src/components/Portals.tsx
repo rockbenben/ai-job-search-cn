@@ -452,6 +452,9 @@ export function Portals({ portals, onChanged, staleDays }: {
               )}
               {p.how}
               {p.needsLogin && <i>· 要你先登录</i>}
+              {(["list", "detail", "salary"] as const).map(stage => p.pageResults?.[stage] && (
+                <span key={stage}><br />{{list: "列表", detail: "详情", salary: "薪资"}[stage]}最近一次{p.pageResults[stage]}</span>
+              ))}
             </span>
 
             <span className="portal-n">
@@ -570,6 +573,11 @@ export function Portals({ portals, onChanged, staleDays }: {
             <Tooltip title={p.note}>
               <span className="portal-note">{p.note}</span>
             </Tooltip>
+            {p.pageHolds?.map(hold => (
+              <span className="portal-note" key={hold.command}>
+                {hold.label}已暂停。本人完成验证后运行 <Cmd>{hold.command}</Cmd>
+              </span>
+            ))}
           </div>
         ))}
       </div>

@@ -192,7 +192,7 @@ def tracker_pairs(user: str) -> set:
     return out
 
 
-def classify(row: dict, idx: dict, pairs: set, seen_pairs: set,
+def classify(row: dict, idx: dict, pairs: set, seen_pairs: Collection[str],
              batch_tokens: Collection[str]) -> tuple:
     """这一条属于哪一类。返回 `(类别, 命中的键或 None)`。
 
@@ -231,7 +231,11 @@ def main(argv=None) -> int:
     ap.add_argument("--start-round", action="store_true", help="登记一轮抓取并打印轮次 ID")
     ap.add_argument("--round-id", metavar="轮次ID", help="把本次查询关联到已登记的一轮")
     ap.add_argument("--page", type=int, help="本次查询的页码，翻页时填写")
-    ap.add_argument("--outcome", choices=ATTEMPT_OUTCOMES,
+    ap.add_argument("--stage", choices=("list", "detail", "salary"), default="list",
+                    help="记录列表、职位正文或薪资的读取结果")
+    ap.add_argument("--job-url", help="所查岗位的详情链接，详情与薪资结果必填")
+    ap.add_argument("--confirmed-empty", action="store_true", help="浏览器页面已明确提示没有职位")
+    ap.add_argument("--outcome", choices=(*ATTEMPT_OUTCOMES, "ok", "unavailable"),
                     help="记录未取得结果的原因，不读候选文件")
     ap.add_argument("--expected", nargs="*", choices=PORTALS,
                     help="本轮实际安排的平台，仅与 --start-round 同用；默认按总览开关")
@@ -239,6 +243,12 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help="真的写进 seen_jobs.json")
     ap.add_argument("--user", help=_cli.HELP_USER)
     args = ap.parse_args(argv)
+    if args.stage != "list" and not (args.outcome and args.job_url):
+        ap.error("记录详情或薪资需要 --outcome 和 --job-url")
+    if args.stage == "list" and (args.job_url or args.outcome in ("ok", "unavailable")):
+        ap.error("列表成功时用 --input 记录岗位")
+    if args.confirmed_empty and not args.input:
+        ap.error("--confirmed-empty 需要 --input")
 
     user = _cli.pick_user(args.user or "", root=ROOT)
     # `--input` **不设 required**：设了的话 `ingest.py --user 查无此人` 会先被
@@ -292,10 +302,10 @@ def main(argv=None) -> int:
         _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1), expect=stamp)
         print(round_id)
         return 0
-    if args.round_id and not any(
+    header = next((item for item in data.get("query_log", []) if
         isinstance(item, dict) and item.get("round_id") == args.round_id and "expected" in item
-        for item in data.get("query_log", [])
-    ):
+    ), None)
+    if args.round_id and header is None:
         ap.error("找不到这个轮次 ID，请使用 --start-round 返回的 ID")
     if args.outcome:
         if not args.apply:
@@ -307,7 +317,10 @@ def main(argv=None) -> int:
         }
         if args.page is not None:
             record["page"] = args.page
-        data.setdefault("query_log", []).append(record)
+        if args.stage == "list":
+            data.setdefault("query_log", []).append(record)
+        else:
+            header.setdefault("page_checks", []).append(dict(record, stage=args.stage, url=args.job_url))
         _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1), expect=stamp)
         print("已记录渠道结果")
         return 0
@@ -324,12 +337,27 @@ def main(argv=None) -> int:
     if page is not None and (type(page) is not int or page < 1 or meta.get("page", page) != page):
         ap.error("请核对搜索结果与命令参数中的页码")
     retry_without_age = not rows and meta.get("droppedNoDate", 0) > 0
+    if args.confirmed_empty and rows:
+        ap.error("有岗位的列表不能标为确认无结果")
+    pending_list = (not rows and not retry_without_age and PORTAL_ALIAS.get(portal) == "BOSS"
+                    and not args.confirmed_empty)
+    received = len(rows)
+    city_mismatches = []
+    if PORTAL_ALIAS.get(portal) == "智联" and city and city != "全国":
+        matched = []
+        for row in rows:
+            location = str(row.get("location") or "").strip()
+            if location and not location.startswith(city.strip().removesuffix("市")):
+                city_mismatches.append(location)
+            else:
+                matched.append(row)
+        rows = matched
 
     idx = _cli.seen_index(user, root=ROOT, seen=seen)
     # **公司名缺失的条目不进「公司+岗位」集合。** `|岗位名` 不是一家公司；
     # 拿它去挡别的候选，等于把两个只是同名、却可能毫无关系的岗当成同一个。
     # 批内新增那一侧也按同一条判据（见下面 `if company:`），两边必须对称。
-    seen_pairs = {pair_key(v.get("company"), v.get("title"))
+    seen_pairs = {pair_key(v.get("company"), v.get("title")): v
                   for v in seen.values()
                   if isinstance(v, dict) and (v.get("company") or "").strip()}
     pairs = tracker_pairs(user)
@@ -360,6 +388,17 @@ def main(argv=None) -> int:
             existing = added[batch_tokens[_cli.job_token(url, title)]]
             existing["date"] = max(existing["date"], date)
             continue
+        if kind == "same_pair":
+            primary = seen_pairs[key]
+            location = str(row.get("location") or "").strip()
+            primary_location = str(primary.get("location") or "").strip()
+            if (location and primary_location and location != primary_location
+                    and url.startswith(("https://", "http://")) and primary.get("url")
+                    and _cli.norm_url(url) != _cli.norm_url(primary["url"])):
+                links = primary.setdefault("otherLocations", [])
+                if not any(_cli.norm_url(item["url"]) == _cli.norm_url(url) for item in links):
+                    links.append({"location": location, "url": url})
+            continue
         if kind != "new":
             continue
 
@@ -389,7 +428,7 @@ def main(argv=None) -> int:
         # 不加：`|岗位名` 不是「同一家公司」，不能拿它去挡别的候选。
         company = (entry.get("company") or "").strip()
         if company:
-            seen_pairs.add(pair_key(company, title))
+            seen_pairs[pair_key(company, title)] = entry
         if url:
             batch_tokens[_cli.job_token(url, title)] = new_key
 
@@ -397,7 +436,7 @@ def main(argv=None) -> int:
     if query or portal:
         ql = data.setdefault("query_log", [])
         record = {"query": query, "city": city, "portal": portal,
-                  "date": today, "rows": len(rows), "new": len(added)}
+                  "date": today, "rows": received, "new": len(added)}
         if meta:
             record["meta"] = {k: meta[k] for k in ("droppedNoDate", "droppedTooOld", "recoveredNoDate")
                               if k in meta}
@@ -405,6 +444,13 @@ def main(argv=None) -> int:
             record.update(round_id=args.round_id, outcome="ok")
         if retry_without_age:
             record["outcome"] = "missing_dates"
+        if pending_list:
+            record["outcome"] = "load_failed"
+        if city_mismatches:
+            record["city_mismatches"] = len(city_mismatches)
+            record["outcome"] = "city_mismatch"
+            print(f"有 {len(city_mismatches)} 条地点待核实，暂缓入库（如 {city_mismatches[0]}）。"
+                  f"在网站重选{city}后，沿用本轮查询重新入库。")
         if page is not None:
             record["page"] = page
         ql.append(record)
@@ -436,7 +482,10 @@ def main(argv=None) -> int:
                       expect=stamp)
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"
           f"刷了 {len(touched)} 个 date")
-    if retry_without_age:
+    if pending_list:
+        print("列表尚未确认加载完成。等到岗位或无结果提示出现，再运行本次入库命令；"
+              "页面明确提示无结果时加 --confirmed-empty。")
+    elif retry_without_age:
         print("本页有岗位缺少发布日期。沿用原词、城市、页码重新查询："
               "node .agents/skills/liepin-search/cli/src/cli.ts search -q <关键词> -l <城市> "
               "--page <页码> --jobage 14 --retry-undated")

@@ -248,6 +248,15 @@ export function Shortlist({
     );
   }
 
+  function requirementNote(job: Job) {
+    if (!job.requirementConflicts?.length) return null;
+    return (
+      <Tooltip title={job.requirementConflicts.map(c => `${c.field}：列表写「${c.card}」，正文写「${c.body}」`).join("；")}>
+        <span className="ask-chip">要求待核实</span>
+      </Tooltip>
+    );
+  }
+
   function renderSkill(job: Job) {
     if (job.skill == null) return <span className="skill-none">—</span>;
     const gap = job.score == null ? 0 : job.skill - job.score;
@@ -374,6 +383,7 @@ export function Shortlist({
               <b style={{ color: verdictColor[plainVerdict(job.verdict) as Verdict] }}>
                 {job.score ?? "—"}
               </b>
+              {requirementNote(job)}
               {!constants?.verdict && (
                 <i style={{ color: verdictColor[plainVerdict(job.verdict) as Verdict] }}>
                   {plainVerdict(job.verdict)}
@@ -411,6 +421,7 @@ export function Shortlist({
         return (
           <div className="score">
             <b style={{ color }}>{job.score ?? "—"}</b>
+            {requirementNote(job)}
             {!constants?.verdict && <i style={{ color }}>{label}</i>}
           </div>
         );
@@ -546,6 +557,7 @@ export function Shortlist({
                     <div className="split-item-top">
                       <div className="split-score">
                         <b style={{ color }}>{job.score ?? "—"}</b>
+                        {requirementNote(job)}
                         {!constants?.verdict && <i style={{ color }}>{label}</i>}
                       </div>
                       <div className="split-item-head">

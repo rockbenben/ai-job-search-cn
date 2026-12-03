@@ -35,6 +35,8 @@ import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 import auto_progress  # noqa: E402
 import ingest  # noqa: E402
+import export_web_data  # noqa: E402
+import portal_budget  # noqa: E402
 import query_yield  # noqa: E402
 
 
@@ -242,10 +244,66 @@ class ADryChannelIsReported(unittest.TestCase):
             empty.write_text("[]", encoding="utf-8")
             self.assertEqual(ingest.main(attempt + ["--input", str(empty)]), 0)
             self.assertEqual(ingest.main(user_args + ["--round-id", second, "--portal", "boss-browser",
-                                                      "--input", str(empty)]), 0)
+                                                      "--input", str(empty), "--confirmed-empty"]), 0)
             self.assertEqual(ap.check_a_whole_channel_sat_out_the_round({}, {}), [])
             doc = json.loads(path.read_text(encoding="utf-8"))
             self.assertIn(("智能体", "猎聘"), query_yield.ran(doc))
+
+    def test_detail_challenge_keeps_list_and_distinct_locations(self):
+        header = {"round_id": "r1", "expected": ["BOSS"]}
+        with Fake([header]) as fake, patch.object(ingest, "ROOT", fake.root):
+            args = ["--user", "u", "--apply", "--round-id", "r1", "--portal", "boss-browser"]
+            batch = fake.root / "batch.json"
+            store = fake.root / "users/u/job_scraper/seen_jobs.json"
+            rows = [{"company": "示例公司", "title": "产品经理", "location": "上海·" + district,
+                     "url": f"https://example.org/job/{i}"} for i, district in enumerate(["闵行", "嘉定"])]
+            batch.write_text("[]", encoding="utf-8")
+            ingest.main(args + ["--input", str(batch)])
+            self.assertEqual(json.loads(store.read_text(encoding="utf-8"))["query_log"][-1]["outcome"],
+                             "load_failed")
+            batch.write_text(json.dumps(rows), encoding="utf-8")
+            for _ in range(2):
+                ingest.main(args + ["--input", str(batch)])
+            ingest.main(args + ["--stage", "detail", "--job-url", rows[0]["url"], "--outcome", "captcha"])
+            doc = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(len(doc["seen"]), 1)
+            entry = next(iter(doc["seen"].values()))
+            self.assertEqual(entry["otherLocations"], [{"url": rows[1]["url"], "location": "上海·嘉定"}])
+            log = doc["query_log"]
+            self.assertEqual(export_web_data.latest_page_results(log)["BOSS"], {"detail": "需验证", "list": "可读"})
+            self.assertTrue(auto_progress.round_progress(log, doc["seen"], ["r1"])["rounds"][0]["searched"])
+
+    def test_city_mismatch_requires_another_search(self):
+        with Fake([{"round_id": "r", "expected": ["智联"]}]) as fake, patch.object(ingest, "ROOT", fake.root):
+            batch = fake.root / "batch.json"
+            args = ["--user", "u", "--apply", "--round-id", "r", "--portal", "zhaopin-browser",
+                    "--query", "产品经理", "--city", "上海", "--input", str(batch)]
+            batch.write_text(json.dumps([{"title": "产品经理", "location": "北京·海淀区"}]), encoding="utf-8")
+            ingest.main(args)
+            doc = json.loads((fake.root / "users/u/job_scraper/seen_jobs.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["query_log"][-1]["outcome"], "city_mismatch")
+            self.assertEqual(doc["query_log"][-1]["rows"], 1)
+            self.assertEqual(doc["seen"], {})
+            self.assertNotIn(("产品经理", "智联"), query_yield.ran(doc))
+
+    def test_page_pause_and_clear_are_scoped(self):
+        with Fake([]) as fake, patch.object(portal_budget, "ROOT", fake.root):
+            args = ["--user", "u"]
+            ch = "51job-browser"
+            self.assertEqual(portal_budget.main(args + ["--block", ch, "--stage", "detail"]), 0)
+            self.assertEqual(portal_budget.main(args + ["--check", ch]), 0)
+            self.assertEqual(portal_budget.main(args + ["--wait", "navigate", "--portal", ch, "--stage", "detail"]), 1)
+            self.assertEqual(portal_budget.main(args + ["--block", ch]), 0)
+            self.assertEqual(portal_budget.main(args + ["--clear", ch, "--stage", "detail"]), 0)
+            self.assertEqual(portal_budget.main(args + ["--check", ch]), 1)
+
+    def test_requirement_difference_needs_two_quotable_sources(self):
+        entry = {"workYears": "1-3年"}
+        jd = "5年以上 B端平台或工业软件产品经验，其中 2年以上 AI产品设计经验。"
+        self.assertEqual(export_web_data.requirement_conflicts(entry, jd), [
+            {"field": "工作年限", "card": "1-3年", "body": "5年以上 B端平台或工业软件产品经验"}])
+        self.assertEqual(export_web_data.requirement_conflicts(entry, "5年以上相关经验优先。"), [])
+        self.assertEqual(export_web_data.requirement_conflicts(entry, "其中 2年以上 AI产品设计经验。"), [])
 
     def test_ingest_and_round_progress_agree_on_new_jobs(self):
         import contextlib

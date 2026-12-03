@@ -438,8 +438,7 @@ python tools/portal_budget.py --wait navigate --portal 猎聘 # 睡够间隔再�
 - ⚠️ **`browser_batch` 里不许放两个发请求的动作**（两个 navigate、navigate + click…）。
   它把动作打包成一次往返、**中间零延迟**，在平台看来是 0 毫秒内连开两个页面。
   详见 `cdp-portals.md`「间隔按动作的轻重分级」那张表（取值只有一处：`portal_budget.GAP_S`）。
-- 撞了验证码 / 风控页 → `--block <撞上的那条渠道> --why "…"`，**那条通道**
-  24 小时冷却（渠道名要给准：`liepin-search` / `liepin-browser`）。
+- 账号、列表或影响范围不明的验证码 / 风控页 → `--block <撞上的那条渠道> --why "…"`，暂停这条通道。若列表已正常读取、验证明确出现在详情或薪资步骤，按 Step 5 分步记录与暂停，保留已读列表。
   **CLI 撞限流之后不要按原速换浏览器**——浏览器那条**放慢、不停**（间隔 ×3），
   闸门自己会降，你照着 `--check` 走就行（判据见 `job-auto.md` 停手条件）；
   反过来浏览器被封时 CLI 照常，见 Step 0.44 那张不对称表。
@@ -520,7 +519,7 @@ python tools/portal_budget.py --wait navigate --portal 猎聘 # 睡够间隔再�
 **分级编排。** 不同的招聘网站用不同的覆盖方式——**一家一议，不要把一种机制硬套到所有家**：
 
 - **猎聘 → 走 CLI。** 它有一个能用的免登录 JSON 接口；跑它的 `liepin-search` CLI（1b 会自动发现）。这一条不变。
-- **BOSS 直聘 / 智联招聘 / 前程无忧 → 走浏览器，都不行才 `site:` 兜底。** 这三家**没有能用的免登录接口**（BOSS 撞风控、智联返回空诱饵、51job 接口撞 WAF；详见 `workflows/reference/cdp-portals.md`），所以本项目**有意不给它们做 CLI**——做了也只会静默返回 0 条。它们**走浏览器**覆盖（顺位见 1b.5：先用工具自带的浏览器能力，没有才用 CDP skill），都没有才退到 `site:` 网络搜索。**三家都建议有登录态**：BOSS 与智联未登录拿不到职位；前程无忧未登录也能读，但拿到的是本地泛招聘，**登录后裸入口才按账号求职期望个性化**（2026-08-19 验证）。**字段最全的是智联**，不是前程无忧——各家实际给哪些字段见 `cdp-portals.md` 的字段表。另见 `workflows/reference/cdp-portals.md` 与下面的 1b.5 小节。
+- **BOSS 直聘 / 智联招聘 / 前程无忧 → 走浏览器，都不行才 `site:` 兜底。** 这三家**没有能用的免登录接口**（BOSS 撞风控、智联返回空诱饵、51job 接口撞 WAF；详见 `workflows/reference/cdp-portals.md`），所以本项目**有意不给它们做 CLI**——做了也只会静默返回 0 条。它们**走浏览器**覆盖（顺位见 1b.5：先用工具自带的浏览器能力，没有才用 CDP skill），都没有才退到 `site:` 网络搜索。**三家都建议有登录态**：BOSS 依赖登录态；智联的个性化推荐需要登录，公开搜索仍可读取（入口见下文）；前程无忧未登录也能读，但拿到的是本地泛招聘，**登录后裸入口才按账号求职期望个性化**（2026-08-19 验证）。**字段最全的是智联**，不是前程无忧——各家实际给哪些字段见 `cdp-portals.md` 的字段表。另见 `workflows/reference/cdp-portals.md` 与下面的 1b.5 小节。
 - **其它没接过的渠道 → `site:` 兜底**，或者建议跑 `/job-add-portal`——但**只给真的暴露了可用免登录接口的网站做 CLI**。**不要做一个只会静默返回 0 条的 CLI。**
 
 **有 CLI 的渠道，就以 CLI 为主力搜索手段。** 没有 CLI 技能、浏览器渠道也覆盖不到的，或者机器上没有 CLI 运行时（node / bun）时，退到网络搜索（1c）。 **这道运行时门只影响 CLI 渠道（猎聘）。** 浏览器渠道（BOSS/智联/前程，见 1b.5）不依赖 node/bun——运行时缺失从不降级浏览器渠道。
@@ -651,7 +650,7 @@ node --version    # 需要 v22.18+（默认剥离 TS 类型；22.6 起要加开�
    的步骤做（开一个后台标签页、滚动加载、把职位卡读成结构化字段、对 `seen_jobs.json`
    去重）——那份文档记的是**页面结构与站点经验**，两个顺位都适用，只是驱动浏览器的
    手段不同。**它的账号安全铁律要照办**——低频、不批量、
-   **遇到滑块或验证码，暂停该渠道并立即在聊天中请用户亲手通过**，按
+   **遇到滑块或验证码，立即停止受影响的请求并在聊天中请用户亲手通过**，按
    `cdp-portals.md`「撞了就停」交接页面并续跑。遇到风控也暂停该渠道。
    抽到的岗并进 Step 2-4 同一个池子，并标上是哪个渠道。
    - **站内期望值得先读，但两家不一样。** 智联登录后**裸搜索页本身就已按站内期望过滤好岗位与城市**（连区都带，20/20 命中），先读裸入口、覆盖得住就直接取；**BOSS 的裸页不行**（2/15），必须带关键词查询。两家都要在站内把期望设准（影响推荐流），但要搜期望之外的城市/岗位时，优先用页面 UI 收窄、别拼 URL。详见 cdp-portals.md「通用流程」第 3 步。
@@ -1021,6 +1020,11 @@ python tools/ingest.py --portal <渠道名> --round-id <轮次ID> --outcome capt
 
 有了 `query_log`，表里 `0`（跑了没产出）与 `—`（没跑过）才分得开。
 **这个区分就是这张表存在的理由**——分不开的话它给的建议是错的。
+
+- BOSS 首屏可能暂时空白。等待职位卡片或站点明确的「暂无职位」提示。超时仍空白就记 `load_failed`；只有看到无结果提示，才用 `python tools/ingest.py --portal boss-browser --round-id <轮次ID> --query "<词>" --city "<城市>" --page 1 --input <空列表文件> --confirmed-empty --apply`。
+- 智联推荐页要求登录时，打开 `https://www.zhaopin.com/jobs/?jl=<城市码>&kw=<URL编码关键词>`。核对页面城市和返回卡片地点，发现串城就重选城市、沿用本轮 ID 重查。薪资隐藏时保留为未知。
+- 列表成功先正常入库。详情或薪资另记，例如 `python tools/ingest.py --portal 51job-browser --round-id <轮次ID> --stage detail --job-url "<职位链接>" --outcome captcha --apply`。读取成功用 `ok`，页面未公开用 `unavailable`；薪资步骤用 `--stage salary`。详情成功不代表薪资公开。
+- 若验证明确只在详情页出现，运行 `python tools/portal_budget.py --block 51job-browser --stage detail --where "<职位链接>" --why "详情页要求验证"` 并把页面交给用户。打开其他详情前用 `python tools/portal_budget.py --wait navigate --portal 51job-browser --stage detail` 检查；薪资若依赖被暂停的详情页，也要先检查详情。用户本人处理完后运行 `python tools/portal_budget.py --clear 51job-browser --stage detail`。账号或整站受限按渠道暂停。
 
 猎聘把原始 JSON 直接交给入库工具；浏览器渠道每次查询传 `--query "<实际关键词>" --city "<实际城市>" --page <页码>`，搜索全国时城市填「全国」。确认返回零条时才传空数组。查询开始后的失败也传同样的参数，恢复后才能对应到原查询。
 

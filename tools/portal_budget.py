@@ -669,8 +669,26 @@ def effective_lane(data: dict, portal: str, now: dt.datetime) -> str:
     return lane_of(portal)      # 全封着：落回主通道，让调用方去报它的冷却
 
 
+PAGE_STAGES = {"detail": "职位详情", "salary": "薪资"}
+
+
+def page_hold(data, channel, stage):
+    row = data.get(site_of(channel))
+    if lane_of(channel) != "browser" or stage not in PAGE_STAGES or not isinstance(row, dict):
+        return ""
+    holds = row.get("page_holds", {})
+    if isinstance(holds, dict) and stage not in holds:
+        return ""
+    hold = holds.get(stage) if isinstance(holds, dict) else None
+    why = hold.get("why") if isinstance(hold, dict) else None
+    url = hold.get("where") if isinstance(hold, dict) else None
+    where = f"（{url}）" if url else ""
+    return (f"{PAGE_STAGES[stage]}暂停：{why or '暂停记录需核对'}{where}。本人处理完验证后运行 "
+            f"python tools/portal_budget.py --clear {channel} --stage {stage}")
+
+
 def check(data: dict, portal: str, now: dt.datetime,
-          probe: bool = False, after_acting: bool = False) -> tuple[bool, str]:
+          probe: bool = False, after_acting: bool = False, stage: str = "") -> tuple[bool, str]:
     """现在能不能动这家。返回 `(能不能, 为什么)`，`为什么` 直接说给用户听。
 
     ## 只有两道门
@@ -731,6 +749,10 @@ def check(data: dict, portal: str, now: dt.datetime,
     # 不能改派到浏览器上去 —— 改派了就永远探不到它想探的东西。
     lane = lane_of(portal) if probe else effective_lane(data, portal, now)
     st = block_state(data, site, now, lane)
+    if stage and not st["blocked"]:
+        held = page_hold(data, portal, stage)
+        if held:
+            return False, held
     if probe and lane == "cli":
         st = dict(NOT_BLOCKED)           # 只免冷却；下面的密度判据照常走
     # CLI 在冷却里时，浏览器那条**放慢**（见 `SLOW_GAP_FACTOR` 的说明）。
@@ -861,6 +883,11 @@ def round_plan(data: dict, user: str, now) -> list:
         for lane in lanes_of(site):
             name = channel_of(site, lane)
             ok, why = check(data, name, now)
+            if ok and lane == "browser":
+                for stage in PAGE_STAGES:
+                    held = page_hold(data, name, stage)
+                    if held:
+                        why += " · " + held
             # **只给还能跑的通道补那半句。** 被封的那条上它既是噪音又是错的：
             # 全家今天那一次动作恰恰就是它自己（撞限流的那次请求 —— 没返回
             # 结果，所以 `query_log` 里没有它），而那半句会说成「落在另一条上」。
@@ -1202,6 +1229,7 @@ def main(argv=None) -> int:
     ap.add_argument("--block", metavar="平台或渠道",
                     help="记一次风控事件，那条通道进冷却（给平台名落到主通道）")
     ap.add_argument("--why", default="", help="风控原因，会显示给用户")
+    ap.add_argument("--stage", choices=PAGE_STAGES, help="只检查或暂停浏览器的职位详情或薪资")
     ap.add_argument("--where", default="",
                     help="撞上时那个页面的地址（验证页/拦截页），面板会做成可点的链接")
     ap.add_argument("--clear", metavar="平台或渠道",
@@ -1236,6 +1264,27 @@ def main(argv=None) -> int:
             print(unknown_channel_note(_flag, _val), file=sys.stderr)
             return 2
 
+    if a.stage:
+        channel = a.block or a.clear or a.check or a.portal
+        if not channel or lane_of(channel) != "browser" or not (a.block or a.clear or a.check or a.wait):
+            ap.error("--stage 用于浏览器的 --check、--wait、--block 或 --clear")
+        if a.block or a.clear:
+            holds = _row(data, site_of(channel)).setdefault("page_holds", {})
+            if a.block:
+                holds[a.stage] = {"why": a.why or "页面要求验证", "where": a.where,
+                                  "date": now.isoformat(timespec="seconds")}
+            else:
+                holds.pop(a.stage, None)
+            save(user, data, expect=budget_stamp)
+            print(page_hold(data, channel, a.stage) or f"已解除{PAGE_STAGES[a.stage]}这一步的暂停")
+            return 0
+        if a.wait:
+            held = page_hold(data, channel, a.stage)
+            whole = block_state(data, channel, now, "browser")
+            if held or whole["blocked"]:
+                print(held or whole["why"])
+                return 1
+
     if getattr(a, "round", False):
         rows = round_plan(data, user, now)
         if not rows:
@@ -1257,7 +1306,7 @@ def main(argv=None) -> int:
         return 0
 
     if a.check:
-        ok, why = check(data, a.check, now, probe=a.probe)
+        ok, why = check(data, a.check, now, probe=a.probe, stage=a.stage or "")
         print(("可以：" if ok else "停手：") + why)
         return 0 if ok else 1
 

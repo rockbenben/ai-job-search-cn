@@ -112,7 +112,7 @@ export function JobReadout(props: JobReadoutActionProps) {
           <i style={{ color }}>{label}</i>
           {job.score !== null && (
             <em className="score-src">
-              {job.evaluated ? "读过 JD、查过公司" : "只按列表信息评的 · 没读 JD、没查公司"}
+              {job.evaluated ? "读过 JD、查过公司" : job.jdRead ? "读过职位正文 · 没查公司" : "只按列表信息评的 · 没读 JD、没查公司"}
             </em>
           )}
         </div>
@@ -303,6 +303,11 @@ function ReadoutBody({
 
   return (
     <div className="readout-body">
+      {job.requirementConflicts?.map(({field, card, body}) => (
+        <div className="act-note is-warn" key={field + body}>
+          <strong>{field}要求待核实</strong> · 列表写「{card}」，职位正文写「{body}」。投前请确认以哪一处为准。
+        </div>
+      ))}
       {/* ---- 投递行动区：1. 去投递与材料 -> 2. 结论与话术 -> 3. 记状态 ---- */}
       <div className="act">
         {job.nextStep && (
@@ -343,6 +348,14 @@ function ReadoutBody({
             </span>
           )}
           {m?.coverLetter && <span className="act-note">求职信已生成，在同一目录</span>}
+          {Boolean(job.otherLocations?.length) && (
+            <span className="act-note">
+              工作地点 · <a href={job.url} target="_blank" rel="noopener noreferrer">{job.primaryLocation || job.location}</a>
+              {job.otherLocations?.map(item => (
+                <span key={item.url}>、<a href={item.url} target="_blank" rel="noopener noreferrer">{item.location}</a></span>
+              ))}
+            </span>
+          )}
           {job.duplicates && job.duplicates.length > 0 && (
             <span className="act-note">
               这个岗在别处也挂着，价不一样：
@@ -599,7 +612,7 @@ function ReadoutBody({
         )}
       </div>
 
-      {!hasDetail && (
+      {!hasDetail && !job.jdRead && (
         <p className="no-detail">
           这个岗只按列表信息评过——<b>硬性条件一条都还没核对</b>
           {"，也没做公司调研、没比对你的经历缺口。"}

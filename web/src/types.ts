@@ -470,6 +470,9 @@ export interface Job {
   /** 平台没给就是空串——空串不渲染，不要填「未标」这种占位符 */
   location: string;
   experience: string;
+  otherLocations?: { location: string; url: string }[];
+  primaryLocation?: string;
+  requirementConflicts?: { field: string; card: string; body: string }[];
   channel: string;
   /** 猎头 or HR 直招，决定话术策略 */
   viaHeadhunter: boolean;
@@ -739,6 +742,8 @@ export interface CommandGroup {
  * 需要知道是这个原因，而不是以为工具坏了。
  */
 export interface Portal {
+  pageResults?: Partial<Record<"list" | "detail" | "salary", string>>;
+  pageHolds?: { label: string; command: string }[];
   name: string;
   /** 开着没。关掉之后 `/job-scrape` 跳过它 */
   enabled: boolean;
