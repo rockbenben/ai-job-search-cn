@@ -22,7 +22,7 @@ interface Flags {
 // 布尔 flag：永不消费后续 token，即使后面紧跟着看起来像值的东西。
 // 少了这个名单，"-h detail" 会把 "detail" 当成 -h 的值吃掉，cmd 变空，
 // 显式求助反而以退出码 1 收场。
-const BOOLEAN_FLAGS = new Set(["help", "h"])
+const BOOLEAN_FLAGS = new Set(["help", "h", "retry-undated"])
 
 export function parseFlags(argv: string[]): Flags {
   const flags: Flags = { _: [] }
@@ -68,6 +68,7 @@ const HELP = `liepin-cli — 搜索猎聘公开职位
   --query, -q <文本>      关键词（职位名、技能）。必填。
   --location, -l <城市>   城市中文名或猎聘城市码。必填。例：北京、上海、深圳。
   --jobage <天数>         只保留 N 天内更新的职位（客户端过滤）。默认不限。
+  --retry-undated         日期筛选后为空时，取回本页缺少发布日期的职位。
   --page <n>              页码，1 起始，上限 10 页。默认 1。
   --limit, -n <n>         客户端截断结果条数。
   --edu <码>              学历要求筛选（猎聘 eduLevel 码）。
@@ -153,6 +154,7 @@ async function main(): Promise<number> {
       cityCode,
       cityLabel: location,
       jobage: flags.jobage ? parseInt(flags.jobage as string, 10) : 9999,
+      retryUndated: flags["retry-undated"] === true,
       page: flags.page ? Math.max(1, parseInt(flags.page as string, 10)) : 1,
       limit: flags.limit ? parseInt(flags.limit as string, 10) : undefined,
       edu: typeof flags.edu === "string" ? flags.edu : undefined,

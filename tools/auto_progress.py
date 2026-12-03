@@ -55,15 +55,17 @@ def round_progress(log, seen, round_ids, decisions=None):
             site = norm(event.get("portal"))
             if site not in rounds[rid]["expected"]:
                 continue
-            query = event.get("query") or ""
+            query = str(event.get("query") or "").strip()
+            city = str(event.get("city") or "").strip()
             page = event.get("page")
             new = event.get("new")
             ok = event.get("outcome", "ok") == "ok" and type(new) is int and new >= 0
             if ok:
                 # 同平台换渠道成功也算恢复。无关键词的失败属于登录等前置检查。
-                attempts[rid].pop((site, "", None), None)
+                attempts[rid].pop((site, "", "", None), None)
+                attempts[rid].pop((site, "", city, None), None)
                 rounds[rid]["new"] += new
-            attempts[rid][site, query, page] = ok
+            attempts[rid][site, query, city, page] = ok
 
     decisions = decisions or {}
     attributed = dict.fromkeys(rounds, 0)
@@ -81,9 +83,12 @@ def round_progress(log, seen, round_ids, decisions=None):
         elif status not in ("skipped", "expired"):
             rounds[rid]["unrated"] += 1
 
+    scopes = {}
     for rid, row in rounds.items():
-        successful = {site for (site, _, _), ok in attempts[rid].items() if ok}
-        failed = {site for (site, _, _), ok in attempts[rid].items() if not ok}
+        scopes[rid] = {(site, query, city)
+                       for (site, query, city, _), ok in attempts[rid].items() if ok}
+        successful = {site for site, _, _ in scopes[rid]}
+        failed = {site for (site, _, _, _), ok in attempts[rid].items() if not ok}
         row["incomplete"] = sorted((set(row["expected"]) - successful) | failed)
         row["searched"] = bool(row["expected"]) and not row["incomplete"]
         # 旧轮次记录了数量，但岗位可能没有轮次标记，不能据此认定已评完。
@@ -94,7 +99,8 @@ def round_progress(log, seen, round_ids, decisions=None):
     latest = requested[-2:]
     comparable = (not missing and len(latest) == 2
                   and all(rounds[rid]["searched"] for rid in latest)
-                  and rounds[latest[0]]["expected"] == rounds[latest[1]]["expected"])
+                  and scopes[latest[0]] == scopes[latest[1]]
+                  and all(query and city for _, query, city in scopes[latest[0]]))
     return {"rounds": [rounds[rid] for rid in requested if rid in rounds], "missing": missing,
             "stop_empty": comparable and all(rounds[rid]["new"] == 0 for rid in latest),
             "stop_paging": comparable and all(

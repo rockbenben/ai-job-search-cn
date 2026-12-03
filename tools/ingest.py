@@ -121,7 +121,7 @@ def pair_key(company: str, title: str) -> str:
     return f"{(company or '').strip()}|{(title or '').strip()}"
 
 
-def load_rows(src: str) -> list:
+def load_batch(src: str) -> tuple[list, dict]:
     """读这一轮的候选。`--input -` 从标准输入。
 
     **BOM 要剥，而且可能不止一个。** Windows 上 `... | python ingest.py --input -`
@@ -145,16 +145,26 @@ def load_rows(src: str) -> list:
         rows = json.loads(raw)
     except ValueError as e:
         raise SystemExit(f"输入不是合法 JSON：{e}")
-    if isinstance(rows, dict):                    # 容一个 {"jobs": [...]} 的外壳
-        if "jobs" not in rows and "rows" not in rows:
-            raise SystemExit("输入对象需要 jobs 或 rows 数组")
-        rows = rows.get("jobs", rows.get("rows"))
+    meta = {}
+    if isinstance(rows, dict):
+        if "results" in rows:
+            meta = rows.get("meta", {})
+            if not isinstance(meta, dict):
+                raise SystemExit("搜索结果的 meta 须为 JSON 对象")
+            for name in ("droppedNoDate", "droppedTooOld", "recoveredNoDate"):
+                if name in meta and (type(meta[name]) is not int or meta[name] < 0):
+                    raise SystemExit(f"搜索结果中的 {name} 须为非负整数")
+            rows = rows["results"]
+        elif "jobs" in rows or "rows" in rows:
+            rows = rows.get("jobs", rows.get("rows"))
+        else:
+            raise SystemExit("输入对象需要 jobs 或 rows 数组，也可直接传猎聘的 results 与 meta")
     if not isinstance(rows, list):
         raise SystemExit("输入应该是一个数组，或 {\"jobs\": [...]} 这样的外壳")
     for number, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             raise SystemExit(f"输入的第 {number} 条候选记录须为 JSON 对象")
-    return rows
+    return rows, meta
 
 
 def store_path(user: str) -> Path:
@@ -214,9 +224,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="把这一轮抓到的候选写进职位库。不加 --apply 就是试运行。")
     ap.add_argument("--input", metavar="文件",
-                    help="这一轮抓到的候选（JSON 数组，或 {\"jobs\": [...]}）；"
-                         "填 - 从标准输入读")
+                    help="岗位数组、带 jobs 或 rows 的对象，或猎聘原始搜索 JSON；填 - 从标准输入读")
     ap.add_argument("--query", metavar="词", help="这批是哪个词搜到的，写进 found_by")
+    ap.add_argument("--city", metavar="城市", help="实际搜索的城市；猎聘原始结果会自动带出")
     ap.add_argument("--portal", metavar="渠道", help="内部渠道键（如 liepin-search）")
     ap.add_argument("--start-round", action="store_true", help="登记一轮抓取并打印轮次 ID")
     ap.add_argument("--round-id", metavar="轮次ID", help="把本次查询关联到已登记的一轮")
@@ -235,14 +245,14 @@ def main(argv=None) -> int:
     # argparse 拦下（报「缺 --input」），那个不存在的用户**根本没被校验**——
     # 而「读不到数据 → 当成还没开始 → 导出一份空面板」正是
     # `test_cli_contract` 钉的那件事。先认用户，再问输入。
-    if args.start_round and any((args.input, args.portal, args.query, args.round_id, args.outcome,
+    if args.start_round and any((args.input, args.portal, args.query, args.city, args.round_id, args.outcome,
                                  args.page is not None)):
         ap.error("--start-round 不接受查询结果或渠道参数")
     if args.page is not None and (args.page <= 0 or not args.round_id):
         ap.error("--page 需要正整数页码和 --round-id")
     if args.expected is not None and not args.start_round:
         ap.error("--expected 需要 --start-round")
-    if args.round_id and args.portal not in PORTAL_ALIAS:
+    if args.outcome and args.portal not in PORTAL_ALIAS:
         ap.error("--round-id 需要有效的 --portal")
     if args.outcome and (not args.round_id or args.input):
         ap.error("--outcome 需要 --round-id 和 --portal，不能同时传 --input")
@@ -250,9 +260,20 @@ def main(argv=None) -> int:
         ap.error("要入库得给 --input（候选文件，或 - 表示从标准输入读）")
     today = args.today or _dt.date.today().isoformat()
     path = store_path(user)
-    if not path.is_file():
-        raise SystemExit(_cli.no_store(path))
-    data, stamp = _cli.load_json_stamped(path)
+    if args.start_round and not path.exists():
+        # atomic_write 再核对缺失戳，并发建轮不能覆盖先写入的轮次。
+        data, stamp = {"seen": {}}, (0, 0)
+    else:
+        if not path.is_file():
+            raise SystemExit(_cli.no_store(path))
+        try:
+            data, stamp = _cli.load_json_stamped(path)
+        except json.JSONDecodeError as exc:
+            raise SystemExit(f"职位库 JSON 有误：{path}（第 {exc.lineno} 行）") from None
+        if (not isinstance(data, dict)
+                or not isinstance(data.get("seen", data), dict)
+                or ("query_log" in data and not isinstance(data["query_log"], list))):
+            raise SystemExit(f"职位库格式有误，请检查 {path}")
     seen = _cli.seen_of(data)
     _cli.stop_on_unreadable_rows(seen, path)
 
@@ -282,7 +303,7 @@ def main(argv=None) -> int:
             return 0
         record = {
             "round_id": args.round_id, "date": today, "portal": args.portal,
-            "query": args.query or "", "outcome": args.outcome,
+            "query": args.query or "", "city": args.city or "", "outcome": args.outcome,
         }
         if args.page is not None:
             record["page"] = args.page
@@ -290,7 +311,19 @@ def main(argv=None) -> int:
         _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1), expect=stamp)
         print("已记录渠道结果")
         return 0
-    rows = load_rows(args.input)
+    rows, meta = load_batch(args.input)
+    portal = args.portal or meta.get("portal") or ""
+    query = args.query or meta.get("query") or ""
+    city = args.city or meta.get("city") or ""
+    page = args.page if args.page is not None else meta.get("page")
+    for name, value in (("portal", portal), ("query", query), ("city", city)):
+        if not isinstance(value, str) or (meta.get(name) and meta[name] != value):
+            ap.error(f"请核对搜索结果与命令参数中的 {name}")
+    if args.round_id and portal not in PORTAL_ALIAS:
+        ap.error("--round-id 需要有效的 --portal 或含渠道的搜索结果")
+    if page is not None and (type(page) is not int or page < 1 or meta.get("page", page) != page):
+        ap.error("请核对搜索结果与命令参数中的页码")
+    retry_without_age = not rows and meta.get("droppedNoDate", 0) > 0
 
     idx = _cli.seen_index(user, root=ROOT, seen=seen)
     # **公司名缺失的条目不进「公司+岗位」集合。** `|岗位名` 不是一家公司；
@@ -334,14 +367,14 @@ def main(argv=None) -> int:
         entry["url"] = url
         entry["title"] = title
         entry.setdefault("company", str(row.get("company") or ""))
-        entry["portal"] = args.portal or str(row.get("portal") or "")
+        entry["portal"] = portal or str(row.get("portal") or "")
         entry["date"] = date
         entry["first_seen"] = today
         entry["status"] = "new"
         if args.round_id:
             entry["scrape_round_id"] = args.round_id
-        if args.query:
-            entry["found_by"] = args.query
+        if query:
+            entry["found_by"] = query
         elif row.get("found_by"):
             entry["found_by"] = row["found_by"]
         new_key = _cli.job_key(entry)
@@ -361,14 +394,19 @@ def main(argv=None) -> int:
             batch_tokens[_cli.job_token(url, title)] = new_key
 
     # query_log：跑过就要留痕，零产出尤其。
-    if args.query or args.portal:
+    if query or portal:
         ql = data.setdefault("query_log", [])
-        record = {"query": args.query or "", "portal": args.portal or "",
+        record = {"query": query, "city": city, "portal": portal,
                   "date": today, "rows": len(rows), "new": len(added)}
+        if meta:
+            record["meta"] = {k: meta[k] for k in ("droppedNoDate", "droppedTooOld", "recoveredNoDate")
+                              if k in meta}
         if args.round_id:
             record.update(round_id=args.round_id, outcome="ok")
-        if args.page is not None:
-            record["page"] = args.page
+        if retry_without_age:
+            record["outcome"] = "missing_dates"
+        if page is not None:
+            record["page"] = page
         ql.append(record)
 
     print(f"候选 {len(rows)} 条 · 新增 {len(added)} · "
@@ -398,8 +436,13 @@ def main(argv=None) -> int:
                       expect=stamp)
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"
           f"刷了 {len(touched)} 个 date")
-    print("下一步：python tools/prescreen.py"
-          "（判断交给它，这里不做）")
+    if retry_without_age:
+        print("本页有岗位缺少发布日期。沿用原词、城市、页码重新查询："
+              "node .agents/skills/liepin-search/cli/src/cli.ts search -q <关键词> -l <城市> "
+              "--page <页码> --jobage 14 --retry-undated")
+    else:
+        print("下一步：python tools/prescreen.py"
+              "（判断交给它，这里不做）")
     return 0
 
 

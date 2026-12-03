@@ -125,7 +125,7 @@ class LogicOptimizationTests(unittest.TestCase):
 
     def test_search_does_not_count_an_incomplete_round_as_empty(self):
         def event(round_id, **fields):
-            return dict(fields, round_id=round_id)
+            return dict(fields, round_id=round_id, city="北京")
 
         log = []
         for round_id in ("a", "b"):
@@ -142,12 +142,14 @@ class LogicOptimizationTests(unittest.TestCase):
         self.assertFalse(report["stop_empty"])
         self.assertEqual(report["rounds"][-1]["incomplete"], ["猎聘"])
         log.append(event("b", portal="liepin-browser", query="运营", page=2, outcome="ok", new=0))
+        self.assertFalse(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
+        log.append(event("a", portal="liepin-search", query="运营", page=1, outcome="ok", new=0))
         self.assertTrue(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
         self.assertFalse(auto_progress.round_progress(log, {}, ["a", "a"])["stop_empty"])
 
     def test_paged_stop_only_counts_the_rounds_own_rated_jobs(self):
         log = [{"round_id": round_id, **fields} for round_id in ("a", "b") for fields in (
-            {"expected": ["猎聘"]}, {"portal": "liepin-search", "outcome": "ok", "new": 1})]
+            {"expected": ["猎聘"]}, {"portal": "liepin-search", "query": "运营", "city": "北京", "outcome": "ok", "new": 1})]
         seen = {"x": {"scrape_round_id": "a", "status": "ranked", "rank_verdict": "不建议"},
                 "y": {"scrape_round_id": "b", "status": "new"},
                 "older": {"status": "ranked", "rank_verdict": "值得投"}}
@@ -160,6 +162,37 @@ class LogicOptimizationTests(unittest.TestCase):
         report = auto_progress.round_progress(log, seen, ["a", "b"])
         self.assertFalse(report["stop_paging"])
         self.assertEqual(report["rounds"][-1]["unrated"], 1)
+
+    def test_rounds_require_known_matching_cities_and_queries(self):
+        log = [{"round_id": rid, **fields} for rid in ("a", "b") for fields in (
+            {"expected": ["猎聘"]}, {"portal": "liepin-search", "query": "开发", "city": "上海", "new": 0})]
+        for query, city, expected in (("开发", "上海", True), ("开发", "深圳", False),
+                                      ("产品", "上海", False), ("开发", "", False)):
+            with self.subTest(query=query, city=city):
+                log[-1].update(query=query, city=city)
+                self.assertEqual(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"], expected)
+        del log[1]["city"], log[-1]["city"]
+        self.assertFalse(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
+
+    def test_preliminary_score_only_defers_to_an_existing_evaluation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(score, "ROOT", Path(tmp)):
+            user = Path(tmp) / "users/u"
+            store = user / "job_scraper/seen_jobs.json"
+            store.parent.mkdir(parents=True)
+            job = {"url": "https://example.com/test", "company": "测试公司", "title": "开发",
+                   "rank_score": 40, "rank_verdict": "粗筛：不建议", "salary": "30-40k",
+                   "rank_breakdown": {"来源": "粗筛", "技能与经验": 85, "强度与公司性质": 70, "发展与风险": 70}}
+            store.write_text(json.dumps({"seen": {"id": job}}), encoding="utf-8")
+            folder = user / "documents/applications/test"
+            folder.mkdir(parents=True)
+            (folder / "posting.md").write_text(job["url"], encoding="utf-8")
+            with patch.object(score, "_bounds", return_value=(20, (30, 40))):
+                changes, _ = score.plan("u")
+                self.assertEqual([r["key"] for r in changes], ["id"])
+                (folder / "evaluation.md").write_text("# 评估", encoding="utf-8")
+                changes, skipped = score.plan("u")
+                self.assertFalse(changes)
+                self.assertEqual(skipped["有深评文件"], 1)
 
     def test_exclusion_requires_both_real_sources(self):
         entry = {"title": "产品经理", "rank_verdict": "硬门 FAIL (候选人明确排除)",

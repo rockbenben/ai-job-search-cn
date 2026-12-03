@@ -166,6 +166,47 @@ class TheToolBehaves(unittest.TestCase):
     def read(self):
         return _cli.seen_of(json.loads((self.base / "seen_jobs.json").read_text("utf-8")))
 
+    def test_first_round_bootstraps_only_on_apply_and_preserves_damaged_stores(self):
+        path = self.base / "seen_jobs.json"
+        path.unlink()
+        start = ["--user", "u", "--start-round", "--expected", "猎聘"]
+        self.assertEqual(ingest.main(start), 0)
+        self.assertFalse(path.exists())
+        self.assertEqual(ingest.main([*start, "--apply"]), 0)
+        self.assertEqual(self.read(), {})
+        self.assertEqual(len(json.loads(path.read_text("utf-8"))["query_log"]), 1)
+        for damaged in ("{", "[]", '{"seen":[]}', '{"seen":{},"query_log":null}'):
+            path.write_text(damaged, encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                ingest.main([*start, "--apply"])
+            self.assertEqual(path.read_text("utf-8"), damaged)
+
+    def test_native_search_retries_the_same_query_city_and_page(self):
+        from auto_progress import round_progress
+        path = self.base / "seen_jobs.json"
+
+        def log():
+            return json.loads(path.read_text("utf-8"))["query_log"]
+
+        ingest.main(["--user", "u", "--start-round", "--expected", "猎聘", "--apply"])
+        rid = log()[-1]["round_id"]
+
+        def submit(city, dropped, rows):
+            payload = {"meta": {"portal": "liepin-search", "city": city, "page": 2, "droppedNoDate": dropped,
+                                "query": "验收词", "droppedTooOld": 3}, "results": rows}
+            self.inp.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertEqual(ingest.main(["--user", "u", "--input", str(self.inp),
+                                          "--round-id", rid, "--apply"]), 0)
+
+        submit("北京", 4, [])
+        self.assertEqual(log()[-1]["meta"]["droppedNoDate"], 4)
+        self.assertEqual(log()[-1]["outcome"], "missing_dates")
+        submit("上海", 0, [])
+        self.assertFalse(round_progress(log(), {}, [rid])["rounds"][0]["searched"])
+        submit("北京", 0, self.rows)
+        self.assertTrue(round_progress(log(), self.read(), [rid])["rounds"][0]["searched"])
+        self.assertEqual(log()[-1]["new"], 1)
+
     def test_dry_run_is_the_default(self):
         before = (self.base / "seen_jobs.json").read_bytes()
         self.assertEqual(self.run_tool(), 0)

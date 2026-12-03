@@ -49,6 +49,15 @@ describe("--jobage 丢掉的要报出来，而且两种原因分开报", () => {
     }
   })
 
+  test("补回缺日期的岗位时保留已知过期的筛选结果", () => {
+    const cards = [card("unknown", null), card("old", "2026-01-01")]
+    const result = filterByAge(cards, 7, now, true)
+    expect(result.cards.map((c) => c.id)).toEqual(["unknown"])
+    expect([result.tooOld, result.noDate, result.recoveredNoDate]).toEqual([1, 0, 1])
+    const recent = filterByAge([...cards, card("recent", "2026-07-23")], 7, now, true)
+    expect(recent.cards.map((c) => c.id)).toEqual(["recent"])
+  })
+
   test("全被丢光时仍然报得出为什么", () => {
     const r = filterByAge([card("a", null), card("b", null)], 7, now)
     expect(r.cards.length).toBe(0)

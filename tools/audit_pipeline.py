@@ -2500,7 +2500,8 @@ _PAY_TOP, _PAY_IN, _PAY_OK = _sc.PAY_TOP, _sc.PAY_IN, _sc.PAY_OK
 #: 必然飘，这个仓库为它付过好几次学费（`gap_split` 的算式、`dupOf` 的键……）。
 _LANES = {ch: site for ch, site in PORTAL_ALIAS.items() if site in PORTALS}
 _ATTEMPT_STATUS = {"login_required": "需要登录", "captcha": "需要人工验证",
-                   "load_failed": "页面未加载", "rate_limited": "平台限流"}
+                   "load_failed": "页面未加载", "rate_limited": "平台限流",
+                   "missing_dates": "缺少发布日期，需重新查询"}
 
 
 def _query_log(user: str) -> list:

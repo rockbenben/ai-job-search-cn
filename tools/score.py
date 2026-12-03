@@ -160,7 +160,7 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
             continue
         app = bd.match_application(v, applications, seen.values())
         doc = _apps / app["dir"] / "evaluation.md" if app else None
-        if doc and not deep:
+        if not deep and doc and doc.is_file():
             skip["有深评文件"] += 1
             continue
         if scoring.is_scoreless(v):

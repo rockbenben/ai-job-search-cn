@@ -5,6 +5,7 @@ export interface SearchOpts {
   cityCode: string
   cityLabel: string
   jobage: number
+  retryUndated?: boolean
   page: number
   limit?: number
   edu?: string
@@ -83,12 +84,14 @@ export interface AgeFilterResult {
   tooOld: number
   /** **压根没有日期，被一起丢掉了。** 见下面那段说明。 */
   noDate: number
+  recoveredNoDate?: number
 }
 
 export function filterByAge(
   cards: LiepinJobCard[],
   days: number,
   nowMs: number = Date.now(),
+  retryUndated = false,
 ): AgeFilterResult {
   if (!days || days <= 0 || days >= 9999) {
     return { cards, tooOld: 0, noDate: 0 }
@@ -107,6 +110,9 @@ export function filterByAge(
     }
     return true
   })
+  if (retryUndated && kept.length === 0 && noDate > 0) {
+    return { cards: cards.filter((card) => card.date === null), tooOld, noDate: 0, recoveredNoDate: noDate }
+  }
   return { cards: kept, tooOld, noDate }
 }
 
@@ -188,7 +194,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
     const payload = await apiFetch(buildBody(opts))
     const parsed = parseJobCards(payload)
 
-    const aged = filterByAge(parsed.cards, opts.jobage)
+    const aged = filterByAge(parsed.cards, opts.jobage, Date.now(), opts.retryUndated)
     let cards = aged.cards
     if (opts.limit !== undefined && opts.limit >= 0) cards = cards.slice(0, opts.limit)
 
@@ -213,6 +219,8 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
           {
             meta: {
               count: cards.length,
+              portal: "liepin-search",
+              query: opts.query,
               page: opts.page,
               totalPage: parsed.totalPage,
               city: opts.cityLabel,
@@ -224,6 +232,7 @@ export async function runSearch(opts: SearchOpts): Promise<number> {
               // 判据见 `filterByAge` 的注释。
               droppedTooOld: aged.tooOld,
               droppedNoDate: aged.noDate,
+              recoveredNoDate: aged.recoveredNoDate ? cards.length : 0,
             },
             results: cards,
           },
