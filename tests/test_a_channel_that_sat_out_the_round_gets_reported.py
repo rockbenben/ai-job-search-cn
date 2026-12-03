@@ -35,9 +35,35 @@ import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 import auto_progress  # noqa: E402
 import ingest  # noqa: E402
+import browser_results  # noqa: E402
 import export_web_data  # noqa: E402
 import portal_budget  # noqa: E402
 import query_yield  # noqa: E402
+
+
+class BrowserPageEvidence(unittest.TestCase):
+    def test_form_text_alone_cannot_confirm_the_submitted_search(self):
+        page = {"state": "results", "city": "上海", "query": "智能体"}
+        base = "https://www.zhipin.com/web/geek/jobs"
+        def confirmed(url, **changes):
+            evidence = dict(page, url=url, **changes)
+            return browser_results.verified_search(evidence, "BOSS", "智能体", "上海", [{}])
+
+        self.assertTrue(confirmed(base + "?query=智能体"))
+        for url in (base, base + "?query=产品经理", "about:blank", "https://example.com/?query=智能体"):
+            self.assertFalse(confirmed(url))
+        self.assertFalse(confirmed(base + "?query=智能体", state="empty"))
+        self.assertFalse(confirmed(base + "?query=智能体", city="北京"))
+
+    def test_city_and_target_role_are_counted_independently(self):
+        rows = [
+            {"title": "大模型智能体产品经理", "location": "上海·浦东", "directionMatch": True},
+            {"title": "AI智能体开发工程师", "location": "上海", "directionMatch": False},
+            {"title": "产品经理base杭州", "location": "上海"},
+            {"title": "产品经理（base上海/杭州）", "location": "杭州"},
+        ]
+        self.assertEqual(browser_results.search_counts(rows, "上海"), {
+            "total": 4, "cityMatch": 2, "cityUnknown": 1, "roleMatch": 1, "roleUnknown": 2})
 
 
 class Fake:
@@ -231,7 +257,8 @@ class ADryChannelIsReported(unittest.TestCase):
             self.assertEqual(ingest.main(user_args + ["--start-round", "--expected", "猎聘", "BOSS"]), 0)
             second = json.loads(path.read_text(encoding="utf-8"))["query_log"][-1]["round_id"]
             self.assertNotEqual(first, second)
-            attempt = user_args + ["--round-id", second, "--portal", "liepin-browser", "--query", "智能体"]
+            attempt = user_args + ["--round-id", second, "--portal", "liepin-browser", "--query", "智能体",
+                                   "--city", "上海"]
             for outcome, label in (("login_required", "需要登录"), ("captcha", "需要人工验证"),
                                    ("load_failed", "页面未加载")):
                 self.assertEqual(ingest.main(attempt + ["--outcome", outcome]), 0)
@@ -241,7 +268,9 @@ class ADryChannelIsReported(unittest.TestCase):
             doc = json.loads(path.read_text(encoding="utf-8"))
             self.assertNotIn(("智能体", "猎聘"), query_yield.ran(doc))
             empty = fake.root / "empty.json"
-            empty.write_text("[]", encoding="utf-8")
+            empty.write_text(json.dumps({"jobs": [], "meta": {"browserSearch": {
+                "state": "empty", "city": "上海", "query": "智能体", "url": "https://www.liepin.com/zhaopin/"}}}),
+                encoding="utf-8")
             self.assertEqual(ingest.main(attempt + ["--input", str(empty)]), 0)
             self.assertEqual(ingest.main(user_args + ["--round-id", second, "--portal", "boss-browser",
                                                       "--input", str(empty), "--confirmed-empty"]), 0)
@@ -279,6 +308,13 @@ class ADryChannelIsReported(unittest.TestCase):
             args = ["--user", "u", "--apply", "--round-id", "r", "--portal", "zhaopin-browser",
                     "--query", "产品经理", "--city", "上海", "--input", str(batch)]
             batch.write_text(json.dumps([{"title": "产品经理", "location": "北京·海淀区"}]), encoding="utf-8")
+            ingest.main(args)
+            doc = json.loads((fake.root / "users/u/job_scraper/seen_jobs.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc["query_log"][-1]["outcome"], "search_unconfirmed")
+            self.assertEqual(doc["seen"], {})
+            batch.write_text(json.dumps({"jobs": [{"title": "产品经理", "location": "北京·海淀区"}],
+                "meta": {"browserSearch": {"state": "results", "query": "产品经理", "city": "上海",
+                                          "url": "https://www.zhaopin.com/jobs/"}}}), encoding="utf-8")
             ingest.main(args)
             doc = json.loads((fake.root / "users/u/job_scraper/seen_jobs.json").read_text(encoding="utf-8"))
             self.assertEqual(doc["query_log"][-1]["outcome"], "city_mismatch")

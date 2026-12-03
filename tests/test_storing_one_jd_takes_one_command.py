@@ -61,6 +61,16 @@ class _Bench:
 
 
 class OneCommandStoresIt(unittest.TestCase):
+    def test_login_truncation_is_replaced_after_signin_and_never_downgrades_it(self):
+        with _Bench() as b:
+            st.save_from_text("u", URL, BODY + "登录查看完整内容", apply=True)
+            self.assertTrue(st.is_partial(b.stored()))
+            st.save_from_text("u", URL, BODY, apply=True)
+            self.assertFalse(st.is_partial(b.stored()))
+            result = st.save_from_text("u", URL, BODY, apply=True, partial=True)
+            self.assertTrue(result["retained"])
+            self.assertFalse(st.is_partial(b.stored()))
+
     def test_the_body_lands_and_can_be_read_back(self):
         with _Bench() as b:
             self.assertIsNone(b.stored(), "临时库本该是空的")

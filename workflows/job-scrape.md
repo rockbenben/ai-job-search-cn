@@ -679,6 +679,13 @@ CDP-Proxy 的 curl 与风险提示；**不要**往这条工作流的触发壳或
 
 ### Step 2：取详情、解析
 
+浏览器按词查询时，提交后回读关键词、城市和最终网址。等待本次结果刷新，确认卡片已换成新结果，或站点明确提示无结果。旧列表还在、页面仍加载、跳到空白页时，用本轮原参数记录 `--outcome load_failed`，不要拿旧卡片凑数。
+
+浏览器入库沿用本轮的 `--query`、`--city`、`--round-id`。输入文件形如
+`{"jobs":[{"title":"智能体产品经理","location":"上海·闵行","directionMatch":true}],"meta":{"browserSearch":{"query":"智能体产品经理","city":"上海","url":"https://www.zhaopin.com/jobs/?jl=538&kw=智能体产品经理","state":"results"}}}`。网址及条件填本次页面实值，确认无结果时状态填 `empty`。逐条按本轮目标职能核对岗位方向，明确符合填 true、明确不符填 false、信息不足省略。工作城市与岗位方向分别统计。标题明示实际驻地时保留标题原文。
+
+看到「登录查看完整内容」等截断提示时，用 `python tools/jd_store.py --save "<职位链接>" --partial --apply` 保存可见正文；在本轮详情结果记录 `--stage detail --outcome partial`。评分只引用已读部分，未显示的要求列为待核实。
+
 Step 1 里每一条看着有戏的结果：
 
 **CLI 来的：** 搜索结果里已经有职位名、公司、地点、日期和链接了。

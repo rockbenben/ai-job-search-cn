@@ -101,6 +101,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
+import browser_results  # noqa: E402
 from query_yield import PORTAL_ALIAS, PORTALS  # noqa: E402
 
 ATTEMPT_OUTCOMES = ("login_required", "captcha", "load_failed", "rate_limited")
@@ -147,13 +148,13 @@ def load_batch(src: str) -> tuple[list, dict]:
         raise SystemExit(f"输入不是合法 JSON：{e}")
     meta = {}
     if isinstance(rows, dict):
+        meta = rows.get("meta", {})
+        if not isinstance(meta, dict):
+            raise SystemExit("搜索结果的 meta 须为 JSON 对象")
+        for name in ("droppedNoDate", "droppedTooOld", "recoveredNoDate"):
+            if name in meta and (type(meta[name]) is not int or meta[name] < 0):
+                raise SystemExit(f"搜索结果中的 {name} 须为非负整数")
         if "results" in rows:
-            meta = rows.get("meta", {})
-            if not isinstance(meta, dict):
-                raise SystemExit("搜索结果的 meta 须为 JSON 对象")
-            for name in ("droppedNoDate", "droppedTooOld", "recoveredNoDate"):
-                if name in meta and (type(meta[name]) is not int or meta[name] < 0):
-                    raise SystemExit(f"搜索结果中的 {name} 须为非负整数")
             rows = rows["results"]
         elif "jobs" in rows or "rows" in rows:
             rows = rows.get("jobs", rows.get("rows"))
@@ -235,7 +236,7 @@ def main(argv=None) -> int:
                     help="记录列表、职位正文或薪资的读取结果")
     ap.add_argument("--job-url", help="所查岗位的详情链接，详情与薪资结果必填")
     ap.add_argument("--confirmed-empty", action="store_true", help="浏览器页面已明确提示没有职位")
-    ap.add_argument("--outcome", choices=(*ATTEMPT_OUTCOMES, "ok", "unavailable"),
+    ap.add_argument("--outcome", choices=(*ATTEMPT_OUTCOMES, "ok", "unavailable", "partial"),
                     help="记录未取得结果的原因，不读候选文件")
     ap.add_argument("--expected", nargs="*", choices=PORTALS,
                     help="本轮实际安排的平台，仅与 --start-round 同用；默认按总览开关")
@@ -245,6 +246,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.stage != "list" and not (args.outcome and args.job_url):
         ap.error("记录详情或薪资需要 --outcome 和 --job-url")
+    if args.outcome == "partial" and args.stage != "detail":
+        ap.error("partial 只用于职位详情")
     if args.stage == "list" and (args.job_url or args.outcome in ("ok", "unavailable")):
         ap.error("列表成功时用 --input 记录岗位")
     if args.confirmed_empty and not args.input:
@@ -342,6 +345,16 @@ def main(argv=None) -> int:
     pending_list = (not rows and not retry_without_age and PORTAL_ALIAS.get(portal) == "BOSS"
                     and not args.confirmed_empty)
     received = len(rows)
+    site = PORTAL_ALIAS.get(portal)
+    browser_query = portal.endswith(("-browser", "-cdp")) and bool(args.round_id and query)
+    unverified = browser_query and not browser_results.verified_search(
+        meta.get("browserSearch"), site, query, city, rows)
+    counts = None
+    if unverified:
+        rows = []
+    elif browser_query:
+        counts = browser_results.search_counts(rows, city)
+        pending_list = False
     city_mismatches = []
     if PORTAL_ALIAS.get(portal) == "智联" and city and city != "全国":
         matched = []
@@ -442,10 +455,15 @@ def main(argv=None) -> int:
                               if k in meta}
         if args.round_id:
             record.update(round_id=args.round_id, outcome="ok")
+        if counts is not None:
+            record["coverage"] = counts
         if retry_without_age:
             record["outcome"] = "missing_dates"
         if pending_list:
             record["outcome"] = "load_failed"
+        if unverified:
+            record["outcome"] = "search_unconfirmed"
+            print("搜索未完成：需要核对提交后的关键词、城市、页面地址和新列表。此次卡片未入库。")
         if city_mismatches:
             record["city_mismatches"] = len(city_mismatches)
             record["outcome"] = "city_mismatch"
@@ -482,7 +500,9 @@ def main(argv=None) -> int:
                       expect=stamp)
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"
           f"刷了 {len(touched)} 个 date")
-    if pending_list:
+    if unverified:
+        print("请在浏览器重新确认结果，再运行 python tools/ingest.py --help 查看入库参数。")
+    elif pending_list:
         print("列表尚未确认加载完成。等到岗位或无结果提示出现，再运行本次入库命令；"
               "页面明确提示无结果时加 --confirmed-empty。")
     elif retry_without_age:

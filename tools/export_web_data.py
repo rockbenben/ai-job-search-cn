@@ -24,6 +24,8 @@ from pathlib import Path
 # 第一版这里只读了 posting.md，于是两个投递目录匹配不上、材料凭空消失。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
+import browser_results  # noqa: E402
+from jd_store import is_partial  # noqa: E402
 from build_dashboard import (NO_REPLY_ALARM,  # noqa: E402
                              _days_since,
                              _INTERVIEW_STATUSES as INTERVIEW_STATUSES,
@@ -911,7 +913,8 @@ def latest_page_results(qlog):
     """各站最近登记的一轮，每一步只显示最后一次读取的结果。"""
     labels = {"ok": "可读", "unavailable": "未公开", "captcha": "需验证",
               "login_required": "需登录", "load_failed": "未加载", "rate_limited": "被限流",
-              "city_mismatch": "城市待核对", "missing_dates": "日期不全"}
+              "city_mismatch": "城市待核对", "missing_dates": "日期不全",
+              "search_unconfirmed": "搜索未完成", "partial": "已读部分正文"}
     rounds, results = {}, {}
     for event in qlog or []:
         rid = event.get("round_id")
@@ -930,6 +933,12 @@ def latest_page_results(qlog):
             outcome = check.get("outcome", "ok")
             if rounds.get(site) == rid and outcome in labels:
                 results[site][stage] = labels[outcome]
+                coverage = check.get("coverage")
+                if stage == "list" and coverage:
+                    results[site][stage] += (
+                        f" · 本页 {coverage['total']} 条，地点符合 {coverage['cityMatch']} 条"
+                        f"（待核实 {coverage['cityUnknown']} 条），岗位方向符合 {coverage['roleMatch']} 条"
+                        f"（待核实 {coverage['roleUnknown']} 条）")
     return results
 
 
@@ -4204,6 +4213,9 @@ def main(argv=None, *, show_next_step=True) -> int:
                     mats["generatedOn"] = o["generated_on"]
                 job["materials"] = mats
         jobs.append(job)
+        conflict = browser_results.title_city_conflict(e.get("title"), e.get("location"))
+        if conflict:
+            job["cityConflict"] = conflict
         locations = [{"location": plain(item["location"]), "url": item["url"]}
                      for item in e.get("otherLocations") or []
                      if isinstance(item, dict) and isinstance(item.get("location"), str)
@@ -4232,7 +4244,10 @@ def main(argv=None, *, show_next_step=True) -> int:
         if not p.is_file():
             continue
         try:
-            desc = json.loads(p.read_text(encoding="utf-8")).get("description") or ""
+            detail = json.loads(p.read_text(encoding="utf-8"))
+            desc = detail.get("description") or ""
+            if is_partial(detail):
+                job["partialDescription"] = True
         except json.JSONDecodeError:
             continue
         conflicts = requirement_conflicts(source_entries[job["id"]], desc)

@@ -473,6 +473,8 @@ export interface Job {
   otherLocations?: { location: string; url: string }[];
   primaryLocation?: string;
   requirementConflicts?: { field: string; card: string; body: string }[];
+  cityConflict?: { title: string; card: string };
+  partialDescription?: boolean;
   channel: string;
   /** 猎头 or HR 直招，决定话术策略 */
   viaHeadhunter: boolean;

@@ -303,6 +303,8 @@ function ReadoutBody({
 
   return (
     <div className="readout-body">
+      {job.cityConflict && <p className="act-note is-warn">实际工作城市待确认。标题写「{job.cityConflict.title}」，列表地点为「{job.cityConflict.card}」。</p>}
+      {job.partialDescription && <p className="act-note is-warn">已读部分正文。未显示的任职要求仍待核实。</p>}
       {job.requirementConflicts?.map(({field, card, body}) => (
         <div className="act-note is-warn" key={field + body}>
           <strong>{field}要求待核实</strong> · 列表写「{card}」，职位正文写「{body}」。投前请确认以哪一处为准。

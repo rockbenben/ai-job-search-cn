@@ -26,15 +26,18 @@
 这一轮没有这家」。
 """
 import datetime as dt
+import contextlib
+import io
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
-from _live import user_or_skip  # noqa: E402
 import portal_budget as pb  # noqa: E402
 
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
@@ -100,6 +103,16 @@ class TheSwitchIsTheUsersNotTheGates(unittest.TestCase):
 
 
 class TheCliSaysIt(unittest.TestCase):
+    def _round(self, block_primary=False):
+        with tempfile.TemporaryDirectory() as folder, patch.object(pb, "ROOT", pathlib.Path(folder)):
+            (pb.ROOT / "users" / "fixture" / "job_scraper").mkdir(parents=True)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                if block_primary:
+                    pb.main(["--user", "fixture", "--block", "liepin-search", "--why", "限流"])
+                self.assertEqual(pb.main(["--user", "fixture", "--round"]), 0)
+            return output.getvalue()
+
     def _run(self, *args):
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "portal_budget.py"),
                             *args], capture_output=True, text=True,
@@ -110,8 +123,7 @@ class TheCliSaysIt(unittest.TestCase):
         self.assertIn("--round", self._run("--help"))
 
     def test_it_prints_one_line_per_lane(self):
-        user_or_skip()   # 没有真实数据可读时 skip（见 tests/_live.py）
-        out = self._run("--round")
+        out = self._round()
         for name in ("liepin-search", "liepin-browser", "boss-browser",
                      "zhaopin-browser", "51job-browser"):
             with self.subTest(name=name):
@@ -119,9 +131,9 @@ class TheCliSaysIt(unittest.TestCase):
 
     def test_it_spells_out_the_lesson_when_a_primary_is_blocked(self):
         """真封着的时候，那句话要出现在屏幕上 —— 它是这条命令存在的理由。"""
-        out = self._run("--round")
-        if "✗ liepin-search" in out:
-            self.assertIn("一家的主通道被挡住 ≠ 这一轮没有这家", out)
+        out = self._round(block_primary=True)
+        self.assertIn("✗ liepin-search", out)
+        self.assertIn("一家的主通道被挡住 ≠ 这一轮没有这家", out)
 
 
 class TheWorkflowPointsAtIt(unittest.TestCase):

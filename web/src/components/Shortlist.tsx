@@ -249,6 +249,11 @@ export function Shortlist({
   }
 
   function requirementNote(job: Job) {
+    if (job.cityConflict) return (
+      <Tooltip title={`标题写「${job.cityConflict.title}」，列表地点为「${job.cityConflict.card}」`}>
+        <span className="ask-chip">实际工作城市待确认</span>
+      </Tooltip>
+    );
     if (!job.requirementConflicts?.length) return null;
     return (
       <Tooltip title={job.requirementConflicts.map(c => `${c.field}：列表写「${c.card}」，正文写「${c.body}」`).join("；")}>

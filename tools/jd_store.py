@@ -141,12 +141,22 @@ def load(user: str, url: str, title: str) -> dict | None:
     return detail if isinstance(detail, dict) else None
 
 
-def save(user: str, detail: dict) -> Path:
+def is_partial(detail: dict) -> bool:
+    return detail.get("partial") is True or "登录查看完整内容" in str(detail.get("description") or "")
+
+
+def save(user: str, detail: dict) -> Path | None:
     """存一份详情。`detail` 至少要有 `url`，最好有 `title`。"""
     d = store_dir(user)
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{key_for(detail.get('url') or '', detail.get('title') or '')}.json"
-    _cli.atomic_write(p, json.dumps(detail, ensure_ascii=False, indent=1))
+    with _cli.file_lock(p):
+        if is_partial(detail):
+            previous = load(user, detail.get("url") or "", detail.get("title") or "")
+            if has_body(previous) and not is_partial(previous):
+                return None
+            detail = dict(detail, partial=True)
+        _cli.atomic_write(p, json.dumps(detail, ensure_ascii=False, indent=1))
     return p
 
 
@@ -294,7 +304,7 @@ def select_entry(seen, reference):
     return matches[0] if matches else None
 
 
-def save_from_text(user: str, url: str, body: str, apply: bool) -> dict:
+def save_from_text(user: str, url: str, body: str, apply: bool, *, partial: bool = False) -> dict:
     """把刚在浏览器里读到的一份 JD 正文**一步存进库**。
 
     ## 为什么要有这条路
@@ -334,14 +344,16 @@ def save_from_text(user: str, url: str, body: str, apply: bool) -> dict:
               if hit.get(f) is not None}
     detail["url"] = hit.get("url") or url
     detail["description"] = (body or "").strip()
+    if partial or is_partial(detail):
+        detail["partial"] = True
     if not has_body(detail):
         raise SystemExit(
             f"正文只有 {len(detail['description'])} 字，不到 {_cli.JD_MIN_BODY} 字，不收。\n"
             f"  收了会让 /job-rank 以为抓过 —— 然后拿这一句话去打分。\n"
             f"  判据与 --import-from 同源；页面没读全就重读一次")
-    if apply:
-        save(user, detail)
+    retained = apply and save(user, detail) is None
     return {"title": detail.get("title") or "", "chars": len(detail["description"]),
+            "retained": retained,
             "fields": sorted(k for k in detail if k not in ("url", "description"))}
 
 
@@ -353,7 +365,7 @@ def import_dir(user: str, src: Path, apply: bool) -> dict:
     """
     if not src.is_dir():
         raise SystemExit(f"目录不存在：{src}")
-    ok, skipped, nobody = 0, 0, 0
+    ok, skipped, nobody, retained = 0, 0, 0, 0
     for p in sorted(src.iterdir()):
         if p.suffix == ".err" or not p.is_file():
             continue
@@ -368,10 +380,11 @@ def import_dir(user: str, src: Path, apply: bool) -> dict:
         if not has_body(d):
             nobody += 1          # 没正文的不收——收了会让 /job-rank 以为抓过了
             continue
-        if apply:
-            save(user, d)
+        if apply and save(user, d) is None:
+            retained += 1
+            continue
         ok += 1
-    return {"imported": ok, "skipped": skipped, "no_body": nobody}
+    return {"imported": ok, "skipped": skipped, "no_body": nobody, "retained": retained}
 
 
 def status(user: str) -> dict:
@@ -394,6 +407,7 @@ def main(argv=None) -> int:
                     help="把一份 JD 正文存进库，正文从标准输入读。"
                          "标题与结构化字段从 seen_jobs.json 那条取——"
                          "库里的键是拿标题一起算的，给错了存进去也读不回来")
+    ap.add_argument("--partial", action="store_true", help="配合 --save 标记本次只读到部分职位正文")
     ap.add_argument("--show", metavar="职位链接",
                     help="把库里这份 JD 的正文印出来。存得进读不出的话，"
                          "重判一个岗就还得再开一次页面——那正是这个库要省掉的事")
@@ -402,6 +416,8 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help=_cli.help_apply())
     ap.add_argument("--user", help=_cli.HELP_USER)
     args = ap.parse_args(argv)
+    if args.partial and not args.save:
+        ap.error("--partial 需要 --save")
 
     # 经 pick_user 验存在性：拼错用户名时退出并列出现有用户，而不是先在
     # users/<拼错名>/ 下静默建目录写一堆详情文件、末尾才报「没有 seen_jobs.json」
@@ -410,9 +426,12 @@ def main(argv=None) -> int:
     did = False
 
     if args.save:
-        r = save_from_text(user, args.save, sys.stdin.read(), args.apply)
-        print(f"存下：{r['title'][:40]} · 正文 {r['chars']} 字"
-              f" · 带上 {len(r['fields'])} 个已有字段")
+        r = save_from_text(user, args.save, sys.stdin.read(), args.apply, partial=args.partial)
+        if r["retained"]:
+            print(f"{r['title'][:40]} 本次只读到部分正文，已保留先前保存的正文。")
+        else:
+            print(f"存下：{r['title'][:40]} · 正文 {r['chars']} 字"
+                  f" · 带上 {len(r['fields'])} 个已有字段")
         did = True
 
     if args.show:
@@ -428,12 +447,16 @@ def main(argv=None) -> int:
             return 1
         print(f"# {d.get('title') or '(无标题)'} · {d.get('company') or '(无公司)'}")
         print(f"# {args.show}")
+        if is_partial(d):
+            print("# 已读部分正文")
         print()
         print((d.get("description") or "").strip())
         did = True
 
     if args.import_from:
         r = import_dir(user, Path(args.import_from), args.apply)
+        if r["retained"]:
+            print(f"保留先前保存的正文 {r['retained']} 份。")
         print(f"收录：{r['imported']} 份"
               f" · 跳过 {r['skipped']} 份（不是详情 JSON）"
               f" · 没正文 {r['no_body']} 份（不收，收了会让 /job-rank 以为抓过）")
