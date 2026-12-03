@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Cmd } from "./components/Cmd";
 import { JobPrefs } from "./components/JobPrefs";
 import { HrAnswers } from "./components/HrAnswers";
@@ -44,9 +44,18 @@ function readInitialTheme(): ThemeMode {
  */
 export default function App() {
   const [snap, setSnap] = useState<Snapshot | null>(null);
-  useEffect(() => {
-    loadSnapshot().then(setSnap);
+  const [selectedId, setSelectedId] = useState("");
+  const latestRequest = useRef(0);
+  const refreshAnd = useCallback(async (next?: string) => {
+    const request = ++latestRequest.current;
+    const s = await loadSnapshot();
+    if (request !== latestRequest.current) return;
+    setSnap(s);
+    if (next !== undefined) setSelectedId(next);
   }, []);
+  useEffect(() => {
+    void refreshAnd();
+  }, [refreshAnd]);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(readInitialTheme);
   useEffect(() => {
@@ -89,12 +98,6 @@ export default function App() {
     if (phase === "now") return;
     return refreshAnd();
   };
-
-  const refreshAnd = (next?: string) =>
-    loadSnapshot().then((s) => {
-      setSnap(s);
-      if (next !== undefined) setSelectedId(next);
-    });
 
   const jobs = snap?.jobs ?? [];
   const { pipeline, envItems, nextStep, activeUser, allUsers, parked } = snap ?? {
@@ -350,7 +353,6 @@ export default function App() {
     [visible],
   );
 
-  const [selectedId, setSelectedId] = useState("");
   const updateSearch = (value: string, source: string) => {
     setQuery(value);
     setChannel(source);
@@ -422,7 +424,7 @@ export default function App() {
           <p>
             <Button onClick={() => {
               setSnap(null);
-              void loadSnapshot().then(setSnap);
+              void refreshAnd();
             }}>
               重试读取
             </Button>
@@ -654,6 +656,12 @@ export default function App() {
             </header>
 
             <main className="workspace-main">
+              {snap.lastSuccessfulExport && (
+                <p role="status">
+                  总览更新失败，当前显示 {snap.lastSuccessfulExport} 保存的数据。{" "}
+                  <Button size="small" onClick={() => void refreshAnd()}>重试更新</Button>
+                </p>
+              )}
               {/* **「下一步」排在那几条提醒之前。** 这一页存在的理由就是那一句。提醒一条没删，只是排到它后面。 */}
               {/* ── 下一步：一句结论 + 一条命令，理由收在「为什么」后面（不做成 Modal） ── */}
               {/* 2026-08-24 这块曾长到 206px、8 行，所以砍的是位置，不是内容。 */}

@@ -61,11 +61,17 @@ class TheCountIsProduced(unittest.TestCase):
             for title, days in (("销售", ex.STALE_POSTING_DAYS + 1), ("研发", 0)):
                 jobs[title] = dict(entry(url, title, 80), company="甲科技",
                                    first_seen=(date.today() - timedelta(days=days)).isoformat())
-                _app_dir(apps, f"甲科技_{title}", url, with_pdf=False, with_outreach=True)
+                directory = _app_dir(apps, f"甲科技_{title}", url, with_pdf=False, with_outreach=True)
+                if title == "销售":
+                    outreach = directory / "outreach.md"
+                    outreach.write_text("- **生成日期：** 2026-09-09（按更新后的资料重写）\n" + outreach.read_text(
+                        encoding="utf-8"), encoding="utf-8")
             _mk(root, jobs, {})
             with patch.object(ex, "ROOT", root), patch.object(ex, "OUT_DIR", out):
                 self.assertEqual(ex.main(show_next_step=False), 0)
             snapshot = json.loads((out / "data.json").read_text(encoding="utf-8"))
+        dates = {j["title"]: j["materials"].get("generatedOn") for j in snapshot["jobs"]}
+        self.assertEqual(dates, {"销售": "2026-09-09", "研发": None})
         ages = {j["title"]: (j["queuedDays"], j["queuedLong"]) for j in snapshot["jobs"]}
         self.assertEqual(ages, {"销售": (ex.STALE_POSTING_DAYS + 1, True), "研发": (0, False)})
 

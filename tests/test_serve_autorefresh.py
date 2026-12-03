@@ -154,6 +154,25 @@ class StaleUpstreamTriggersReexport(unittest.TestCase):
             self.assertTrue(srv.refresh_if_stale(),
                             "删掉投递目录里的材料后，面板没有重新导出")
 
+    def test_deleting_hr_answers_invalidates_the_snapshot(self):
+        with _Temp() as t:
+            hr = t.sj.parent.parent / "profile" / "hr-answers.md"
+            hr.parent.mkdir()
+            hr.write_text("## 问题\n旧答案", encoding="utf-8")
+            old = time.time() - 100
+            for path in t.tmp.rglob("*"):
+                os.utime(path, (old, old))
+            os.utime(t.data, (old + 5, old + 5))
+            hr.unlink()
+            self.assertTrue(srv.refresh_if_stale())
+
+    def test_write_during_export_invalidates_completed_snapshot(self):
+        with _Temp() as t:
+            started = time.time() - 5
+            t.data.write_text(json.dumps({"activeUser": "张三", "exportStartedAt": started}),
+                              encoding="utf-8")
+            self.assertTrue(srv.needs_reexport(t.data, "张三", started + 1))
+
     def test_editing_hr_answers_is_picked_up(self):
         """`profile/hr-answers.md` 是导出器的输入，也必须在刷新判据里。"""
         with _Temp() as t:
@@ -215,6 +234,25 @@ class WiredIntoTheDataEndpoint(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_failed_refresh_labels_last_good_data_until_recovery(self):
+        with _Temp() as t, ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/data.json"
+            try:
+                _bump(t.sj, "{}")
+                t.export_raises = ValueError("invalid source")
+                with urllib.request.urlopen(url) as r:
+                    stale = json.load(r)
+                self.assertEqual(stale["gen"], 0)
+                self.assertTrue(stale["lastSuccessfulExport"])
+                t.export_raises = None
+                with urllib.request.urlopen(url) as r:
+                    fresh = json.load(r)
+                self.assertEqual(fresh["gen"], 2)
+                self.assertNotIn("lastSuccessfulExport", fresh)
+            finally:
+                server.shutdown()
 
 
 class ConcurrentRequestsSerializeTheExport(unittest.TestCase):

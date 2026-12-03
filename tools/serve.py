@@ -652,7 +652,7 @@ def warn_if_code_changed() -> list:
     return changed
 
 
-def with_detected_tool(raw: bytes, tool: str) -> bytes:
+def with_detected_tool(raw: bytes, tool: str, last_success: str | None = None) -> bytes:
     """把 detectedTool 盖成**起这个服务的环境**探测到的工具。
 
     导出器在导出那一刻把 detectedTool 烤进 data.json，而 data.json 只在
@@ -668,6 +668,8 @@ def with_detected_tool(raw: bytes, tool: str) -> bytes:
         d = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return raw
+    if last_success:
+        d["lastSuccessfulExport"] = last_success
     d["detectedTool"] = tool
     return json.dumps(d, ensure_ascii=False).encode("utf-8")
 
@@ -737,12 +739,6 @@ def _export_now() -> None:
             f"{(proc.stderr or proc.stdout or '').strip()[-400:]}")
 
 
-def regenerate() -> None:
-    """重新导出 data.json，让刷新之后看到的就是盘上的真相。"""
-    with _REGEN_LOCK:
-        _export_now()
-
-
 def sources_mtime(user: str) -> float:
     """`data.json` 的全部上游里最新的那个修改时间。
 
@@ -751,7 +747,7 @@ def sources_mtime(user: str) -> float:
     """
     newest = 0.0
     base = ROOT / "users" / user
-    for p in (ROOT / ".active_user", seen_path(user),
+    for p in (ROOT / "tools" / "export_web_data.py", ROOT / ".active_user", seen_path(user),
               # 2026-08-19 拆出去的三个新写入源。漏掉的后果是**陈旧页永远端下去**：
               # 点按钮后的兜底重导靠这里判断「data.json 旧没旧」，而按钮现在写的
               # 是这几个文件——某次写后重导恰好失败，之后每次刷新都判「不旧」，
@@ -783,8 +779,9 @@ def sources_mtime(user: str) -> float:
     # 但会更新父目录；只看文件时，删掉最新那份材料后 `newest` 反而下降，
     # `needs_reexport` 继续认为旧快照是新的。`base` 也看一眼，覆盖整个
     # `documents/` / `job_scraper/` / `reports/` 被删掉这种情况。
-    if base.is_dir():
-        newest = max(newest, base.stat().st_mtime)
+    for parent in (base, base / "profile", base / "resume", base / "documents", base / "job_scraper"):
+        if parent.is_dir():
+            newest = max(newest, parent.stat().st_mtime)
     for d in (base / "documents" / "applications",
               base / "job_scraper" / "details",
               base / "reports"):
@@ -837,7 +834,11 @@ def needs_reexport(data: Path, user: str, newest_source: float) -> bool:
     stat = data.stat()
     if date.fromtimestamp(stat.st_mtime) != date.today():
         return True
-    return not (newest_source < stat.st_mtime)
+    # 写入可能发生在读取上游之后、发布快照之前。老快照沿用文件时间。
+    started = payload.get("exportStartedAt", stat.st_mtime)
+    if not isinstance(started, (int, float)):
+        return True
+    return newest_source >= min(started, stat.st_mtime)
 
 
 def _owner_of(data: Path) -> str:
@@ -851,8 +852,8 @@ def _owner_of(data: Path) -> str:
         return ""
 
 
-def refresh_if_stale() -> bool:
-    """上游比 `data.json` 新、或它根本是别人的，就先重新导出。返回是否真的导出了。
+def refresh_if_stale() -> bool | None:
+    """上游比 `data.json` 新、或它根本是别人的，就先重新导出。成功返回 True，已是最新返回 False，导出失败返回 None。
 
     **为什么放在这里而不是写进各个工作流**：面板读的是 `data.json` 这份派生快照，
     而 `/job-apply`、`/job-rank`、`/job-outcome`、`/job-scrape` 改的都是上游。靠十几个工作流各自
@@ -867,15 +868,15 @@ def refresh_if_stale() -> bool:
         return False                      # 没有活动用户：交给页面自己报，别让请求崩掉
     data = _cli.dashboard_dir(user, ROOT) / "data.json"
     with _REGEN_LOCK:
-        if not needs_reexport(data, user, sources_mtime(user)):
-            return False
         try:
+            if not needs_reexport(data, user, sources_mtime(user)):
+                return False
             _export_now()
             sys.stderr.write("  数据有更新，已重新导出 data.json\n")
             return True
         except Exception as exc:          # noqa: BLE001 - 导出失败不该让面板打不开
             # 但也**不能静默**：静默降级正是这个 bug 本身的成因。旧数据照常给出去，
-            # 同时在服务器日志里说清楚，用户至少知道自己看的可能不是最新的。
+            # 日志记录原因；请求端用 None 标出当前读到的最后一份成功快照。
             # 措辞分两种：有旧的 data.json 才谈得上「显示的是旧数据」；
             # 一次都没导出过时页面根本没有数据可显示，那句话是假的。
             what = "页面显示的是旧数据" if data.is_file() else "页面还没有数据可显示"
@@ -884,7 +885,7 @@ def refresh_if_stale() -> bool:
             # 而 `main()` 下面还写着「原因在上面那行」，指向一行空话。
             why = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             sys.stderr.write(f"  ⚠ 自动导出失败，{what}：{why}\n")
-            return False
+            return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -947,7 +948,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             return self._serve_index()
         if path == "/data.json":
-            refresh_if_stale()            # 命令行改过数据 → 刷新页面就能看到，不用记着跑导出
+            refreshed = refresh_if_stale()  # 命令行改过数据 → 刷新页面就能看到，不用记着跑导出
             f = _cli.dashboard_dir(active_user(), ROOT) / "data.json"
             # **重导失败时，别把上一个用户的数据发出去。**
             # `main()` 起服务前查过一次归属，但那只挡得住启动那一刻；
@@ -956,9 +957,17 @@ class Handler(BaseHTTPRequestHandler):
             # 而 `refresh_if_stale` 只在 stderr 留一行就返回 False ——
             # 这里照旧把**张三**的岗位、薪资、投递记录发给标着「李四」的页面，
             # 接着每个状态按钮都会用张三的职位 id 往李四的台账里写。
-            raw = f.read_bytes() if f.is_file() else b""
+            raw = b""
+            last_success = None
+            if f.is_file():
+                with f.open("rb") as snapshot:
+                    raw = snapshot.read()
+                    if refreshed is None:
+                        modified = os.fstat(snapshot.fileno()).st_mtime
+                        last_success = _dt.datetime.fromtimestamp(modified).isoformat(sep=" ", timespec="seconds")
             try:
-                owner = json.loads(raw).get("activeUser", "")
+                payload = json.loads(raw)
+                owner = payload.get("activeUser", "") if isinstance(payload, dict) else ""
             except (ValueError, TypeError):
                 owner = ""
             if owner != active_user():
@@ -978,7 +987,7 @@ class Handler(BaseHTTPRequestHandler):
             if f.is_file():
                 # detectedTool 同理要按**当前起服务的环境**盖写：盘上那份可能是
                 # 别的工具 / 并行会话早先导出的（见 with_detected_tool 的说明）。
-                raw = with_detected_tool(raw, _cli.detect_code_tool())
+                raw = with_detected_tool(raw, _cli.detect_code_tool(), last_success)
                 if stale:
                     raw = with_stale_flag(raw, stale)
                 return self._send(200, raw, "application/json; charset=utf-8")
@@ -1114,16 +1123,6 @@ class Handler(BaseHTTPRequestHandler):
                                               "到终端按 Ctrl+C 停掉，"
                                               "再跑一次 python tools/serve.py"})
                 if result.get("ok"):
-                    # 写盘已经成功——重导出失败**不能把整单报成失败**：页面会回滚
-                    # 乐观更新并提示「没写进去」，而盘上其实已经改了，产生
-                    # 「页面一个样、盘上另一个样」的鬼状态。导出挂了就下次
-                    # refresh_if_stale 再试，这单照样算成。
-                    try:
-                        regenerate()
-                    except Exception as exc:  # noqa: BLE001
-                        sys.stderr.write(f"  警告: 已写盘，但重导出失败"
-                                         f"（{type(exc).__name__}: {exc}）——"
-                                         f"刷新页面时会自动重试\n")
                     # 开关类端点没有职位名，打的是「哪个开关 → 开/关」
                     what = (result.get("title") or result.get("company")
                             or (f"{result.get('name')} → "
@@ -1134,7 +1133,9 @@ class Handler(BaseHTTPRequestHandler):
             # 「投递记录是 GBK，另存为 UTF-8」，而不是让用户去找一个还在的岗。
             if not result.get("ok") and result.get("code") in ("tracker_unreadable", "stale_write", "ambiguous_tracker"):
                 return self._json(409, result)
-            return self._json(200 if result.get("ok") else 404, result)
+            if not result.get("ok"):
+                return self._json(404, result)
+            self._json(200, result)
         except NoActiveUser as exc:
             # 单独一支，不走下面那个通用兜底：那句话会把类名印给用户
             # （`AGENTS.md`「给用户看的措辞」禁的就是这类未解释的英文码）。
@@ -1151,6 +1152,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:              # noqa: BLE001 - 要把真因回给页面
             return self._json(500, {"ok": False, "error": f"服务这边出错了：{type(exc).__name__}: {exc}。"
                         f"再试一次；还是不行就重启 serve.py"})
+        # 写盘成功并发回确认后，请求线程在写锁外收尾。多个写入和 GET 共用一次最新导出。
+        refresh_if_stale()
 
     # ---------- 静态 ----------
 

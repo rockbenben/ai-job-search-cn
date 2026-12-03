@@ -154,12 +154,14 @@ class TheFlagCarriesTheJudgement(unittest.TestCase):
         self.assertIn("`doctor.ready_age` 当初", seg)
         self.assertIn("就是这么退去读了 `staleDays`", seg)
 
-    def test_doctor_says_which_day_count_it_reads(self):
-        dr = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
-        i = dr.index('ages = sorted(j["queuedDays"]')
-        seg = flat(dr[max(0, i - 1400):i])
-        self.assertRegex(seg, r"\*\*读 `queuedDays`，不是 `staleDays`。\*\*")
-        self.assertRegex(seg, r"「其中 10 份排了\s*两周以上」实际等于「有这个字段的有 10 个」")
+    def test_legacy_snapshot_labels_job_age_without_claiming_material_age(self):
+        import tempfile
+        import doctor
+        from tests.test_the_materials_queue_goes_stale_too import job, snap
+        with tempfile.TemporaryDirectory() as t:
+            note = doctor.ready_note(snap(pathlib.Path(t), [job(queuedDays=30, queuedLong=True)]))
+        self.assertIn("从发现起", note)
+        self.assertNotIn("中位", note)
 
 
 class TheListMarksThem(unittest.TestCase):
@@ -187,7 +189,7 @@ class TheListMarksThem(unittest.TestCase):
 
     def test_the_chip_says_the_number(self):
         i = LIST.index('className="queued-chip"')
-        self.assertIn("排了 {job.queuedDays} 天没发", LIST[i:i + 200])
+        self.assertIn("发现于 {job.queuedDays} 天前", LIST[i:i + 200])
 
     def test_it_sits_next_to_the_other_chip(self):
         """两个都可能出现在同一行 —— 挨着才看得出是两件事。"""
@@ -247,7 +249,7 @@ class TheNudgeNamesTheMarker(unittest.TestCase):
 
     def test_the_marker_it_names_really_exists(self):
         """指一个不存在的标记，比不指更坏。"""
-        self.assertIn("排了 {job.queuedDays} 天没发", LIST)
+        self.assertIn("发现于 {job.queuedDays} 天前", LIST)
 
     def test_it_does_not_name_a_tier(self):
         """那 15 个落在哪一档随数据变 —— 写死档名就是等它过期。"""

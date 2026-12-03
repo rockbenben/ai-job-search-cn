@@ -230,8 +230,8 @@ export function Shortlist({
         )}
         {/* **顶上那句「从它们开始」指的就是这几个。** 名单按分数排、没有任何东西标出是哪几个；那个是招聘方多久没动这个岗，这个是**你压了它多久**。 */}
         {job.queuedLong && job.queuedDays != null && (
-          <Tooltip title={`这个岗 ${job.queuedDays} 天前就抓到了，材料也备好了，一直没发出去。分数不会因为放久了变低——变少的是它还挂在平台上的时间（实测已经有岗在发出去之前就下线了）。先发排得最久的这几个。`}>
-            <span className="queued-chip">排了 {job.queuedDays} 天没发</span>
+          <Tooltip title={`发现这个岗已有 ${job.queuedDays} 天。${job.materials?.generatedOn ? `话术生成于 ${job.materials.generatedOn}。` : ""}分数不会因为放久了变低——变少的是它还挂在平台上的时间（实测已经有岗在发出去之前就下线了）。先发排得最久的这几个。`}>
+            <span className="queued-chip">发现于 {job.queuedDays} 天前</span>
           </Tooltip>
         )}
         {job.restale && (

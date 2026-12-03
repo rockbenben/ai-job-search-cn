@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 # 复用面板的解析器，**不写第二套**。投递目录的职位链接有优先级
@@ -3658,6 +3659,7 @@ def main(argv=None, *, show_next_step=True) -> int:
     # `--user` 必须真的管用：仓库里六个工具都认它，肌肉记忆是现成的。
     # 从前这里根本不解析参数——`--user bob` 会被吞掉、导出活动用户的数据、
     # 然后报成功。多人共用一份 clone 时那是把别人的资料摆到你面板上。
+    export_started_at = time.time()
     user, _ = _cli.resolve_user(
         argv, root=ROOT, description="把这个用户的求职数据导成面板要读的 data.json")
     ud = ROOT / "users" / user
@@ -4135,6 +4137,8 @@ def main(argv=None, *, show_next_step=True) -> int:
                    for ext in (".md", ".pdf", ".typ")):
                 mats["coverLetter"] = True
             if mats:
+                if o.get("generated_on"):
+                    mats["generatedOn"] = o["generated_on"]
                 job["materials"] = mats
         jobs.append(job)
         source_entries[job["id"]] = e
@@ -4460,6 +4464,7 @@ def main(argv=None, *, show_next_step=True) -> int:
                 # 判据仍然只有一份，只是搬了个位置：谁该被标由 `queuedLong` 说了算
                 # （Python 这边判），前端只读标志 —— 同 `Gate.offSpec`、
                 # `Dimension.weighted` 的做法。
+                # 当前自检用话术生成日期算材料年龄，这里仍记录岗位发现时间。
                 j["queuedDays"] = _q
                 j["queuedLong"] = _q > STALE_POSTING_DAYS
         # 只给**还没投**的岗带这个数 —— 已投的那些，这条提醒来晚了，
@@ -4665,6 +4670,7 @@ def main(argv=None, *, show_next_step=True) -> int:
 
     payload = {
         "isRealData": True,
+        "exportStartedAt": export_started_at,
         "outcomeStats": ostats,
         # 卡在硬性条件上的那批，按是哪道门归一计数。判据与理由见 `gate_fail_tally`。
         # 门名一直存着（99%），此前只在一个小戳的悬浮提示里出现过 —— 全貌看不见，

@@ -1086,6 +1086,9 @@ def outreach_fields(head: str, portal: str, via_headhunter=None) -> tuple[str, .
 def parse_outreach(text: str) -> dict:
     # 冒号全角半角都认——标签是 AI 写的，两种都真实出现过。
     url_m = _cli.LINK_LINE.search(text)
+    head = _cli.head_of(text)
+    generated = re.search(r"(?m)^[ \t>*-]*生成日期[ *]*[：:][ *]*([^\s*（(]+)", head)
+    generated_on = parse_date(generated[1].strip()) if generated else None
     email_sec = _section(text, "邮件")
     # 四种写法都要认，真实产出里都出现过：
     #   `**主题**：xxx`、`**主题：** xxx`（冒号在加粗内）、
@@ -1109,7 +1112,8 @@ def parse_outreach(text: str) -> dict:
         # 抬头那一块（第一个 `## ` 之前）。**「在跟谁说话」那半句写在这儿**，
         # 而它决定第二轮怎么说话（猎头问薪资直接答，直招不主动展开）。
         # 判据在 `_cli.addressee_problem`，消费方是导出侧那条 `addresseeWarn`。
-        "head": _cli.head_of(text),
+        "head": head,
+        "generated_on": generated_on.isoformat() if generated_on else None,
         # 「本次使用的公司事实」那一节列了哪几条。**空的不等于漏了**
         # —— 只有开场白真对公司下了断言时才算问题，判据在
         # `_cli.claim_without_source`（与审计同一份）。

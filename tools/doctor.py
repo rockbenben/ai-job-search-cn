@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -579,7 +580,7 @@ def _re_strong(verdict: str) -> bool:
 def ready_age(udir, today=None) -> dict:
     """备好没发的那批**放了多久**、有几个已经没了。
 
-    返回 `{n, old, lost, median}`；读不到面板快照时返回 `{}`（**不猜**）。
+    old 统计发现超过两周的岗位；dated、median 统计有生成日期的话术。读不到面板快照时返回 `{}`（**不猜**）。
 
     ## 为什么光有个数不够
 
@@ -621,28 +622,22 @@ def ready_age(udir, today=None) -> dict:
     lost = sum(1 for j in jobs
                if j.get("materials") and j.get("expired")
                and not j.get("applied") and not j.get("dupOf"))
-    # **读 `queuedDays`，不是 `staleDays`。** 两个都是「天」，说的是两件事：
-    #
-    #   staleDays    抓到它那天，招聘方上一次刷新在多久以前
-    #                （只有猎聘给；而且它**只在超阈值时才有值**）
-    #   queuedDays   它进库到今天多少天（`first_seen`，备好没发的岗 100% 有）
-    #
-    # 上面那句话说的是「这几份材料放了多久」——那是后者。
-    #
-    # 实测 2026-08-25 用错字段的代价：备好没发的 60 个里只有 **10 个**有
-    # `staleDays`，于是「中位 20 天」是在 10 个数上取的；而 `staleDays` 本身
-    # 只在超阈值时才有值，所以那 10 个必然全部超阈值 —— **「其中 10 份排了
-    # 两周以上」实际等于「有这个字段的有 10 个」**。同一时刻面板说 15。
-    # 两句话措辞几乎一模一样，数字差 5 个，隔着一个会话开始的距离。
-    #
-    # 「够不够久」也不在这儿判：面板已经算好了 `queuedLong`
-    # （阈值 `export_web_data.STALE_POSTING_DAYS`）。本文件不 import 仓库模块，
-    # 但**读它导出的快照**是本来就在做的事 —— 读结论比抄一份阈值可靠。
-    ages = sorted(j["queuedDays"] for j in live
-                  if isinstance(j.get("queuedDays"), int))
-    return {"n": len(live), "lost": lost,
+    # 岗位入库和话术定稿可相隔数月。旧快照没有生成日期，只报能核实的数量。
+    today = today or _dt.date.today()
+    ages = []
+    for job in live:
+        materials = job.get("materials")
+        if not isinstance(materials, dict):
+            continue
+        try:
+            generated = _dt.date.fromisoformat(materials.get("generatedOn") or "")
+        except (ValueError, TypeError):
+            continue
+        if generated <= today:
+            ages.append((today - generated).days)
+    return {"n": len(live), "lost": lost, "dated": len(ages),
             "old": sum(1 for j in live if j.get("queuedLong")),
-            "median": ages[len(ages) // 2] if ages else None}
+            "median": statistics.median(ages) if ages else None}
 
 
 def ready_note(udir, today=None) -> str:
@@ -654,16 +649,16 @@ def ready_note(udir, today=None) -> str:
     a = ready_age(udir, today)
     if not a or not a.get("n"):
         return ""
-    bits = []
+    bits = [f"有 {a['n']} 个岗位已备好材料"]
     if a.get("median") is not None:
-        bits.append(f"这 {a['n']} 份材料放了中位 {a['median']} 天")
+        bits.append(f"其中 {a['dated']} 份话术记录了生成日期，备好至今的中位数是 {a['median']:g} 天")
     if a.get("old"):
-        bits.append(f"其中 {a['old']} 份排了两周以上")
+        bits.append(f"其中 {a['old']} 个岗位从发现起已排了两周以上")
     if a.get("lost"):
         bits.append(f"另有 {a['lost']} 个岗在你发出去之前就下线了，那几份白做了")
     if not a.get("old") and not a.get("lost"):
         return ""
-    return "、".join(bits) + "——先发排得最久的那几个，分数没变，是它们还剩的时间少了。"
+    return "。".join(bits) + "。先发排得最久的那几个，分数没变，是它们还剩的时间少了。"
 
 
 def ready_rows(jobs: list) -> list:

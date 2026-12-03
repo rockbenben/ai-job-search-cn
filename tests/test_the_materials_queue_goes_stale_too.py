@@ -137,18 +137,15 @@ class TheAgeIsComputed(unittest.TestCase):
         got = self._age([job(queuedLong=True), job(queuedLong=False), job()])
         self.assertEqual(got["old"], 1)
 
-    def test_the_median_comes_from_queued_days(self):
-        """**不是 `staleDays`。** 那个说的是「招聘方多久没刷新」，
-        而这句话说的是「这几份材料放了多久」——两件事。
-
-        用错字段的代价实测过（2026-08-25）：备好没发的 60 个里只有 10 个有
-        `staleDays`，于是「中位 20 天」是在 10 个数上取的；而 `staleDays` 只在
-        超阈值时才有值，那 10 个必然全部超阈值 —— 那个「其中 10 份排了两周以上」
-        实际等于「有这个字段的有 10 个」。同一时刻面板说 15。
-        """
-        got = self._age([job(queuedDays=3), job(queuedDays=9),
-                         job(queuedDays=30)])
-        self.assertEqual(got["median"], 9)
+    def test_material_median_uses_dated_outreach_only(self):
+        from datetime import date
+        jobs = [job(queuedDays=107, materials={"generatedOn": "2026-12-01"}),
+                job(queuedDays=85, materials={"generatedOn": "2026-12-02"}),
+                job(queuedDays=51), job(materials={"generatedOn": "bad"}),
+                job(materials={"generatedOn": "2026-12-04"})]
+        with tempfile.TemporaryDirectory() as t:
+            got = doctor.ready_age(snap(pathlib.Path(t), jobs), date(2026, 12, 3))
+        self.assertEqual((got["n"], got["dated"], got["median"]), (5, 2, 1.5))
 
     def test_stale_days_no_longer_decides_anything(self):
         """**只给 `staleDays` 时什么也算不出。** 那正是它不再被用的证据：

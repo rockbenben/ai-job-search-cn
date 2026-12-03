@@ -93,6 +93,7 @@ export interface QualityNote {
 
 /** /job-apply 产出的投递材料。有它 → 详情区给「复制开场白 / 打开简历」；没它 → 给 /job-apply 命令。 */
 export interface Materials {
+  generatedOn?: string;
   /**
    * 三渠道话术，`/job-apply` 产出的那三份，**原样带过来不截断**——它们是要整段复制
    * 去投的东西，截一刀就等于交一份断掉的材料，而且断在哪里用户看不出来。

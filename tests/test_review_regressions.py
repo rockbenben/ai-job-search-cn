@@ -118,15 +118,24 @@ class ReviewRegressions(unittest.TestCase):
                 audit.run("sample")
         self.assertEqual(audit._USER, previous)
 
-    def test_undo_over_http_checks_the_operation_version(self):
+    def test_slow_export_does_not_block_status_writes_or_version_checks(self):
         import serve
         import threading
         import urllib.request
         import urllib.error
         from http.server import ThreadingHTTPServer
         from tests.test_serve_writeback import _Temp
-        with _Temp() as fixture, patch.object(serve, "_PINNED_USER", "张三"), patch.object(serve, "regenerate"):
+        with _Temp() as fixture, patch.object(serve, "_PINNED_USER", "张三"), patch.object(serve, "_export_now") as export:
+            export_started = threading.Event()
+            release_export = threading.Event()
+
+            def slow_export():
+                export_started.set()
+                release_export.wait(10)
+
+            export.side_effect = slow_export
             server = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+            server.daemon_threads = False
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             def post(route, body):
@@ -135,7 +144,7 @@ class ReviewRegressions(unittest.TestCase):
                     f"http://127.0.0.1:{server.server_port}" + route,
                     data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
                 try:
-                    response = urllib.request.urlopen(request)
+                    response = urllib.request.urlopen(request, timeout=3)
                 except urllib.error.HTTPError as error:
                     response = error
                 with response:
@@ -144,6 +153,7 @@ class ReviewRegressions(unittest.TestCase):
                 job_id = _cli.stable_id("https://jobs.51job.com/all/12345.html", "甲岗")
                 status, first = post("/api/status", {"id": job_id, "status": "applied"})
                 self.assertEqual(status, 200)
+                self.assertTrue(export_started.wait(3))
                 status, second = post("/api/status", {"id": job_id, "status": "interview"})
                 self.assertEqual(status, 200)
                 status, result = post("/api/status/undo", {"id": job_id, "prev": first["prev"], "version": first["version"]})
@@ -151,6 +161,7 @@ class ReviewRegressions(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(tracker.load(fixture.tmp / "users" / "张三" / "job_search_tracker.csv")[1][0]["status"], "interview")
             finally:
+                release_export.set()
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=5)

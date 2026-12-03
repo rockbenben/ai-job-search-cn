@@ -201,7 +201,7 @@ class ALostServerAfterRealDataIsNotDemo(unittest.TestCase):
         self.assertGreaterEqual(t.count("everLoadedReal = true"), 2,
                                 "有真实数据的出口没盖章")
         i = t.index("async function loadSnapshot")
-        catch = t[t.index("} catch {", i):]
+        catch = t[t.index("} catch", i):]
         self.assertIn("everLoadedReal", catch,
                       "catch 里没看这个记忆，断连仍然返回演示数据")
         self.assertIn("loadError", catch,

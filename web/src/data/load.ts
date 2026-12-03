@@ -1,3 +1,4 @@
+import { hasServer } from "./excluded";
 import type {
   BaseResume, CommandGroup, EnvItem, Job, NextStep, OutcomeStats, PipelineStage,
   JobPref, Portal, ResumeInsight, HrAnswer,
@@ -57,6 +58,7 @@ export interface Snapshot {
    * 服务压根没起时演示数据是一份正当的首次体验，不该报错。
    */
   loadError?: string;
+  lastSuccessfulExport?: string;
   /** 「挂了」时可以点的原因，来自 `tracker.REASONS`，前端不写死。 */
   outcomeReasons?: { value: string; label: string }[];
   nextStep: NextStep;
@@ -138,6 +140,9 @@ export async function loadSnapshot(): Promise<Snapshot> {
     reached = true;
     if (!res.ok) return { ...demo, loadError: `数据接口回了 ${res.status}` };
     const d = (await res.json()) as Partial<Snapshot>;
+    if (!d || typeof d !== "object" || !Array.isArray(d.jobs)) {
+      return { ...demo, loadError: "岗位数据格式有误" };
+    }
     // **「导出器没跑过」和「跑过，但这个人还没抓职位」是两回事。**
     //
     // 原来一律按 `jobs.length === 0` 退回演示数据。而那正是**每个新用户跑完
@@ -153,19 +158,18 @@ export async function loadSnapshot(): Promise<Snapshot> {
       everLoadedReal = true;
       return { ...normalize(d), isRealData: true };
     }
-    if (!Array.isArray(d.jobs) || d.jobs.length === 0) return demo;
+    if (d.jobs.length === 0) {
+      return hasServer() ? { ...demo, loadError: "岗位数据缺少用户信息" } : demo;
+    }
     everLoadedReal = true;
     return { ...normalize(d), isRealData: true };
-  } catch {
-    // ⚠️ **`AbortError` 是这里唯一会「悬着」的那一种的解药**，不是超时了就算了：
-    // 悬着的话这一格永远不结束，而用户能做的只有刷新或干等。
-    if (reached) {
+  } catch (error) {
+    if (ctl.signal.aborted) {
       return { ...demo, loadError: `等了 ${LOAD_TIMEOUT_MS / 1000} 秒还没读完数据` };
     }
-    // **服务压根没起** → 演示数据（页头会标出来），不是错误；但这只在
-    // **第一次打开**时成立。刚才还读着真数据、现在连不上，是断连不是首次体验——
-    // 换成演示数据会让人以为自己的记录没了。
-    return everLoadedReal
+    if (error instanceof SyntaxError) return { ...demo, loadError: "岗位数据格式有误" };
+    if (reached) return { ...demo, loadError: "读取岗位数据时连接中断" };
+    return hasServer() || everLoadedReal
       ? { ...demo, loadError: "连不上本机服务（它可能被关掉了）" }
       : demo;
   } finally {
@@ -204,6 +208,7 @@ function normalize(d: Partial<Snapshot>): Snapshot {
     // 读到真实数据时**不该**还有失败原因；留着是为了这一格只有一个来源
     // （`loadError` 只在失败那条路上被填上），而不是在这里手工清一遍。
     loadError: d.loadError,
+    lastSuccessfulExport: d.lastSuccessfulExport,
     outcomeReasons: d.outcomeReasons ?? [],
     // **`normalize` 是手写白名单——漏掉一个字段，那块界面就永远不出现。**
     // `resumeInsight` 就这么漏了：导出器算好了、`data.json` 里有、`Snapshot`
