@@ -26,6 +26,7 @@ JD 正文有没有。**归并成主题、判断缺口该不该补，是 `/job-up
 
     python tools/applied_jds.py              # 只报覆盖情况，不写盘
     python tools/applied_jds.py --apply      # 写清单到 upskill/applied-jds-<日期>.md
+    python tools/applied_jds.py --sources    # 列出每笔投递的本地正文来源，供简历审阅
 
 零依赖，只用标准库。不加 `--apply` 时只读。
 """
@@ -40,7 +41,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
-from build_dashboard import load_tracker, matched_tracker_rows  # noqa: E402
+from build_dashboard import (application_index, find_applications, load_tracker,
+                             match_application, matched_tracker_rows)  # noqa: E402
 from gap_split import read_pair  # noqa: E402  回读那两个分只有这一份实现
 import jd_store  # noqa: E402  「算不算抓到了正文」的正本
 import tracker  # noqa: E402  状态说人话的正本，别另写一张表
@@ -66,6 +68,44 @@ def _pair(b: dict):
     当时全库 687 条三份实现结果一致 —— 那是运气，不是设计）。
     """
     return read_pair({"rank_breakdown": b})
+
+
+def review_sources(user: str) -> list[dict]:
+    """从投递记录出发，保留手工记录和缺正文的岗位，路径相对于用户目录。"""
+    udir = ROOT / "users" / user
+    rows = load_tracker(udir / "job_search_tracker.csv", submitted_only=True)
+    if not rows:
+        return []
+    seen_path = udir / "job_scraper" / "seen_jobs.json"
+    seen = _cli.seen_of(_cli.read_json(seen_path)) if seen_path.is_file() else {}
+    matched = matched_tracker_rows(seen, rows)
+    by_row = {id(row): seen[key] for key, row in matched.items()}
+    entries = [e for e in seen.values() if isinstance(e, dict)]
+    for row in rows:
+        if id(row) not in by_row:
+            entry = {"url": row.get("source"), "title": row.get("role")}
+            by_row[id(row)] = entry
+            entries.append(entry)
+    apps_dir = udir / "documents" / "applications"
+    apps = [a for a in find_applications(apps_dir)
+            if (apps_dir / a["dir"] / "posting.md").is_file()]
+    index = application_index(apps, entries)
+    sources = []
+    for row in rows:
+        entry = by_row[id(row)]
+        url, title = entry.get("url") or "", entry.get("title") or ""
+        path = Path("job_scraper", "details", f"{jd_store.key_for(url, title)}.json")
+        detail = jd_store.read_detail(udir / path) if url else None
+        app = match_application(entry, apps, entries, index=index)
+        posting = apps_dir / app["dir"] / "posting.md" if app else None
+        sources.append({
+            "company": row.get("company") or entry.get("company") or "",
+            "title": title, "url": url,
+            "detail": path.as_posix() if jd_store.has_body(detail) else None,
+            "partial": bool(detail and jd_store.is_partial(detail)),
+            "posting": posting.relative_to(udir).as_posix() if posting else None,
+        })
+    return sources
 
 
 def gather(user: str) -> dict:
@@ -94,12 +134,7 @@ def gather(user: str) -> dict:
         文件名规则也不自己写，用 `jd_store.key_for`。
         """
         p = details / f"{jd_store.key_for(url, title)}.json"
-        if not p.is_file():
-            return False
-        try:
-            return jd_store.has_body(json.loads(p.read_text(encoding="utf-8")))
-        except (ValueError, OSError):
-            return False
+        return jd_store.has_body(jd_store.read_detail(p))
 
     rows = []
     for k in sorted(matched):
@@ -201,9 +236,12 @@ def render(user: str, rows: list, today: _dt.date) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="把投过的岗聚成一份清单，给 /job-upskill 当语料")
-    ap.add_argument("--apply", action="store_true",
-                    help="写清单到 upskill/applied-jds-<日期>.md（不给就只报覆盖）")
+        description="汇总投过的岗，供简历审阅和能力分析使用")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--sources", action="store_true",
+                      help="输出已投岗位的本地职位描述路径（JSON，只读）")
+    mode.add_argument("--apply", action="store_true",
+                      help="写清单到 upskill/applied-jds-<日期>.md（不给就只报覆盖）")
     ap.add_argument("--user", help=_cli.HELP_USER)
     ap.add_argument("--today", help="覆盖今天的日期（测试用，YYYY-MM-DD）")
     args = ap.parse_args(argv)
@@ -214,6 +252,9 @@ def main(argv=None) -> int:
 
     _cli.force_utf8_output()
     user = _cli.pick_user(args.user or "", root=ROOT)
+    if args.sources:
+        print(json.dumps(review_sources(user), ensure_ascii=False, indent=2))
+        return 0
     data = gather(user)
     if data["reason"]:
         print(f"{user}：{data['reason']} —— 先跑 /job-scrape 与 /job-rank")

@@ -104,6 +104,7 @@ npm install -g @anthropic-ai/claude-code
 | `/job-scrape`、`/job-rank` | 保存职位正文、评分前预筛和去重 | 由助手评估，后续可能需要重抓正文 |
 | `/job-auto` | 写回搜索词表现 | 本轮继续，搜索词的自动统计不更新 |
 | `/job-upskill` | 汇总专业能力与行业经验差距 | 根据已有岗位评估整理差距 |
+| `/job-resume --applied` | 找出每笔投递对应的职位描述 | 按投递记录核对本地职位快照，能对应上的岗位照常分析 |
 | `/job-add-template` | 检查模板撞名 | 由助手检查现有模板名称 |
 | `/job-refresh` | 保存刷新记录 | 当次刷新继续，历史刷新记录不自动更新 |
 | `/job-outcome` | 计算用户主动查询的跟进情况 | 用户自己判断是否跟进 |

@@ -296,7 +296,7 @@ MANIFEST: dict[str, dict] = {
         "extra_tools": ("Bash(python tools/export_web_data.py:*)",),
     },
     "job-resume": {
-        "triggers": ("看看我简历", "审一遍简历", "简历有什么问题", "resume review"),
+        "triggers": ("看看我简历", "审一遍简历", "简历有什么问题", "按已投岗位改简历", "resume review"),
     },
     "job-refresh": {
         "triggers": ("刷一下简历", "刷新在线简历", "让 HR 搜到我", "refresh resume"),

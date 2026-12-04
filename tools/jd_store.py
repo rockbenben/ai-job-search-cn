@@ -133,9 +133,12 @@ def detail_for(details, entry):
 
 def load(user: str, url: str, title: str) -> dict | None:
     """取一份详情。没有就返回 None —— 调用方据此决定要不要抓。"""
-    p = store_dir(user) / f"{key_for(url, title)}.json"
+    return read_detail(store_dir(user) / f"{key_for(url, title)}.json")
+
+
+def read_detail(path: Path) -> dict | None:
     try:
-        detail = json.loads(p.read_text(encoding="utf-8"))
+        detail = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return detail if isinstance(detail, dict) else None

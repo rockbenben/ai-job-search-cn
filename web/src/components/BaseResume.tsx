@@ -169,6 +169,10 @@ export function BaseResume(
           ? "改简历与审核都在命令行做，这一页只负责让你看得见。"
           : "简历还没被审过——投出去之前建议先跑一次。"}
       </p>
+      <div className="bresume-row">
+        <span>对照已投岗位，看简历哪句可以改、哪些能力值得补</span>
+        <Cmd>/job-resume --applied</Cmd>
+      </div>
     </div>
   );
 }

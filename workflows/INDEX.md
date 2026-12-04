@@ -38,7 +38,7 @@
 | 一条命令跑完：抓岗 → 评分 → 出材料，一直跑到挖不动为止 | `workflows/job-auto.md` | `/job-auto` · `/job-auto --target 20`（攒够 20 个就收工） · `/job-auto --rank-only`（只评分不出材料） · `/job-auto --no-scrape`（不抓新岗，只处理手上的） · `/job-auto --no-browser`（这一轮不碰要你登录的网站，只抓猎聘） | 不设目标个数，跑到挖不动为止（连续两轮抓不到新的、或满 20 轮就停） |
 | 深评一个岗：核对硬性条件、逐项打分、出打招呼话术 | `workflows/job-apply.md` | `/job-apply <职位链接>` · `/job-apply <整段职位描述>`（**猎头/HR 主动来找你时就走这条**：把他发来的那段粘进来） · `/job-apply --top 20`（只备分最高的 20 个） · `/job-apply 全部`（除了不投的都备好料） · `/job-apply 可以考虑`（只补这一档） · `/job-apply --stale`（重跑那些不该再信的判断：翻了档的，以及当时没读到职位描述、现在读得到的） · 「投这个岗」 | 「可以投」这一档全部出深评 + 开场白，不限量 |
 | 特殊情况给某个岗出定制简历（平时直接发主简历就行） | `workflows/job-cv.md` | `/job-cv <公司>` · `/job-cv <职位链接>` · 「给这个岗定制简历」 | 先说清哪三种情况才需要定制，再列出有材料没投的岗让你挑 |
-| 审一遍你的主简历，只报问题、不改你的数字 | `workflows/job-resume.md` | `/job-resume` · 「看看我简历」 | 审主简历 `resume/main.typ`，不是某次投递的定制版；还会对一遍你在招聘网站上那份在线简历（HR 主动搜的是它）。只出报告，一个字不改 |
+| 审主简历，也可按已投岗位的要求给修改建议 | `workflows/job-resume.md` | `/job-resume` · `/job-resume --applied`（对照投过的岗位） · 「看看我简历」 | 审主简历 `resume/main.typ`，不是某次投递的定制版；还会对一遍你在招聘网站上那份在线简历（HR 主动搜的是它）。只出报告，一个字不改 |
 | 把在线简历刷一遍，让 HR 搜得到你（一天一次） | `workflows/job-refresh.md` | `/job-refresh` · 「刷一下简历」 | 网页刷得了的那几家全刷一遍；今天刷过的会跳过，网页没有刷新按钮的（BOSS、前程无忧）如实告诉你要开 APP |
 | 投完记一笔：约面了 / 挂了 / 没下文 | `workflows/job-outcome.md` | `/job-outcome <公司>` · `/job-outcome followup`（该催哪几个） | 列出还在跑的投递，问你要改哪一个 |
 | 拿到 offer：谈薪、多个 offer 比较、背调红线 | `workflows/job-offer.md` | `/job-offer <公司>` · `/job-offer 比较` · 「拿到offer了」 | 列出已经到 offer 状态的岗；一个都没有会直接说 |
