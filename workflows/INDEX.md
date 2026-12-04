@@ -38,7 +38,7 @@
 | 一条命令跑完：抓岗 → 评分 → 出材料，一直跑到挖不动为止 | `workflows/job-auto.md` | `/job-auto` · `/job-auto --target 20`（攒够 20 个就收工） · `/job-auto --rank-only`（只评分不出材料） · `/job-auto --no-scrape`（不抓新岗，只处理手上的） · `/job-auto --no-browser`（这一轮不碰要你登录的网站，只抓猎聘） | 不设目标个数，跑到挖不动为止（连续两轮抓不到新的、或满 20 轮就停） |
 | 深评一个岗：核对硬性条件、逐项打分、出打招呼话术 | `workflows/job-apply.md` | `/job-apply <职位链接>` · `/job-apply <整段职位描述>`（**猎头/HR 主动来找你时就走这条**：把他发来的那段粘进来） · `/job-apply --top 20`（只备分最高的 20 个） · `/job-apply 全部`（除了不投的都备好料） · `/job-apply 可以考虑`（只补这一档） · `/job-apply --stale`（重跑那些不该再信的判断：翻了档的，以及当时没读到职位描述、现在读得到的） · 「投这个岗」 | 「可以投」这一档全部出深评 + 开场白，不限量 |
 | 特殊情况给某个岗出定制简历（平时直接发主简历就行） | `workflows/job-cv.md` | `/job-cv <公司>` · `/job-cv <职位链接>` · 「给这个岗定制简历」 | 先说清哪三种情况才需要定制，再列出有材料没投的岗让你挑 |
-| 审主简历，也可按已投岗位的要求给修改建议 | `workflows/job-resume.md` | `/job-resume` · `/job-resume --applied`（对照投过的岗位） · 「看看我简历」 | 审主简历 `resume/main.typ`，不是某次投递的定制版；还会对一遍你在招聘网站上那份在线简历（HR 主动搜的是它）。只出报告，一个字不改 |
+| 审主简历，也可对照已投岗位看简历怎么改、还需要补哪些能力 | `workflows/job-resume.md` | `/job-resume` · `/job-resume --applied`（对照投过的岗位） · 「看看我简历」 | 审主简历 `resume/main.typ`，不是某次投递的定制版；还会对一遍你在招聘网站上那份在线简历（HR 主动搜的是它）。只出报告，一个字不改 |
 | 把在线简历刷一遍，让 HR 搜得到你（一天一次） | `workflows/job-refresh.md` | `/job-refresh` · 「刷一下简历」 | 网页刷得了的那几家全刷一遍；今天刷过的会跳过，网页没有刷新按钮的（BOSS、前程无忧）如实告诉你要开 APP |
 | 投完记一笔：约面了 / 挂了 / 没下文 | `workflows/job-outcome.md` | `/job-outcome <公司>` · `/job-outcome followup`（该催哪几个） | 列出还在跑的投递，问你要改哪一个 |
 | 拿到 offer：谈薪、多个 offer 比较、背调红线 | `workflows/job-offer.md` | `/job-offer <公司>` · `/job-offer 比较` · 「拿到offer了」 | 列出已经到 offer 状态的岗；一个都没有会直接说 |
@@ -48,7 +48,7 @@
 | 投后分析：哪类岗回复率高、卡在哪一环 | `workflows/job-html-report.md` | `/job-html-report` · `/job-html-report ~/Desktop/report.html` · `/job-html-report --open`（出完直接打开） | 出到 `reports/application-dashboard.html` |
 | 从 Gmail 认出面试邀请和拒信：证据确凿的直接回写（可撤销），含糊的列出来等你确认 | `workflows/job-gmail-sync.md` | `/job-gmail-sync` · `/job-gmail-sync <公司>`（只对一家） | 按上次同步到哪儿接着往后扫（第一次跑有默认回溯窗口） |
 | 把岗位和投递记录推到 Notion 看板 | `workflows/job-notion-sync.md` | `/job-notion-sync` · `/job-notion-sync --all`（连旧的一起推） · `/job-notion-sync --rebuild`（看板重建一遍） · `/job-notion-sync --min-score 70`（改掉那条分数线） | 推 60 分以上的岗，加上全部投递记录（60 是分数线，不等于「值得投」那一档）|
-| 算能力差距：你评过的岗都在要什么，你缺哪几项 | `workflows/job-upskill.md` | `/job-upskill` · `/job-upskill --applied`（只算投过的那批） · `/job-upskill <职位链接>`（只看这一个岗） | 汇总模式：拿**所有评过分**的岗一起算（新用户也有语料）；`--applied` 换成只算真投出去的那批；给一个岗的链接就只看那一个 |
+| 对照岗位要求和已有经历，找出需要补的能力，说明哪项优先 | `workflows/job-upskill.md` | `/job-upskill` · `/job-upskill --applied`（只算投过的那批） · `/job-upskill <职位链接>`（只看这一个岗） | 汇总模式：拿**所有评过分**的岗一起算（新用户也有语料）；`--applied` 换成只算真投出去的那批；给一个岗的链接就只看那一个 |
 | 教它去一个新的招聘网站搜岗 | `workflows/job-add-portal.md` | `/job-add-portal` · `/job-add-portal https://www.lagou.com` · `/job-add-portal --list`（看已装的） | 问你要接哪个招聘网站 |
 | 换一套简历 / 求职信模板 | `workflows/job-add-template.md` | `/job-add-template` · `/job-add-template --list`（看有哪些模板） · `/job-add-template --use <模板名>` | 先列出已装的模板和当前用哪套，再问你是换一套还是加一套新的 |
 | 清空个人数据重新开始 | `workflows/job-reset.md` | `/job-reset` · `/job-reset profile`（只清资料，留投递记录） | 先问你要清哪一部分，不直接动手 |

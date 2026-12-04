@@ -170,7 +170,7 @@ export function BaseResume(
           : "简历还没被审过——投出去之前建议先跑一次。"}
       </p>
       <div className="bresume-row">
-        <span>对照已投岗位，看简历哪句可以改、哪些能力值得补</span>
+        <span>对照已投岗位，看简历怎么改、还需要补哪些能力</span>
         <Cmd>/job-resume --applied</Cmd>
       </div>
     </div>

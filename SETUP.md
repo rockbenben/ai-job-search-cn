@@ -39,7 +39,7 @@
 
 | | 装什么 | 解锁 |
 |---|---|---|
-| **① 必装** | **一个能读 `AGENTS.md` 并执行工作流的 AI 编码工具** + **Node 22.18+**（见下方「运行时」一节） | 填资料 `/job-setup`、**搜职位 `/job-scrape`**、**打分排序 `/job-rank`**、面试准备 `/job-interview`、记投递 `/job-outcome`、学习计划 `/job-upskill`、切换用户 `/job-user` |
+| **① 必装** | **一个能读 `AGENTS.md` 并执行工作流的 AI 编码工具** + **Node 22.18+**（见下方「运行时」一节） | 填资料 `/job-setup`、**搜职位 `/job-scrape`**、**打分排序 `/job-rank`**、面试准备 `/job-interview`、记投递 `/job-outcome`、看需要补哪些能力 `/job-upskill`、切换用户 `/job-user` |
 | **② 要出简历 PDF 就装** | Typst（中文字体一般已自带） | `/job-cv` 编译定制简历（不装则交付 `.typ` 源文件）、`/job-resume` 用它验页数（不装就跳过页数这项并说明）。**`/job-apply` 不出简历**——它发主简历，定制走 `/job-cv` |
 | **③ 强烈建议装** | Python 3.10+（流水线全程只用标准库） | 总览页和搜索记录、预筛、刷新数据等辅助步骤，详见 [Python 用途](#python-用途) |
 | ④ 可选 | poppler（提供 `pdftotext` 与 `pdftoppm`） | 简历 PDF 的文本层校验与视觉检查（不装则跳过并说明；两个都在 poppler 里，一条安装命令带齐） |

@@ -666,7 +666,7 @@ class EveryJdReaderRestatesTheTrustBoundary(unittest.TestCase):
     #: **凡是提到 `posting.md` 的工作流都必须在这张表里**——名单还是手工的
     #: （有些命令读的是邮件不是 JD，推导不出来），但**漏加会当场红**。
     JD_READERS = ["job-scrape", "job-rank", "job-apply", "job-cv", "job-auto",
-                  "job-upskill", "job-interview", "job-offer",
+                  "job-upskill", "job-resume", "job-interview", "job-offer",
                   "job-outcome", "job-setup",
                   # `/job-expand` 不读 `posting.md`，所以下面那条推导抓不到它 ——
                   # 但它**抓用户主页、抓外部链接、上网搜**，再把结果写进

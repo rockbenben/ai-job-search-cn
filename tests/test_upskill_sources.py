@@ -111,6 +111,18 @@ class SeparatesLearnableFromNotLearnable(unittest.TestCase):
         self.assertIn("resume_insight", t,
                       "该直接引用总览页算好的结论，不要重算")
 
+    def test_a_tool_name_alone_does_not_establish_proficiency(self):
+        workflow = text()
+        self.assertNotIn("以任何形式**出现过，就不要把它算成缺口", workflow)
+        comparison = workflow.split("### 与资料做差", 1)[1].split("## Step 4", 1)[0]
+        for case in ("做过同等任务", "做过其中一部分", "本人明确表示缺少", "自测题"):
+            self.assertIn(case, comparison)
+
+    def test_the_final_report_explains_which_capabilities_to_prioritize(self):
+        report = text().split("### 组装报表", 1)[1].split("### 存盘", 1)[0]
+        for column in ("需要补的能力", "从哪一步开始", "为什么优先补", "怎样算达到岗位要求"):
+            self.assertIn(column, report)
+
     def test_the_referenced_function_actually_exists(self):
         """引用别处的实现就得保证它在——否则是一条断掉的指路。"""
         self.assertIn("def resume_insight(", EXPORT.read_text(encoding="utf-8"))

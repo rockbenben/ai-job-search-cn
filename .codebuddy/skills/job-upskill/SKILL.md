@@ -1,7 +1,7 @@
 ---
 name: job-upskill
 description: >
-  算能力差距：你评过的岗都在要什么，你缺哪几项
+  对照岗位要求和已有经历，找出需要补的能力，说明哪项优先
   不给参数时：汇总模式：拿所有评过分的岗一起算（新用户也有语料）；--applied 换成只算真投出去的那批；给一个岗的链接就只看那一个
   触发词：我该学什么、能力差距、差在哪、学习计划、补短板、skill gaps、upskill、/job-upskill
 allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/applied_jds.py:*), Bash(python tools/gap_split.py:*)
