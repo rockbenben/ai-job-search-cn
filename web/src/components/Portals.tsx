@@ -577,9 +577,13 @@ export function Portals({ portals, onChanged, staleDays }: {
             <Tooltip title={p.note}>
               <span className="portal-note">{p.note}</span>
             </Tooltip>
+            {/* 「本人完成验证」要给出**能点开的那一页**。原来只有一条 `--clear`
+                命令：用户看得到「要验证」，却不知道去哪个页面验，得自己翻标签页
+                （2026-12-14 原话：「我希望点开，能有个链接可以打开去处理」）。
+                地址是封控时记下的那一页（`--block --where`）；没记就只印命令。 */}
             {p.pageHolds?.map(hold => (
               <span className="portal-note" key={hold.command}>
-                {hold.label}已暂停。本人完成验证后运行 <Cmd>{hold.command}</Cmd>
+                {hold.label}已暂停。{hold.url ? (<a className="portal-hold-link" href={hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>) : null}{hold.url ? "，验完运行 " : "本人完成验证后运行 "}<Cmd>{hold.command}</Cmd>
               </span>
             ))}
           </div>

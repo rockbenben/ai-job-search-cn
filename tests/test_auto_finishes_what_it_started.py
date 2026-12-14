@@ -86,6 +86,23 @@ class TheQueueCheckFires(unittest.TestCase):
             log.append({"round_id": "round", "portal": "boss-browser", "outcome": "ok"})
             self.assertIn("boss-browser 3 个", ap.check_queue_left_on_a_live_channel(seen, {})[0][2])
 
+    def test_a_detail_page_hold_is_not_a_live_channel(self):
+        """详情页暂停着，缺正文的岗**取不到**，不算「渠道没停」。
+
+        2026-12-14：前程无忧详情页撞滑动验证、4 个岗留在待评，而审计照着
+        「渠道没停」叫他去跑 /job-rank —— 那一步会撞同一张验证页。
+        停在详情这一档时该做的是去过验证，不是再评一遍。
+        """
+        seen = self._seen("51job-browser")
+        data = {"前程无忧": {"page_holds": {"detail": {
+            "why": "滑动验证", "where": "https://jobs.51job.com/all/1.html"}}}}
+        with (patch.object(ap, "_query_log", return_value=[]),
+              patch.object(ap, "_SELECTED_USER") as selected,
+              patch.object(pb, "load", return_value=data)):
+            selected.get.return_value = "fixture"
+            self.assertEqual(ap.check_queue_left_on_a_live_channel(seen, {}), [],
+                             "详情页暂停着还报「渠道没停」——用户会被叫去撞同一张验证页")
+
     def test_cached_body_keeps_a_job_rateable_during_verification(self):
         day = ap._dt.date.today().isoformat()
         log = [{"round_id": "r", "date": day, "expected": ["BOSS"]},

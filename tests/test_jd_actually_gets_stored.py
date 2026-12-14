@@ -107,6 +107,32 @@ class BlockedPortalsShoutOnTheDashboard(unittest.TestCase):
         self.assertGreater(st["blockedHeldHours"], 0,
                            "不说已经停了多久，用户没法判断换 IP 值不值得现在做")
 
+    def test_the_verification_page_has_a_link(self):
+        """「本人完成验证」得给出**能点开的那一页**。
+
+        2026-12-14 用户反馈：总览页只说「需要你在原标签页完成验证」，点进那一块
+        只有一行字加一条命令 —— 他得自己去翻哪个标签页弹了验证。地址本来就在
+        封控记录里（`--block --where` 存的就是撞上时那个页面），只是没传到面板上。
+        """
+        data = {"前程无忧": {"page_holds": {"detail": {
+            "why": "滑动验证", "where": "https://jobs.51job.com/all/174450998.html"}}}}
+        hold = ex._block_state(data, "前程无忧")["pageHolds"][0]
+        self.assertEqual(hold["label"], "职位详情")
+        self.assertEqual(hold["url"], "https://jobs.51job.com/all/174450998.html",
+                         "没把撞上时那个页面传给面板，用户不知道去哪儿验")
+        self.assertIn("--clear 51job-browser --stage detail", hold["command"],
+                      "给了入口却没给验完怎么恢复")
+        c = (ROOT / "web" / "src" / "components" / "Portals.tsx").read_text(encoding="utf-8")
+        self.assertIn("hold.url", c, "面板没把它渲染成链接")
+        self.assertIn("打开要验证的那一页", c, "链接没有可读的文字")
+
+    def test_a_non_http_where_is_not_made_clickable(self):
+        """只放行 http(s)：这个串会变成 `<a href>`，来源是调用方传进来的值。"""
+        data = {"前程无忧": {"page_holds": {"detail": {
+            "why": "滑动验证", "where": "javascript:alert(1)"}}}}
+        hold = ex._block_state(data, "前程无忧")["pageHolds"][0]
+        self.assertNotIn("url", hold, "非 http(s) 的地址被渲染成了可点的链接")
+
     def test_the_type_and_component_render_it(self):
         t = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
         for f in ("blocked", "blockedWhy", "blockedHeldHours"):

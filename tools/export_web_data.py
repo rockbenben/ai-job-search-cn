@@ -1516,11 +1516,31 @@ def _block_state(budget: dict, name: str) -> dict:
         not pb.block_state(budget or {}, name, now, lg)["blocked"]
         for lg in pb.lanes_of(name))
     browser = pb.channel_of(name, "browser")
-    holds = [stage for stage in pb.PAGE_STAGES if pb.page_hold(budget or {}, browser, stage)]
+    # **每一档暂停都要带上「去哪个页面处理」的地址。**
+    #
+    # 原来只有 `label` 与 `command`：面板说得出「本人完成验证」和「验完跑这条命令」，
+    # 却说不出**去哪个页面验**。2026-12-14 用户点开那一块，看到的就是一行字加一条要敲的
+    # 命令 —— 他得自己去翻是哪个标签页、哪一页弹了验证。
+    # 地址本来就在封控记录里（`--block --where` 存的就是撞上时那个页面），
+    # 只是没传到面板上。
+    #
+    # **只放行 http(s)**：这个串会被渲染成 `<a href>`，而它的来源是封控记录里
+    # 那个由调用方传进来的值 —— 不校验就等于让任意字符串变成可点的链接。
+    row = (budget or {}).get(pb.site_of(browser))
+    page_holds = row.get("page_holds") if isinstance(row, dict) else None
+    holds = []
+    for stage in pb.PAGE_STAGES:
+        if not pb.page_hold(budget or {}, browser, stage):
+            continue
+        one = {"label": pb.PAGE_STAGES[stage],
+               "command": f"python tools/portal_budget.py --clear {browser} --stage {stage}"}
+        held = (page_holds or {}).get(stage) if isinstance(page_holds, dict) else None
+        where = str((held or {}).get("where") or "") if isinstance(held, dict) else ""
+        if where.startswith(("http://", "https://")):
+            one["url"] = where
+        holds.append(one)
     return {"blocked": st["blocked"], "canScrape": can_scrape,
-            **({"pageHolds": [{"label": pb.PAGE_STAGES[s],
-                               "command": f"python tools/portal_budget.py --clear {browser} --stage {s}"}
-                              for s in holds]} if holds else {}),
+            **({"pageHolds": holds} if holds else {}),
             "blockedWhy": st["why"],
             "blockedHeldHours": (max(1, round(st["held_minutes"] / 60))
                                  if st["blocked"] else 0),

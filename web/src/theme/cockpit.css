@@ -1908,6 +1908,9 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 「本人完成验证」后面那个入口：点得开，又和后面那条命令分得清。
+   紧凑到同一行里，因为它跟着的那句话本来就是一行提示（2026-12-14 补）。 */
+.portal-hold-link { margin-left: 6px; color: var(--lit); text-decoration: underline; }
 .portal-foot { margin: 12px 0 0; font-size: var(--fs-meta); color: var(--faint); line-height: 1.7; }
 .portal-err { color: var(--caution); }
 

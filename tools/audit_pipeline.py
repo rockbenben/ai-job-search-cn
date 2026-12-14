@@ -5809,6 +5809,14 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
         except Exception:
             continue
         if not st.get("blocked"):
+            # **详情这一步被验证页挡着，也算「取不到」。**
+            # 队列里这些岗缺的正是 JD 正文，而正文只能从详情页来；
+            # `--block --stage detail` 之后它们一个也评不了 —— 这时报
+            # 「渠道没停、继续评」就是在叫用户去撞同一张验证页。
+            # 实测 2026-12-14：前程无忧详情页撞滑动验证，4 个岗留在待评，
+            # 审计与自检都照着「渠道没停」叫他跑 /job-rank。
+            if _pb.page_hold(data, portal, "detail"):
+                continue
             live[portal] += n
     if not live:
         return []
