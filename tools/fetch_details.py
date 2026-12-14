@@ -615,12 +615,24 @@ def main(argv=None) -> int:
         # **按通道算出这一轮该取几个。** 规则原来只写在 `job-rank.md` 那张表里，
         # 没有任何一处把它算出来 —— 执行者要么照写死的 12，要么自己拍一个数。
         per = _collections.Counter(e.get("portal") or "?" for e in rows)
+        budget = pb.load(user)
+        now = _dt.datetime.now()
         print("\n这一轮按通道该取几个（`job-rank.md`「通道决定批大小」）：")
         total = 0
         for portal, n in per.most_common():
             cap = BROWSER_BATCH.get(portal, BROWSER_BATCH_DEFAULT)
-            total += min(n, cap)
-            print(f"  {portal:<18} 待补 {n:>3} · 通道上限 {cap} → 本轮取 {min(n, cap)}")
+            ch = pb.channel_of(pb.site_of(portal), "browser")
+            whole = pb.block_state(budget, ch, now, lane="browser")
+            held = pb.page_hold_info(budget, ch, "detail")
+            if whole["blocked"]:
+                print(f"  {portal:<18} 待补 {n:>3} · 通道上限 {cap} → 本轮取 0"
+                      f"（浏览器停着：{whole['why']}）")
+            elif held:
+                print(f"  {portal:<18} 待补 {n:>3} · 通道上限 {cap} → 本轮取 0"
+                      f"（详情页暂停：{held['why']}；先验完再 {held['command']}）")
+            else:
+                total += min(n, cap)
+                print(f"  {portal:<18} 待补 {n:>3} · 通道上限 {cap} → 本轮取 {min(n, cap)}")
         print(f"  合计 {total} 个 —— 写死的默认是 {DEFAULT_LIMIT}，"
               f"那是猎聘 CLI 的数，不是浏览器的")
         return 0

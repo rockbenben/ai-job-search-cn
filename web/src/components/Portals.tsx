@@ -69,6 +69,7 @@ type BlockedRow = NonNullable<Portal["blockedLanes"]>[number] & {
 };
 type PageHold = NonNullable<Portal["pageHolds"]>[number];
 const holdKeyOf = (site: string, h: PageHold) => `${site}/${h.stage ?? h.command}`;
+const STAGE_LABELS = { list: "职位列表", detail: "职位详情", salary: "薪资" } as const;
 
 /**
  * 「招聘网站」：每个网站抓了多少、最近哪天抓的、还开着没。
@@ -301,12 +302,29 @@ export function Portals({ portals, onChanged, staleDays }: {
     || portals.find((p) => p.name === n)?.canScrape === undefined;
   const allDown = sites.filter(dead);
   const partly = sites.filter((n) => !dead(n));
-  const activeHolds = portals.flatMap((p) =>
-    visibleHolds(p).map((hold) => ({
+  const activeHolds = portals.flatMap((p) => {
+    const items = visibleHolds(p).map((hold) => ({
       key: holdKeyOf(p.name, hold),
       site: p.name,
       hold,
-    })));
+    }));
+    const recorded = new Set((p.pageHolds ?? []).map((h) => h.label));
+    for (const stage of ["list", "detail", "salary"] as const) {
+      const label = STAGE_LABELS[stage];
+      if (p.pageResults?.[stage] === "需验证" && !recorded.has(label)) {
+        items.push({
+          key: `${p.name}/result:${stage}`,
+          site: p.name,
+          hold: {
+            label,
+            command: "",
+            why: "最近一次抓取需要你在原标签页完成验证，完成后继续抓取",
+          },
+        });
+      }
+    }
+    return items;
+  });
   const holdSites = [...new Set(activeHolds.map((x) => x.site))];
 
   return (
@@ -342,9 +360,9 @@ export function Portals({ portals, onChanged, staleDays }: {
                 {item.hold.url && (<a className="portal-hold-link" href={item.hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>)}
                 {live && item.hold.channel && item.hold.stage ? (
                   <button type="button" className="portal-unblock" disabled={busy === item.key} onClick={() => void clearHold(item.site, item.hold)}>{`${item.site} ${item.hold.label}：我验完了，恢复抓取`}</button>
-                ) : (
+                ) : item.hold.command ? (
                   <span className="portal-hold-cmd">{item.hold.url ? "验完运行" : "本人完成验证后运行"}<Cmd>{item.hold.command}</Cmd></span>
-                )}
+                ) : null}
               </li>
             ))}
           </ul>
@@ -516,7 +534,7 @@ export function Portals({ portals, onChanged, staleDays }: {
                 <em className="portal-halt">
                   {blockLabel(p)}
                 </em>
-              ) : visibleHolds(p).length > 0 && (
+              ) : activeHolds.some((x) => x.site === p.name) && (
                 <em className="portal-halt">要验证</em>
               )}
               {p.how}

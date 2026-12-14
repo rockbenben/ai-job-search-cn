@@ -380,6 +380,21 @@ class ADryChannelIsReported(unittest.TestCase):
         self.assertEqual((site, was), ("前程无忧", True))
         self.assertNotIn("page_holds", data["前程无忧"])
 
+        # status_lines 对单通道与多通道浏览器都应透出分步暂停；对未暂停的 --clear --stage 应明确告知
+        now = _dt.datetime(2026, 12, 14, 18, 5)
+        portal_budget.set_page_hold(data, "51job-browser", "detail", "滑动验证", now,
+                                    "https://jobs.51job.com/all/1.html")
+        portal_budget.set_page_hold(data, "liepin-browser", "salary", "薪资验证", now)
+        lines = "\n".join(portal_budget.status_lines(data, now))
+        self.assertIn("--clear 51job-browser --stage detail", lines)
+        self.assertIn("--clear liepin-browser --stage salary", lines)
+        with Fake([]) as fake, patch.object(portal_budget, "ROOT", fake.root):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = portal_budget.main(["--user", "u", "--clear", "51job-browser", "--stage", "detail"])
+            self.assertEqual(rc, 0)
+            self.assertIn("没有暂停", buf.getvalue())
+
     def test_requirement_difference_needs_two_quotable_sources(self):
         entry = {"workYears": "1-3年"}
         jd = "5年以上 B端平台或工业软件产品经验，其中 2年以上 AI产品设计经验。"

@@ -154,6 +154,41 @@ class BlockedPortalsShoutOnTheDashboard(unittest.TestCase):
         self.assertEqual(st["blockedUrl"], "")
         self.assertEqual(st["blockedLanes"][0]["url"], "")
 
+    def test_clearing_a_stage_hold_reconciles_page_results_and_rehold_preserves_where(self):
+        import datetime as dt
+        import tempfile
+        import portal_budget as pb
+        from unittest.mock import patch
+
+        budget = {}
+        t0 = dt.datetime(2026, 12, 14, 18, 0)
+        pb.set_page_hold(budget, "51job-browser", "detail", "滑动验证", t0,
+                         "https://jobs.51job.com/all/174450998.html")
+        pb.clear_page_hold(budget, "51job-browser", "detail", t0 + dt.timedelta(minutes=5))
+        qlog = [
+            {"round_id": "r1", "date": "2026-12-14", "expected": ["前程无忧"]},
+            {"round_id": "r1", "portal": "51job-browser", "stage": "detail", "outcome": "captcha"},
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "users" / "u" / "job_scraper").mkdir(parents=True)
+            with (patch.object(ex, "ROOT", root),
+                  patch.object(ex, "_portal_budget", return_value=budget),
+                  patch.object(ex, "_stored_details", return_value=[])):
+                rows = ex.portal_rows("u", {}, [], qlog)
+        row = next(r for r in rows if r["name"] == "前程无忧")
+        self.assertEqual(row["pageResults"]["detail"], "已处理验证",
+                         "验证已解除后 pageResults 仍显示需验证，顶部提示消不掉")
+
+        pb.set_page_hold(budget, "51job-browser", "detail", "又弹验证", t0 + dt.timedelta(minutes=10))
+        self.assertEqual(pb.page_hold_cleared_at(budget, "51job-browser", "detail"), "")
+        pb.set_page_hold(budget, "51job-browser", "detail", "首次带链接", t0 + dt.timedelta(minutes=11),
+                         "https://jobs.51job.com/all/174450998.html")
+        pb.set_page_hold(budget, "51job-browser", "detail", "再次触发未传链接", t0 + dt.timedelta(minutes=12))
+        info = pb.page_hold_info(budget, "51job-browser", "detail")
+        self.assertEqual(info["url"], "https://jobs.51job.com/all/174450998.html",
+                         "重新触发同一步暂停时若未传地址，应保留上次的验证页地址")
+
     def test_the_type_and_component_render_it(self):
         t = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
         for f in ("blocked", "blockedWhy", "blockedHeldHours"):

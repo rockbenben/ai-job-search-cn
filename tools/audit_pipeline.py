@@ -5794,15 +5794,30 @@ def check_queue_left_on_a_live_channel(seen, details) -> list:
     log = _query_log(user)
     recent = _latest_search_round(log)
     waiting = set()
+    detail_waiting = set()
     if recent and recent["date"] == now.date().isoformat():
         _, outcomes = _round_coverage(log, recent)
         waiting = {(_LANES[lane], _pb.lane_of(lane)) for lane, state in outcomes.items()
                    if state in _ATTEMPT_STATUS}
+        detail_outcomes = {}
+        for chk in recent.get("page_checks") or []:
+            if not isinstance(chk, dict) or chk.get("stage", "list") != "detail":
+                continue
+            lane = chk.get("portal")
+            if lane in _LANES:
+                detail_outcomes[(_LANES[lane], _pb.lane_of(lane))] = chk.get("outcome", "ok")
+        for (site, lane), state in detail_outcomes.items():
+            if state not in _ATTEMPT_STATUS:
+                continue
+            cleared = (_pb.page_hold_cleared_at(data, _pb.channel_of(site, "browser"), "detail")
+                       if lane == "browser" else "")
+            if not (cleared and cleared[:10] >= recent["date"]):
+                detail_waiting.add((site, lane))
     live = cached.copy()
     for portal, n in left.items():
         if not portal:
             continue
-        if (_LANES.get(portal), _pb.lane_of(portal)) in waiting:
+        if (_LANES.get(portal), _pb.lane_of(portal)) in (waiting | detail_waiting):
             continue
         try:
             st = _pb.block_state(data, portal, now, lane=_pb.lane_of(portal))

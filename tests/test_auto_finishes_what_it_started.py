@@ -141,6 +141,22 @@ class TheQueueCheckFires(unittest.TestCase):
                 rows = ap.check_queue_left_on_a_live_channel(seen, details)
                 self.assertIn("51job-browser 2 个", rows[0][2])
 
+    def test_detail_page_check_captcha_pauses_until_cleared(self):
+        day = ap._dt.date.today().isoformat()
+        log = [{"round_id": "r", "date": day, "expected": ["前程无忧"],
+                "page_checks": [{"portal": "51job-browser", "stage": "detail", "outcome": "captcha"}]}]
+        seen = self._seen("51job-browser", n=2)
+        with (patch.object(ap, "_query_log", return_value=log),
+              patch.object(ap._cli, "load_user_state", return_value={}),
+              patch.object(ap, "_SELECTED_USER") as selected):
+            selected.get.return_value = "fixture"
+            with patch.object(pb, "load", return_value={}):
+                self.assertEqual(ap.check_queue_left_on_a_live_channel(seen, {}), [])
+            cleared = {"前程无忧": {"page_hold_cleared": {"detail": f"{day}T18:30:00"}}}
+            with patch.object(pb, "load", return_value=cleared):
+                rows = ap.check_queue_left_on_a_live_channel(seen, {})
+                self.assertIn("51job-browser 2 个", rows[0][2])
+
 
 class TheDuplicateVerdictCheckFires(unittest.TestCase):
     """判据是 **JD 正文**，不是标题。第一版按标题分组，一轮误报 49 组 ——

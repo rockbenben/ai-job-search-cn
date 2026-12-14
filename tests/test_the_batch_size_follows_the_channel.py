@@ -128,6 +128,36 @@ class TheReadOnlyListIsNotCappedByTheCli(unittest.TestCase):
                       "没写这几个数的出处 —— 读的人会以为是拍的")
         self.assertIn("合计", out, "没给这一轮的总数")
 
+    def test_detail_hold_sets_channel_batch_to_zero_in_browser_list(self):
+        import contextlib
+        import datetime as dt
+        import io
+        import json
+        import tempfile
+        from unittest.mock import patch
+        import portal_budget as pb
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            d = root / "users" / "u" / "job_scraper"
+            d.mkdir(parents=True)
+            (d / "seen_jobs.json").write_text(json.dumps({"seen": {
+                "a": {"url": "https://jobs.51job.com/all/1.html", "title": "产品经理",
+                      "portal": "51job-browser", "status": "new", "first_seen": "2026-12-14"}
+            }}, ensure_ascii=False), encoding="utf-8")
+            budget = {}
+            pb.set_page_hold(budget, "51job-browser", "detail", "滑动验证", dt.datetime.now())
+            (d / "portal_budget.json").write_text(json.dumps(budget, ensure_ascii=False), encoding="utf-8")
+            buf = io.StringIO()
+            with (patch.object(fd, "ROOT", root),
+                  patch.object(pb, "ROOT", root),
+                  contextlib.redirect_stdout(buf)):
+                self.assertEqual(fd.main(["--user", "u", "--browser-list"]), 0)
+            out = buf.getvalue()
+            self.assertIn("本轮取 0", out)
+            self.assertIn("详情页暂停", out)
+            self.assertIn("合计 0 个", out)
+
 
 if __name__ == "__main__":
     unittest.main()

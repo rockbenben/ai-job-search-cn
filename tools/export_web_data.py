@@ -947,6 +947,19 @@ def latest_page_results(qlog):
     return results
 
 
+def _latest_round_dates(qlog: list) -> dict[str, str]:
+    """每个站最近登记一轮的日期（YYYY-MM-DD），用来判断解除暂停是不是在该轮之后。"""
+    dates: dict[str, str] = {}
+    for event in qlog or []:
+        if not isinstance(event, dict) or not event.get("round_id") or "expected" not in event:
+            continue
+        day = str(event.get("date") or "")[:10]
+        for site in event.get("expected") or []:
+            if day:
+                dates[site] = day
+    return dates
+
+
 def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
     """给面板的「招聘网站」那一块：每个渠道抓了多少、最近哪天抓的、开着还是关着。
 
@@ -1020,16 +1033,25 @@ def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
             last[p], fresh[p] = d, 0
         if d == last[p]:
             fresh[p] += int(e.get("new") or 0)
+    import portal_budget as pb
     import resume_refresh as rr
     _stale = resume_stale_days(user)
+    round_dates = _latest_round_dates(qlog)
     out = []
     for name, f in PORTAL_FACTS.items():
         _rf = rr.WEB_REFRESH.get(name)
+        pr = dict(page_results.get(name, {}))
+        browser = pb.channel_of(name, "browser")
+        for stage in pb.PAGE_STAGES:
+            if pr.get(stage) == "需验证" and not pb.page_hold_info(budget or {}, browser, stage):
+                cleared = pb.page_hold_cleared_at(budget or {}, browser, stage)
+                if cleared and cleared[:10] >= round_dates.get(name, ""):
+                    pr[stage] = "已处理验证"
         out.append({
             "name": name, "enabled": on.get(name, True),
             "how": f["how"], "needsLogin": f["needsLogin"], "jd": f["jd"],
             "note": f["note"],
-            "pageResults": page_results.get(name, {}),
+            "pageResults": pr,
             "jobs": by[name]["jobs"], "sellable": by[name]["sellable"],
             # 累计判过「能投」的（不减已投/已下线/已跳过）—— 判据见上面
             # `ever_ids` 那段：这个才是「这家给过我几个」。

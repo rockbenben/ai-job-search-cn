@@ -711,6 +711,19 @@ def page_hold_info(data: dict, channel: str, stage: str) -> dict | None:
     }
 
 
+def page_hold_cleared_at(data: dict, channel: str, stage: str) -> str:
+    """返回最近一次手工解除该步骤暂停的时间戳（ISO），没有则空串。"""
+    if lane_of(channel) != "browser" or stage not in PAGE_STAGES:
+        return ""
+    row = (data or {}).get(site_of(channel))
+    if not isinstance(row, dict):
+        return ""
+    cleared = row.get("page_hold_cleared")
+    if not isinstance(cleared, dict):
+        return ""
+    return str(cleared.get(stage) or "").strip()
+
+
 def set_page_hold(data: dict, channel: str, stage: str, why: str,
                   now: dt.datetime, where: str = "") -> dict:
     """记录浏览器某一步被验证页暂停，返回写入后的那条记录。"""
@@ -719,13 +732,22 @@ def set_page_hold(data: dict, channel: str, stage: str, why: str,
     if not isinstance(holds, dict):
         holds = {}
         row["page_holds"] = holds
-    rec = {"why": why or "页面要求验证", "where": where or "",
+    old = holds.get(stage)
+    old_where = str(old.get("where") or "").strip() if isinstance(old, dict) else ""
+    kept_where = (where or "").strip() or old_where
+    cleared = row.get("page_hold_cleared")
+    if isinstance(cleared, dict):
+        cleared.pop(stage, None)
+        if not cleared:
+            row.pop("page_hold_cleared", None)
+    rec = {"why": why or "页面要求验证", "where": kept_where,
            "date": now.isoformat(timespec="seconds")}
     holds[stage] = rec
     return rec
 
 
-def clear_page_hold(data: dict, channel: str, stage: str) -> tuple[str, bool]:
+def clear_page_hold(data: dict, channel: str, stage: str,
+                    now: dt.datetime | None = None) -> tuple[str, bool]:
     """解除浏览器某一步的暂停记录。返回 `(平台, 原来是不是真暂停着)`。"""
     site = site_of(channel)
     row = data.get(site)
@@ -734,12 +756,27 @@ def clear_page_hold(data: dict, channel: str, stage: str) -> tuple[str, bool]:
     holds = row.get("page_holds")
     if not isinstance(holds, dict):
         row.pop("page_holds", None)
-        return site, True
-    was = stage in holds
-    holds.pop(stage, None)
-    if not holds:
-        row.pop("page_holds", None)
+        was = True
+    else:
+        was = stage in holds
+        holds.pop(stage, None)
+        if not holds:
+            row.pop("page_holds", None)
+    if was:
+        cleared = row.get("page_hold_cleared")
+        if not isinstance(cleared, dict):
+            cleared = {}
+            row["page_hold_cleared"] = cleared
+        cleared[stage] = (now or dt.datetime.now()).isoformat(timespec="seconds")
     return site, was
+
+
+def _append_page_holds(data: dict, channel: str, why: str) -> str:
+    for stage in PAGE_STAGES:
+        held = page_hold(data, channel, stage)
+        if held:
+            why += " · " + held
+    return why
 
 
 def page_hold(data, channel, stage):
@@ -948,10 +985,7 @@ def round_plan(data: dict, user: str, now) -> list:
             name = channel_of(site, lane)
             ok, why = check(data, name, now)
             if ok and lane == "browser":
-                for stage in PAGE_STAGES:
-                    held = page_hold(data, name, stage)
-                    if held:
-                        why += " · " + held
+                why = _append_page_holds(data, name, why)
             # **只给还能跑的通道补那半句。** 被封的那条上它既是噪音又是错的：
             # 全家今天那一次动作恰恰就是它自己（撞限流的那次请求 —— 没返回
             # 结果，所以 `query_log` 里没有它），而那半句会说成「落在另一条上」。
@@ -1251,6 +1285,9 @@ def status_lines(data: dict, now: dt.datetime, off: set | None = None) -> list[s
             note_off = "　← 你在总览页关掉了这家"
             if ok and not st["blocked"]:
                 note_off += "；当初拦它的已经解了"
+        lanes = lanes_of(site)
+        if len(lanes) == 1 and ok and lanes[0] == "browser":
+            why = _append_page_holds(data, channel_of(site, "browser"), why)
         state = ("可以抓" if ok else "停") + tag
         out.append(f"  {site:<6} {state:<10} {why}{note_off}")
         # **一条通道一行。** `job-scrape.md` 那张渠道表是 **5 条**，而这里原来
@@ -1263,11 +1300,12 @@ def status_lines(data: dict, now: dt.datetime, off: set | None = None) -> list[s
         #
         # 同一课这个文件里已经记过一次：「那个标记在行尾，别裸眼扫」
         # （关掉了这家的注脚，2026-08-24 整趟跑完没人提）。行尾放不住东西。
-        lanes = lanes_of(site)
         if len(lanes) > 1:
             for lg in lanes:
                 ch = channel_of(site, lg)
                 ok2, why2 = check(data, ch, now)
+                if ok2 and lg == "browser":
+                    why2 = _append_page_holds(data, ch, why2)
                 out.append(f"    └ {LANE_NAMES[lg]:<14}"
                            f"{'可以抓' if ok2 else '停':<8}{ch:<16}{why2}")
     return out
@@ -1335,10 +1373,15 @@ def main(argv=None) -> int:
         if a.block or a.clear:
             if a.block:
                 set_page_hold(data, channel, a.stage, a.why, now, a.where)
+                save(user, data, expect=budget_stamp)
+                print(page_hold(data, channel, a.stage))
             else:
-                clear_page_hold(data, channel, a.stage)
-            save(user, data, expect=budget_stamp)
-            print(page_hold(data, channel, a.stage) or f"已解除{PAGE_STAGES[a.stage]}这一步的暂停")
+                site, was = clear_page_hold(data, channel, a.stage, now)
+                if was:
+                    save(user, data, expect=budget_stamp)
+                    print(f"已解除{PAGE_STAGES[a.stage]}这一步的暂停")
+                else:
+                    print(f"{site} 的{PAGE_STAGES[a.stage]}现在没有暂停，不用解除")
             return 0
         if a.wait:
             held = page_hold(data, channel, a.stage)
