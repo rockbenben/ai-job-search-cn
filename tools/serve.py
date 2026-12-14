@@ -328,7 +328,7 @@ def apply_hr_viewed(job_id: str, viewed) -> dict:
     return {"ok": True, "title": entry.get("title"), "key": key}
 
 
-def apply_unblock(name: str) -> dict:
+def apply_unblock(name: str, stage: str = "") -> dict:
     """把某家招聘网站的风控冷却解掉。**只由人点，工具永远不自动解。**
 
     2026-08-19 用户裁定：「显示封了的时候就应该停止 24 小时，除非手动点击解封。
@@ -357,6 +357,17 @@ def apply_unblock(name: str) -> dict:
     # 带戳读：这一小段里另一个进程（`fetch_details` 每抓一份就记一笔额度）
     # 完全可能先写一次。`expect` 会让那种情况报出来，而不是把他那一笔盖掉。
     data, _budget_stamp = pb.load_stamped(user)
+    if stage:
+        if stage not in pb.PAGE_STAGES or pb.lane_of(name) != "browser":
+            return {"ok": False,
+                    "error": "没有这一项验证暂停记录——刷新一下页面看最新状态"}
+        site, was = pb.clear_page_hold(data, name, stage)
+        if not was:
+            return {"ok": False,
+                    "error": f"{site} 的{pb.PAGE_STAGES[stage]}现在没有暂停，"
+                             "不用解除——刷新一下页面看最新状态"}
+        pb.save(user, data, expect=_budget_stamp)
+        return {"ok": True, "name": site, "stage": stage}
     # **解哪一条通道归 `portal_budget.clear()` 判**，这里再判一次就是等着两处分叉。
     #
     # 面板传过来的是**渠道名**（`liepin-browser` 这种，不是平台名），走的是
@@ -1089,7 +1100,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif path == "/api/unblock":
                     # 解封。**必须是人点的**——撞风控多半要用户自己去过一次验证，
                     # 只有他知道过完没有。工具自动解冷却等于把刚学到的教训丢掉。
-                    result = apply_unblock(str(body.get("name") or ""))
+                    result = apply_unblock(str(body.get("name") or ""),
+                                           str(body.get("stage") or ""))
                 elif path == "/api/hr-answer":
                     # 改一条 HR 常问的答案。**仍然是「改一个字段」那条路**
                     # （本文件的边界：不接大模型，只落一次编辑），

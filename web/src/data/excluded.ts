@@ -249,8 +249,8 @@ export function postPortal(name: string, enabled: boolean): Promise<void> {
  * 撞风控多半要用户本人去过一次验证（短信、滑块、联系客服），过没过完只有他知道。
  * 按时间自动解等于赌平台自己消气了，而实测是一次比一次重：限流 → 账号异常 → IP 封禁。
  */
-export function postUnblock(name: string): Promise<void> {
-  return post("/api/unblock", { name });
+export function postUnblock(name: string, stage?: string): Promise<void> {
+  return post("/api/unblock", stage ? { name, stage } : { name });
 }
 
 /**

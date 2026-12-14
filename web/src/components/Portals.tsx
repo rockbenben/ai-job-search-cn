@@ -67,6 +67,8 @@ type BlockedRow = NonNullable<Portal["blockedLanes"]>[number] & {
   key: string;
   site: string;
 };
+type PageHold = NonNullable<Portal["pageHolds"]>[number];
+const holdKeyOf = (site: string, h: PageHold) => `${site}/${h.stage ?? h.command}`;
 
 /**
  * 「招聘网站」：每个网站抓了多少、最近哪天抓的、还开着没。
@@ -115,6 +117,7 @@ export function Portals({ portals, onChanged, staleDays }: {
   //  就成了「界面说得斩钉截铁，而它是编的」，比等两秒糟。
   const [ovFresh, setOvFresh] = useState<string[]>([]);
   const [ovUnblocked, setOvUnblocked] = useState<string[]>([]);
+  const [ovClearedHolds, setOvClearedHolds] = useState<string[]>([]);
   useEffect(() => {
     setOvOn((o) => {
       const next = Object.fromEntries(Object.entries(o).filter(
@@ -127,6 +130,23 @@ export function Portals({ portals, onChanged, staleDays }: {
         (n) => portals.find((p) => p.name === n)?.resumeStale !== 0);
       return next.length === o.length ? o : next;
     });
+    setOvUnblocked((o) => {
+      if (!o.length) return o;
+      const active = new Set(portals.flatMap((p) => {
+        const lanes = p.blockedLanes;
+        if (lanes && lanes.length) return lanes.map((b) => `${p.name}/${b.lane}`);
+        return p.blocked ? [`${p.name}/${p.blockedLane || "browser"}`] : [];
+      }));
+      const next = o.filter((k) => active.has(k));
+      return next.length === o.length ? o : next;
+    });
+    setOvClearedHolds((o) => {
+      if (!o.length) return o;
+      const active = new Set(portals.flatMap((p) =>
+        (p.pageHolds ?? []).map((h) => holdKeyOf(p.name, h))));
+      const next = o.filter((k) => active.has(k));
+      return next.length === o.length ? o : next;
+    });
   }, [portals]);
   //: 屏幕上该显示的值 = 本地覆盖优先，没有就用快照里的。
   //  **每一处显示都要走它**，漏一处就是「半个乐观更新」——
@@ -134,6 +154,8 @@ export function Portals({ portals, onChanged, staleDays }: {
   const shownOn = (p: Portal) => ovOn[p.name] ?? p.enabled;
   const shownStale = (p: Portal) =>
     ovFresh.includes(p.name) ? 0 : p.resumeStale;
+  const visibleHolds = (p: Portal) =>
+    (p.pageHolds ?? []).filter((h) => !ovClearedHolds.includes(holdKeyOf(p.name, h)));
   if (!portals.length) return null;
 
   const on = portals.filter((p) => shownOn(p)).length;
@@ -200,6 +222,23 @@ export function Portals({ portals, onChanged, staleDays }: {
       onChanged?.();
     } catch (e) {
       setOvUnblocked((o) => o.filter((k) => k !== r.key));   // 回滚：还封着
+      setErr(e instanceof Error ? e.message : "没解成，刷新一下再试");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const clearHold = async (site: string, hold: PageHold) => {
+    if (!live || busy || !hold.channel || !hold.stage) return;
+    const key = holdKeyOf(site, hold);
+    setBusy(key);
+    setErr(null);
+    setOvClearedHolds((o) => [...o, key]);
+    try {
+      await postUnblock(hold.channel, hold.stage);
+      onChanged?.();
+    } catch (e) {
+      setOvClearedHolds((o) => o.filter((k) => k !== key));
       setErr(e instanceof Error ? e.message : "没解成，刷新一下再试");
     } finally {
       setBusy(null);
@@ -445,10 +484,12 @@ export function Portals({ portals, onChanged, staleDays }: {
                   8.5em，checkbox + 平台名之后剩不下几像素；把标签塞在那里，
                   「猎聘」和标签都会被挤成一字一行（实测 2026-10-27）。
                   说明列有 11em，且标签自己 nowrap，够放四个字。 */}
-              {p.blocked && (
+              {p.blocked ? (
                 <em className="portal-halt">
                   {blockLabel(p)}
                 </em>
+              ) : visibleHolds(p).length > 0 && (
+                <em className="portal-halt">要验证</em>
               )}
               {p.how}
               {p.needsLogin && <i>· 要你先登录</i>}
@@ -577,15 +618,22 @@ export function Portals({ portals, onChanged, staleDays }: {
             <Tooltip title={p.note}>
               <span className="portal-note">{p.note}</span>
             </Tooltip>
-            {/* 「本人完成验证」要给出**能点开的那一页**。原来只有一条 `--clear`
-                命令：用户看得到「要验证」，却不知道去哪个页面验，得自己翻标签页
-                （2026-12-14 原话：「我希望点开，能有个链接可以打开去处理」）。
-                地址是封控时记下的那一页（`--block --where`）；没记就只印命令。 */}
-            {p.pageHolds?.map(hold => (
-              <span className="portal-note" key={hold.command}>
-                {hold.label}已暂停。{hold.url ? (<a className="portal-hold-link" href={hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>) : null}{hold.url ? "，验完运行 " : "本人完成验证后运行 "}<Cmd>{hold.command}</Cmd>
-              </span>
-            ))}
+            {/* 「本人完成验证」要给出**能点开的那一页**与一键解除入口。
+                不能塞在 `.portal-note`（单行省略会把链接和命令截掉），单立成一条告警行。 */}
+            {visibleHolds(p).map((hold) => {
+              const key = holdKeyOf(p.name, hold);
+              return (
+                <div className="portal-hold" role="alert" key={key}>
+                  <span><b>{hold.label}已暂停</b>{hold.why ? `（${hold.why}）` : ""}</span>
+                  {hold.url && (<a className="portal-hold-link" href={hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>)}
+                  {live && hold.channel && hold.stage ? (
+                    <button type="button" className="portal-unblock" disabled={busy === key} onClick={() => void clearHold(p.name, hold)}>我验完了，恢复抓取</button>
+                  ) : (
+                    <span className="portal-hold-cmd">{hold.url ? "验完运行" : "本人完成验证后运行"}<Cmd>{hold.command}</Cmd></span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ))}
       </div>

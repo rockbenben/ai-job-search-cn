@@ -1908,9 +1908,39 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 「本人完成验证」后面那个入口：点得开，又和后面那条命令分得清。
-   紧凑到同一行里，因为它跟着的那句话本来就是一行提示（2026-12-14 补）。 */
-.portal-hold-link { margin-left: 6px; color: var(--lit); text-decoration: underline; }
+/* 分步暂停提示条：单占整行且允许换行，避免被 `.portal-note` 的单行省略截掉链接和命令。 */
+.portal-hold {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--lock);
+  background: color-mix(in srgb, var(--lock) 8%, var(--panel));
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--dim);
+}
+.portal-hold b { color: var(--lock); font-weight: 600; }
+.portal-hold-link {
+  padding: 1px 8px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-meta);
+  border: 1px solid var(--lock);
+  color: var(--lock);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.portal-hold-link:hover { background: var(--lock); color: var(--on-lock); }
+.portal-hold-cmd {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-meta);
+}
 .portal-foot { margin: 12px 0 0; font-size: var(--fs-meta); color: var(--faint); line-height: 1.7; }
 .portal-err { color: var(--caution); }
 

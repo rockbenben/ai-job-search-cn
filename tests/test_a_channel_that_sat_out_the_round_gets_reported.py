@@ -365,6 +365,21 @@ class ADryChannelIsReported(unittest.TestCase):
             self.assertEqual(portal_budget.main(args + ["--clear", ch, "--stage", "detail"]), 0)
             self.assertEqual(portal_budget.main(args + ["--check", ch]), 1)
 
+    def test_corrupted_page_holds_fail_closed_and_recover_cleanly(self):
+        data = {"前程无忧": {"page_holds": "corrupted"}}
+        info = portal_budget.page_hold_info(data, "51job-browser", "detail")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["why"], "暂停记录需核对")
+        self.assertIn("暂停记录需核对", portal_budget.page_hold(data, "51job-browser", "detail"))
+
+        portal_budget.set_page_hold(data, "51job-browser", "detail", "滑动验证",
+                                    _dt.datetime(2026, 12, 14, 18, 0),
+                                    "https://jobs.51job.com/all/1.html")
+        self.assertEqual(portal_budget.page_hold_info(data, "51job-browser", "detail")["why"], "滑动验证")
+        site, was = portal_budget.clear_page_hold(data, "51job-browser", "detail")
+        self.assertEqual((site, was), ("前程无忧", True))
+        self.assertNotIn("page_holds", data["前程无忧"])
+
     def test_requirement_difference_needs_two_quotable_sources(self):
         entry = {"workYears": "1-3年"}
         jd = "5年以上 B端平台或工业软件产品经验，其中 2年以上 AI产品设计经验。"

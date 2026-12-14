@@ -230,6 +230,39 @@ class UnblockingASiteActuallyWorks(unittest.TestCase):
         with self.assertRaises(_cli.StaleWrite):
             serve.apply_unblock("猎聘")
 
+    def test_it_clears_a_stage_hold_and_refuses_invalid_ones(self):
+        import datetime as dt
+        import portal_budget as pb
+        import serve
+
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        (tmp / "users" / "试用" / "job_scraper").mkdir(parents=True)
+        saved = (serve.ROOT, serve.active_user, pb.ROOT)
+        self.addCleanup(lambda: (setattr(serve, "ROOT", saved[0]),
+                                 setattr(serve, "active_user", saved[1]),
+                                 setattr(pb, "ROOT", saved[2])))
+        serve.ROOT, serve.active_user, pb.ROOT = tmp, lambda: "试用", tmp
+
+        now = dt.datetime.now()
+        data = pb.load("试用")
+        pb.set_page_hold(data, "51job-browser", "detail", "滑动验证", now,
+                         "https://jobs.51job.com/all/1.html")
+        pb.save("试用", data)
+
+        bad_stage = serve.apply_unblock("51job-browser", stage="unknown")
+        self.assertFalse(bad_stage["ok"])
+        bad_lane = serve.apply_unblock("liepin-search", stage="detail")
+        self.assertFalse(bad_lane["ok"])
+
+        yes = serve.apply_unblock("51job-browser", stage="detail")
+        self.assertTrue(yes["ok"], f"分步暂停解不开：{yes}")
+        self.assertIsNone(pb.page_hold_info(pb.load("试用"), "51job-browser", "detail"))
+
+        again = serve.apply_unblock("51job-browser", stage="detail")
+        self.assertFalse(again["ok"])
+        self.assertIn("没有暂停", again["error"])
+
 
 class TheChainGoesForwardOneStepAtATime(unittest.TestCase):
     """界面上不该摆一个八选一的下拉框——从「已投递」直接跳到「入职了」不是

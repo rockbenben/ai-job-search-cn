@@ -122,6 +122,25 @@ class TheQueueCheckFires(unittest.TestCase):
             rows = ap.check_queue_left_on_a_live_channel(seen, details)
         self.assertIn("boss-browser 1 个", rows[0][2])
 
+    def test_cached_body_remains_rateable_during_detail_hold_and_salary_hold_does_not_block_detail(self):
+        seen = self._seen("51job-browser", n=2)
+        details = ap.jd_store.DetailIndex()
+        details.add({"url": seen["u0"]["url"], "description": "负责产品需求调研与版本规划。" * 8})
+        detail_hold = {"前程无忧": {"page_holds": {"detail": {
+            "why": "滑动验证", "where": "https://jobs.51job.com/all/1.html"}}}}
+        salary_hold = {"前程无忧": {"page_holds": {"salary": {
+            "why": "薪资页验证", "where": "https://jobs.51job.com/salary"}}}}
+        with (patch.object(ap, "_query_log", return_value=[]),
+              patch.object(ap._cli, "load_user_state", return_value={}),
+              patch.object(ap, "_SELECTED_USER") as selected):
+            selected.get.return_value = "fixture"
+            with patch.object(pb, "load", return_value=detail_hold):
+                rows = ap.check_queue_left_on_a_live_channel(seen, details)
+                self.assertIn("51job-browser 1 个", rows[0][2])
+            with patch.object(pb, "load", return_value=salary_hold):
+                rows = ap.check_queue_left_on_a_live_channel(seen, details)
+                self.assertIn("51job-browser 2 个", rows[0][2])
+
 
 class TheDuplicateVerdictCheckFires(unittest.TestCase):
     """判据是 **JD 正文**，不是标题。第一版按标题分组，一轮误报 49 组 ——

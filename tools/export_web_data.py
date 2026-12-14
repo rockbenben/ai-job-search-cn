@@ -1494,7 +1494,7 @@ def _block_state(budget: dict, name: str) -> dict:
             # 而这一条只在真有流水时才有字（判据在 `pb.streak_note`）。
             "streak": pb.streak_note(budget or {}, name, lg, now).lstrip("。"),
             "until": _say_until(one.get("until") or ""),
-            "url": one["where"],
+            "url": pb.safe_http_url(one["where"]),
             # 同上：浏览器那条自己也封着时，不能说它「只是放慢」。
             "alsoSlows": "浏览器" if (lg == "cli"
                                     and pb.PRIMARY_LANE.get(name) == "cli"
@@ -1526,25 +1526,25 @@ def _block_state(budget: dict, name: str) -> dict:
     #
     # **只放行 http(s)**：这个串会被渲染成 `<a href>`，而它的来源是封控记录里
     # 那个由调用方传进来的值 —— 不校验就等于让任意字符串变成可点的链接。
-    row = (budget or {}).get(pb.site_of(browser))
-    page_holds = row.get("page_holds") if isinstance(row, dict) else None
     holds = []
     for stage in pb.PAGE_STAGES:
-        if not pb.page_hold(budget or {}, browser, stage):
+        info = pb.page_hold_info(budget or {}, browser, stage)
+        if not info:
             continue
-        one = {"label": pb.PAGE_STAGES[stage],
-               "command": f"python tools/portal_budget.py --clear {browser} --stage {stage}"}
-        held = (page_holds or {}).get(stage) if isinstance(page_holds, dict) else None
-        where = str((held or {}).get("where") or "") if isinstance(held, dict) else ""
-        if where.startswith(("http://", "https://")):
-            one["url"] = where
+        one = {"stage": info["stage"],
+               "channel": info["channel"],
+               "label": info["label"],
+               "why": info["why"],
+               "command": info["command"]}
+        if info["url"]:
+            one["url"] = info["url"]
         holds.append(one)
     return {"blocked": st["blocked"], "canScrape": can_scrape,
             **({"pageHolds": holds} if holds else {}),
             "blockedWhy": st["why"],
             "blockedHeldHours": (max(1, round(st["held_minutes"] / 60))
                                  if st["blocked"] else 0),
-            "blockedUrl": st["where"], "blockedLane": st["lane"],
+            "blockedUrl": pb.safe_http_url(st["where"]), "blockedLane": st["lane"],
             "blockedLanes": lanes,
             # `blockedUntil` / `blockedTotalHours` 2026-08-26 撤掉了：
             # 它们答的是「到几点自动恢复」，而封控不再自动恢复 ——

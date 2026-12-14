@@ -748,7 +748,7 @@ export interface Portal {
   /** 浏览器这条路在这一步被验证页挡住了。`url` 是撞上时那个页面的地址——
    *  面板据此给一个能点开的「去处理」入口（2026-12-14 补：原来只有命令，
    *  用户看得到「要验证」却不知道去哪个页面验）。 */
-  pageHolds?: { label: string; command: string; url?: string }[];
+  pageHolds?: { label: string; command: string; url?: string; why?: string; stage?: string; channel?: string }[];
   name: string;
   /** 开着没。关掉之后 `/job-scrape` 跳过它 */
   enabled: boolean;

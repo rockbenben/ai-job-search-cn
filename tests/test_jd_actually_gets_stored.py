@@ -118,6 +118,9 @@ class BlockedPortalsShoutOnTheDashboard(unittest.TestCase):
             "why": "滑动验证", "where": "https://jobs.51job.com/all/174450998.html"}}}}
         hold = ex._block_state(data, "前程无忧")["pageHolds"][0]
         self.assertEqual(hold["label"], "职位详情")
+        self.assertEqual(hold["stage"], "detail")
+        self.assertEqual(hold["channel"], "51job-browser")
+        self.assertEqual(hold["why"], "滑动验证")
         self.assertEqual(hold["url"], "https://jobs.51job.com/all/174450998.html",
                          "没把撞上时那个页面传给面板，用户不知道去哪儿验")
         self.assertIn("--clear 51job-browser --stage detail", hold["command"],
@@ -125,13 +128,29 @@ class BlockedPortalsShoutOnTheDashboard(unittest.TestCase):
         c = (ROOT / "web" / "src" / "components" / "Portals.tsx").read_text(encoding="utf-8")
         self.assertIn("hold.url", c, "面板没把它渲染成链接")
         self.assertIn("打开要验证的那一页", c, "链接没有可读的文字")
+        self.assertIn("portal-hold", c, "分步暂停条不能塞在单行省略的 portal-note 里")
+        self.assertIn("postUnblock(hold.channel, hold.stage)", c, "面板没接上一键解除分步暂停")
 
     def test_a_non_http_where_is_not_made_clickable(self):
-        """只放行 http(s)：这个串会变成 `<a href>`，来源是调用方传进来的值。"""
+        """只放行格式合法的 http(s)：这个串会变成 `<a href>`，来源是调用方传进来的值。"""
+        for bad in ("javascript:alert(1)", "https://", "https://jobs.51job.com/a b", "data:text/html,x"):
+            with self.subTest(bad=bad):
+                data = {"前程无忧": {"page_holds": {"detail": {
+                    "why": "滑动验证", "where": bad}}}}
+                hold = ex._block_state(data, "前程无忧")["pageHolds"][0]
+                self.assertNotIn("url", hold, f"非法地址 {bad!r} 被渲染成了可点的链接")
+        # 前后空白和大写 scheme 应被规整并放行；整站封控的 url 也走同一校验
         data = {"前程无忧": {"page_holds": {"detail": {
-            "why": "滑动验证", "where": "javascript:alert(1)"}}}}
+            "why": "滑动验证", "where": "  HTTPS://jobs.51job.com/all/174450998.html  "}}}}
         hold = ex._block_state(data, "前程无忧")["pageHolds"][0]
-        self.assertNotIn("url", hold, "非 http(s) 的地址被渲染成了可点的链接")
+        self.assertEqual(hold["url"], "HTTPS://jobs.51job.com/all/174450998.html")
+        import datetime as dt
+        import portal_budget as pb
+        blocked = {}
+        pb.block(blocked, "51job-browser", "测试", dt.datetime.now(), where="javascript:alert(1)")
+        st = ex._block_state(blocked, "前程无忧")
+        self.assertEqual(st["blockedUrl"], "")
+        self.assertEqual(st["blockedLanes"][0]["url"], "")
 
     def test_the_type_and_component_render_it(self):
         t = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")

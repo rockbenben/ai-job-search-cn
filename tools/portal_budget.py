@@ -122,6 +122,7 @@ import time
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -672,19 +673,82 @@ def effective_lane(data: dict, portal: str, now: dt.datetime) -> str:
 PAGE_STAGES = {"detail": "职位详情", "salary": "薪资"}
 
 
-def page_hold(data, channel, stage):
-    row = data.get(site_of(channel))
-    if lane_of(channel) != "browser" or stage not in PAGE_STAGES or not isinstance(row, dict):
+def safe_http_url(raw: object) -> str:
+    """只放行格式合法的 http(s) 链接，供面板渲染 `<a href>`。"""
+    s = str(raw or "").strip()
+    if not s or any(ch.isspace() or ord(ch) < 32 for ch in s):
         return ""
+    p = urlsplit(s)
+    return s if p.scheme.lower() in ("http", "https") and bool(p.netloc) else ""
+
+
+def page_hold_info(data: dict, channel: str, stage: str) -> dict | None:
+    """读取浏览器某一步的暂停记录；没暂停返回 None。"""
+    if lane_of(channel) != "browser" or stage not in PAGE_STAGES:
+        return None
+    row = (data or {}).get(site_of(channel))
+    if not isinstance(row, dict):
+        return None
     holds = row.get("page_holds", {})
-    if isinstance(holds, dict) and stage not in holds:
+    if isinstance(holds, dict):
+        if stage not in holds:
+            return None
+        hold = holds.get(stage)
+    else:
+        hold = None
+    why = (str(hold.get("why") or "").strip() if isinstance(hold, dict) else "") or "暂停记录需核对"
+    raw_where = str(hold.get("where") or "").strip() if isinstance(hold, dict) else ""
+    date = str(hold.get("date") or "").strip() if isinstance(hold, dict) else ""
+    return {
+        "stage": stage,
+        "channel": channel,
+        "label": PAGE_STAGES[stage],
+        "why": why,
+        "where": raw_where,
+        "url": safe_http_url(raw_where),
+        "date": date,
+        "command": f"python tools/portal_budget.py --clear {channel} --stage {stage}",
+    }
+
+
+def set_page_hold(data: dict, channel: str, stage: str, why: str,
+                  now: dt.datetime, where: str = "") -> dict:
+    """记录浏览器某一步被验证页暂停，返回写入后的那条记录。"""
+    row = _row(data, site_of(channel))
+    holds = row.get("page_holds")
+    if not isinstance(holds, dict):
+        holds = {}
+        row["page_holds"] = holds
+    rec = {"why": why or "页面要求验证", "where": where or "",
+           "date": now.isoformat(timespec="seconds")}
+    holds[stage] = rec
+    return rec
+
+
+def clear_page_hold(data: dict, channel: str, stage: str) -> tuple[str, bool]:
+    """解除浏览器某一步的暂停记录。返回 `(平台, 原来是不是真暂停着)`。"""
+    site = site_of(channel)
+    row = data.get(site)
+    if not isinstance(row, dict) or "page_holds" not in row:
+        return site, False
+    holds = row.get("page_holds")
+    if not isinstance(holds, dict):
+        row.pop("page_holds", None)
+        return site, True
+    was = stage in holds
+    holds.pop(stage, None)
+    if not holds:
+        row.pop("page_holds", None)
+    return site, was
+
+
+def page_hold(data, channel, stage):
+    info = page_hold_info(data or {}, channel, stage)
+    if not info:
         return ""
-    hold = holds.get(stage) if isinstance(holds, dict) else None
-    why = hold.get("why") if isinstance(hold, dict) else None
-    url = hold.get("where") if isinstance(hold, dict) else None
-    where = f"（{url}）" if url else ""
-    return (f"{PAGE_STAGES[stage]}暂停：{why or '暂停记录需核对'}{where}。本人处理完验证后运行 "
-            f"python tools/portal_budget.py --clear {channel} --stage {stage}")
+    where = f"（{info['where']}）" if info["where"] else ""
+    return (f"{info['label']}暂停：{info['why']}{where}。本人处理完验证后运行 "
+            f"{info['command']}")
 
 
 def check(data: dict, portal: str, now: dt.datetime,
@@ -1269,12 +1333,10 @@ def main(argv=None) -> int:
         if not channel or lane_of(channel) != "browser" or not (a.block or a.clear or a.check or a.wait):
             ap.error("--stage 用于浏览器的 --check、--wait、--block 或 --clear")
         if a.block or a.clear:
-            holds = _row(data, site_of(channel)).setdefault("page_holds", {})
             if a.block:
-                holds[a.stage] = {"why": a.why or "页面要求验证", "where": a.where,
-                                  "date": now.isoformat(timespec="seconds")}
+                set_page_hold(data, channel, a.stage, a.why, now, a.where)
             else:
-                holds.pop(a.stage, None)
+                clear_page_hold(data, channel, a.stage)
             save(user, data, expect=budget_stamp)
             print(page_hold(data, channel, a.stage) or f"已解除{PAGE_STAGES[a.stage]}这一步的暂停")
             return 0
