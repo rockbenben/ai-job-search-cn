@@ -301,6 +301,13 @@ export function Portals({ portals, onChanged, staleDays }: {
     || portals.find((p) => p.name === n)?.canScrape === undefined;
   const allDown = sites.filter(dead);
   const partly = sites.filter((n) => !dead(n));
+  const activeHolds = portals.flatMap((p) =>
+    visibleHolds(p).map((hold) => ({
+      key: holdKeyOf(p.name, hold),
+      site: p.name,
+      hold,
+    })));
+  const holdSites = [...new Set(activeHolds.map((x) => x.site))];
 
   return (
     <div className="portals">
@@ -311,6 +318,8 @@ export function Portals({ portals, onChanged, staleDays }: {
         </span>
       </div>
 
+      {err && <p className="portal-err-banner" role="alert">{err}</p>}
+
       {/* 手机 APP 刷新提示：明确说明哪些平台网页端没有刷新按钮 */}
       {portals.some((p) => shownOn(p) && p.webRefresh === false) && (
         <div className="portal-app-tip" role="note">
@@ -320,6 +329,25 @@ export function Portals({ portals, onChanged, staleDays }: {
             {portals.filter((p) => shownOn(p) && p.webRefresh === false).map((p) => p.name).join("、")}
             {" 网页端没有简历刷新按钮（排序看移动端在线活跃与打招呼，或仅在手机端开放刷新）。请打开手机 APP 活跃或刷新简历，完成后在下方点击按钮记上一笔。"}
           </span>
+        </div>
+      )}
+
+      {activeHolds.length > 0 && (
+        <div className="portal-hold-alarm" role="alert">
+          <b>{`${holdSites.join("、")} 有步骤需要你完成验证${activeHolds.length > 1 ? `（共 ${activeHolds.length} 项）` : ""}`}</b>
+          <ul>
+            {activeHolds.map((item) => (
+              <li className="portal-hold" key={item.key}>
+                <span><b>{`${item.site} · ${item.hold.label}`}</b>{item.hold.why ? `：${item.hold.why}` : ""}</span>
+                {item.hold.url && (<a className="portal-hold-link" href={item.hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>)}
+                {live && item.hold.channel && item.hold.stage ? (
+                  <button type="button" className="portal-unblock" disabled={busy === item.key} onClick={() => void clearHold(item.site, item.hold)}>{`${item.site} ${item.hold.label}：我验完了，恢复抓取`}</button>
+                ) : (
+                  <span className="portal-hold-cmd">{item.hold.url ? "验完运行" : "本人完成验证后运行"}<Cmd>{item.hold.command}</Cmd></span>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -618,22 +646,6 @@ export function Portals({ portals, onChanged, staleDays }: {
             <Tooltip title={p.note}>
               <span className="portal-note">{p.note}</span>
             </Tooltip>
-            {/* 「本人完成验证」要给出**能点开的那一页**与一键解除入口。
-                不能塞在 `.portal-note`（单行省略会把链接和命令截掉），单立成一条告警行。 */}
-            {visibleHolds(p).map((hold) => {
-              const key = holdKeyOf(p.name, hold);
-              return (
-                <div className="portal-hold" role="alert" key={key}>
-                  <span><b>{hold.label}已暂停</b>{hold.why ? `（${hold.why}）` : ""}</span>
-                  {hold.url && (<a className="portal-hold-link" href={hold.url} target="_blank" rel="noopener noreferrer">打开要验证的那一页</a>)}
-                  {live && hold.channel && hold.stage ? (
-                    <button type="button" className="portal-unblock" disabled={busy === key} onClick={() => void clearHold(p.name, hold)}>我验完了，恢复抓取</button>
-                  ) : (
-                    <span className="portal-hold-cmd">{hold.url ? "验完运行" : "本人完成验证后运行"}<Cmd>{hold.command}</Cmd></span>
-                  )}
-                </div>
-              );
-            })}
           </div>
         ))}
       </div>
@@ -643,7 +655,6 @@ export function Portals({ portals, onChanged, staleDays }: {
           开关要本地服务才能改：终端里跑 <Cmd>python tools/serve.py</Cmd> 打开这一页。
         </p>
       )}
-      {err && <p className="portal-foot portal-err">{err}</p>}
     </div>
   );
 }

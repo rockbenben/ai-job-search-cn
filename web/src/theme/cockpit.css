@@ -1908,22 +1908,33 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 分步暂停提示条：单占整行且允许换行，避免被 `.portal-note` 的单行省略截掉链接和命令。 */
+/* 分步验证暂停顶栏：多家或多项同时需要验证时集中列出，明确写出哪家哪一步（2026-12-14）。 */
+.portal-hold-alarm {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--lock);
+  background: color-mix(in srgb, var(--lock) 8%, var(--panel));
+}
+.portal-hold-alarm > b { color: var(--lock); font-size: var(--fs-small); }
+.portal-hold-alarm ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .portal-hold {
-  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--lock);
-  background: color-mix(in srgb, var(--lock) 8%, var(--panel));
   font-size: var(--fs-meta);
   line-height: 1.6;
   color: var(--dim);
 }
-.portal-hold b { color: var(--lock); font-weight: 600; }
+.portal-hold b { color: var(--lit); font-weight: 600; }
 .portal-hold-link {
   padding: 1px 8px;
   border-radius: var(--r-sm);
@@ -1940,6 +1951,16 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
   align-items: center;
   gap: 6px;
   font-size: var(--fs-meta);
+}
+.portal-err-banner {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--caution);
+  background: color-mix(in srgb, var(--caution) 10%, var(--panel));
+  font-size: var(--fs-meta);
+  line-height: 1.6;
+  color: var(--caution);
 }
 .portal-foot { margin: 12px 0 0; font-size: var(--fs-meta); color: var(--faint); line-height: 1.7; }
 .portal-err { color: var(--caution); }

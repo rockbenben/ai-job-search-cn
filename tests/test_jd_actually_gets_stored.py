@@ -128,7 +128,9 @@ class BlockedPortalsShoutOnTheDashboard(unittest.TestCase):
         c = (ROOT / "web" / "src" / "components" / "Portals.tsx").read_text(encoding="utf-8")
         self.assertIn("hold.url", c, "面板没把它渲染成链接")
         self.assertIn("打开要验证的那一页", c, "链接没有可读的文字")
-        self.assertIn("portal-hold", c, "分步暂停条不能塞在单行省略的 portal-note 里")
+        self.assertIn("portal-hold-alarm", c, "分步暂停需要顶栏集中列出，多项时才能一眼看清")
+        self.assertIn("item.site", c, "分步暂停必须注明是哪家网站需要验证")
+        self.assertIn("item.hold.label", c, "分步暂停必须注明是哪一步需要验证")
         self.assertIn("postUnblock(hold.channel, hold.stage)", c, "面板没接上一键解除分步暂停")
 
     def test_a_non_http_where_is_not_made_clickable(self):
