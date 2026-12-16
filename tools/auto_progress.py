@@ -84,10 +84,18 @@ def round_progress(log, seen, round_ids, decisions=None):
         elif status not in ("skipped", "expired"):
             rounds[rid]["unrated"] += 1
 
+    pages = {}
     scopes = {}
     for rid, row in rounds.items():
         scopes[rid] = {(site, query, city)
                        for (site, query, city, _), ok in attempts[rid].items() if ok}
+        pages[rid] = {}
+        row["retry"] = []
+        for (site, query, city, page), ok in attempts[rid].items():
+            if ok:
+                pages[rid].setdefault((site, query, city), set()).add(page)
+            else:
+                row["retry"].append(dict(site=site, query=query, city=city, page=page))
         successful = {site for site, _, _ in scopes[rid]}
         failed = {site for (site, _, _, _), ok in attempts[rid].items() if not ok}
         row["incomplete"] = sorted((set(row["expected"]) - successful) | failed)
@@ -102,11 +110,57 @@ def round_progress(log, seen, round_ids, decisions=None):
                   and all(rounds[rid]["searched"] for rid in latest)
                   and scopes[latest[0]] == scopes[latest[1]]
                   and all(query and city for _, query, city in scopes[latest[0]]))
+    consecutive = comparable and all(
+        consecutive_pages(pages[latest[0]][scope], pages[latest[1]][scope])
+        for scope in scopes[latest[0]])
     return {"rounds": [rounds[rid] for rid in requested if rid in rounds], "missing": missing,
             "stop_empty": comparable and all(rounds[rid]["new"] == 0 for rid in latest),
-            "stop_paging": comparable and all(
+            "stop_paging": consecutive and all(
                 rounds[rid]["new"] > 0 and not (rounds[rid]["unrated"] or rounds[rid]["strong"])
                 for rid in latest)}
+
+
+def consecutive_pages(first, second):
+    """每个查询都须连续翻页。重试、缺页或没有页码不证明已加深。"""
+    if not first or not second or any(type(p) is not int or p < 1 for p in first | second):
+        return False
+    return max(first) + 1 == min(second) and max(second) - min(first) + 1 == len(first) + len(second)
+
+
+MAX_ROUNDS = 20
+
+
+def next_step(state, search, *, rank_only=False, no_scrape=False, materials=False):
+    """在本轮能评的岗位评完后决定下一步。局部停搜不能关闭其他方向。"""
+    count = len(search["rounds"])
+    target = state["target"]
+    reached = target is not None and (state["ranked"] >= target if rank_only else state["complete"])
+    reason = None
+    if no_scrape:
+        reason = "no_scrape"
+    elif count >= MAX_ROUNDS:
+        reason = "round_limit"
+    elif target is not None and reached:
+        reason = "target"
+    elif not rank_only and state["stop_search"]:
+        reason = "enough_candidates"
+
+    batch = []
+    if search["missing"]:
+        action = "check_rounds"
+    elif reason and not rank_only and not materials:
+        action = "review_materials"
+    elif materials and state["pending"] and state["remaining"] != 0:
+        action = "prepare"
+        batch = state["pending"][:state["remaining"]]
+    elif reason:
+        action = "finish"
+    elif search["stop_empty"] or search["stop_paging"]:
+        action = "change_scope"
+    else:
+        action = "scrape"
+    return dict(action=action, reason=reason, batch=batch, rounds_used=count,
+                target_met=reached if target is not None else None)
 
 
 def main(argv=None):
@@ -116,28 +170,41 @@ def main(argv=None):
                         help="本次运行确认暂时做不了的岗位 ID，可重复")
     parser.add_argument("--round-id", action="append", default=[],
                         help="核对本次搜索的轮次 ID，按运行顺序传入最近两轮")
+    parser.add_argument("--plan", action="store_true", help="评分后计算下一步，按顺序传本次全部轮次 ID")
+    parser.add_argument("--rank-only", action="store_true", help="只评分，不准备材料")
+    parser.add_argument("--no-scrape", action="store_true", help="不再补货")
+    parser.add_argument("--materials", action="store_true", help="已进入备料阶段并核对过重跑清单")
     parser.add_argument("--batch", choices=BATCH_MODES,
                         help="按档列出需要准备、补写或重跑的岗位")
     parser.add_argument("--top", type=int, help="仅处理得分最高的前几个岗位")
     parser.add_argument("--user", default="", help=_cli.HELP_USER)
     args = parser.parse_args(argv)
     user = _cli.pick_user(args.user, root=ROOT)
+    if args.plan and args.batch:
+        parser.error("--plan 与 --batch 不能同时使用")
+    if (args.rank_only or args.no_scrape or args.materials) and not args.plan:
+        parser.error("自动流程选项需要 --plan")
+    if args.rank_only and args.materials:
+        parser.error("仅评分时没有备料阶段")
     if args.top is not None and (not args.batch or args.top <= 0):
         parser.error("--top 需要 --batch 和正整数")
     if args.batch and (args.target is not None or args.round_id):
         parser.error("请分开执行批量选岗和自动流程进度检查")
     if args.target is not None and args.target <= 0:
         parser.error("请提供大于零的 --target 目标数量")
-    if args.round_id and (args.target is not None or args.deferred_id):
+    if not args.plan and args.round_id and (args.target is not None or args.deferred_id):
         parser.error("请分开核对搜索轮次和材料进度")
+    search = round_progress([], {}, [])
     if args.round_id:
         path = _cli.store_dir(user, ROOT) / "seen_jobs.json"
         if not path.is_file():
             raise SystemExit(_cli.no_store(path))
         store = _cli.read_json(path)
         seen = {**_cli.archived(user, ROOT), **_cli.seen_of(store)}
-        result = round_progress(store.get("query_log") or [], seen, args.round_id,
+        search = round_progress(store.get("query_log") or [], seen, args.round_id,
                                 _cli.load_user_state(path, strict=True))
+    if args.round_id and not args.plan:
+        result = search
     else:
         path = _cli.dashboard_dir(user, ROOT) / "data.json"
         if not path.is_file():
@@ -153,6 +220,10 @@ def main(argv=None):
             result = batch_plan(data["jobs"], args.batch, prefs, top=args.top, deferred=args.deferred_id)
         else:
             result = progress(data["jobs"], args.target, prefs, deferred=args.deferred_id)
+            if args.plan:
+                step = next_step(result, search, rank_only=args.rank_only, no_scrape=args.no_scrape,
+                                 materials=args.materials)
+                result.update(search=search, **step)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

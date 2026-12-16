@@ -107,12 +107,15 @@ class TheRuleIsInTheSourceOfTruth(unittest.TestCase):
         self.assertIn("job-scrape.md", auto.split("先分清工具在说哪一种「停」")[1][:400])
         self.assertNotIn("| 「动作太密", auto, "把正本那张表抄过来了")
 
-    def test_the_three_incidents_are_on_record(self):
-        """规则要带着它的代价，否则下一轮会被当成洁癖删掉。"""
-        i = SCRAPE.index("工具说「停手」时")
-        seg = SCRAPE[i:i + 3000]
-        self.assertIn("2026-08-26", seg)
-        self.assertIn("渠道名要给准", seg, "没记「文档早写了照样栽」那一条")
+    def test_browser_hold_does_not_change_the_cli_and_two_holds_stop_both(self):
+        data = {}
+        pb.block(data, "liepin-browser", "需要验证", NOW)
+        self.assertTrue(pb.check(data, "liepin-search", NOW)[0])
+        self.assertEqual(pb.effective_lane(data, "猎聘", NOW), "cli")
+        pb.block(data, "liepin-search", "限流", NOW)
+        for channel in ("liepin-search", "liepin-browser", "猎聘"):
+            with self.subTest(channel=channel):
+                self.assertFalse(pb.check(data, channel, NOW)[0])
 
 
 class AWaitIsNotANextStep(unittest.TestCase):

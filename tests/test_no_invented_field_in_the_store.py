@@ -133,12 +133,11 @@ class EveryStoredFieldHasAnOrigin(unittest.TestCase):
 class TheOriginCheckIsNotTooStrict(unittest.TestCase):
     """判据是「有没有出处」，不是「代码取过没有」。
 
-    五个字段代码里一次都没取过，消费方是执行者 —— 按「代码取过」判会把它们
+    以下四个字段由执行者解读 —— 按「代码取过」判会把它们
     全报成死字段。这一条把那个错法钉在外面。
     """
 
-    EXECUTOR_ONLY = ("compScale", "compStage", "benefits", "addressDetail",
-                     "validThrough")
+    EXECUTOR_ONLY = ("compScale", "compStage", "benefits", "addressDetail")
 
     def test_they_have_no_code_reader(self):
         code = "\n".join(p.read_text(encoding="utf-8")

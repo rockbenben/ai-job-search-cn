@@ -128,43 +128,16 @@ class AutoNeverActsOnTheUsersBehalf(unittest.TestCase):
         self.assertIn("query_yield.py --apply", t,
                       "补货后没写回词表，下一轮还会用同一批挖空的词")
 
-    def test_a_dry_scrape_run_is_a_stop_condition_but_a_bad_batch_is_not(self):
-        """「连续 2 轮零新增」是「走不动了」，与「产出不理想」必须分清。
-
-        前者的期望产出真的是 0（实测：6 个词第一轮 75 个、同日第二轮 0 个）；
-        后者岗照样评了、分照样落了。判据是「继续做还有没有产出」，不是「好不好看」。
-        """
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("连续 2 轮补货零新增", t, "没有「词表挖空」这条停手条件")
-        self.assertIn("继续做还有没有产出", t,
-                      "没写清它与「结论不理想」的分界，下次会被混为一谈")
-
-    def test_pagination_has_its_own_dry_signal(self):
-        """分页渠道上「零新增」永不触发——第 N+1 页总有新岗，新增数衡量的是索引大小。
-
-        实测 2026-08-17：猎聘 p5→p7 每轮新增 69～154 个，零新增遥遥无期，
-        而新增里的可投从 ~5% 掉到 0～2%；那轮是凭感觉收的手，字面上没有条件支持。
-        翻页要有自己的挖空判据（连续 2 轮零可投），否则唯一兜底是 20 轮上限。
-        """
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("连续 2 轮补货零可投", t, "分页渠道没有自己的挖空判据")
-        self.assertIn("索引的大小", t,
-                      "没写清为什么零新增在分页渠道失效——规则删了会被重新发明")
-        self.assertIn("连续两轮落空才认输", t,
-                      "没写清单轮零可投不停（实测 p5 零可投、p6-p7 又出 3 个——"
-                      "深页不是纯废土，单轮就停会把它们埋掉）")
-
-    def test_the_new_dry_signal_does_not_license_abandoning_the_batch(self):
-        """「零可投停手」与「一个能投的都没有不是停手」必须写明分界。
-
-        前者管**要不要再抓下一批**（补货侧边际判断），后者禁**弃评已抓的岗**。
-        不写明分界，下一个执行者会拿新规则当借口，把评到一半的队列扔了。
-        """
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("已经抓回来的照常评完", t,
-                      "停手条件表里没说明已抓的岗照常评完")
-        self.assertIn("要不要再进下一批原料", t,
-                      "没写清它是补货侧的边际判断，不是弃评许可")
+    def test_only_two_completed_rounds_can_stop_a_scope(self):
+        from auto_progress import next_step, progress, round_progress
+        log = []
+        for rid in ("one", "two"):
+            log.extend([dict(round_id=rid, expected=["猎聘"]),
+                        dict(round_id=rid, portal="liepin-search", query="产品", city="上海", new=0)])
+        for ids, action in [(["one"], "scrape"), (["one", "two"], "change_scope")]:
+            search = round_progress(log, {}, ids)
+            self.assertEqual(next_step(progress([]), search)["action"], action)
+        self.assertIn("已经抓回来的照常评完", AUTO.read_text(encoding="utf-8"))
 
     def test_untrusted_posting_rule_is_restated(self):
         """自动模式下人不在场，信任边界只会更重要，不能靠「别处写过了」。"""
@@ -433,31 +406,7 @@ class ScrapeDeliversScoredJobsNotABacklog(unittest.TestCase):
 
 
 class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
-    """`--target` 的判据必须排在「补货」之前，否则它永远够不着。
-
-    ## 通读才看得出来的一处
-
-    循环原来是这么写的：
-
-        1. 队列里还有待评的 → 跑 /job-rank
-        2. 队列空了：
-             允许补货 → 抓一轮，回到 1
-             不允许   → 跳出
-        3. 给了 --target 且 可投 ≥ target → 跳出
-
-    **`/job-rank` 会评到排空**，所以第 1 步跑完队列必空 → 第 2 步必然触发 →
-    允许补货时那一支以「回到 1」收尾。**第 3 步够不着。**
-    结果是 `/job-auto --target 20` 攒够 20 个照样继续抓下一轮，
-    而停手条件表里明写着「达到 `--target` → 正常结束」——**伪代码与表自相矛盾**。
-
-    八把机械尺子都没扫出这一处：它不是拼写、不是缺字、不是没人调用，
-    是**步骤顺序**。2026-08-21 像执行者一样通读时发现。
-
-    ## 判据
-
-    在循环那个围栏块里比两处的行号：出现 `--target` 判据的那一行，
-    必须早于出现「允许补货」的那一行。**比的是顺序，不是措辞。**
-    """
+    """候选足够时先备料，达标后不再补货。"""
 
     def _loop_block(self) -> list:
         t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
@@ -466,16 +415,12 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
         return seg.splitlines()
 
     def test_target_is_checked_before_the_refill_branch(self):
-        lines = self._loop_block()
-        tgt = next((i for i, l in enumerate(lines)
-                    if "stop_search 为真" in l and "进入出材料阶段" in l), None)
-        refill = next((i for i, l in enumerate(lines) if "允许补货" in l), None)
-        self.assertIsNotNone(tgt, "循环里找不到 --target 的跳出判据了")
-        self.assertIsNotNone(refill, "循环里找不到补货那一支了")
-        self.assertLess(
-            tgt, refill,
-            "`--target` 的判据排在补货之后 —— 而 rank 会评到排空、补货那一支以"
-            "「回到 1」收尾，所以它永远够不着：`--target 20` 攒够了照样继续抓")
+        from auto_progress import next_step, progress, round_progress
+        search = round_progress([], {}, [])
+        jobs = [dict(id="a", verdict="值得投")]
+        self.assertEqual(next_step(progress(jobs, 2), search)["action"], "scrape")
+        self.assertEqual(next_step(progress(jobs, 1), search)["action"], "review_materials")
+        self.assertEqual(next_step(progress(jobs, 1), search, rank_only=True)["action"], "finish")
 
     def test_auto_owns_both_handoffs_and_checks_the_final_round(self):
         lines = "\n".join(self._loop_block())

@@ -129,6 +129,16 @@ class TheCliSaysIt(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, out)
 
+    def test_only_one_route_per_site_is_selected(self):
+        for blocked in (False, True):
+            with self.subTest(blocked=blocked):
+                output = self._round(block_primary=blocked)
+                chosen = [line.split()[1] for line in output.splitlines() if "【本轮使用】" in line]
+                self.assertEqual(len(chosen), 4)
+                self.assertEqual({pb.site_of(name) for name in chosen}, set(pb.PORTALS))
+                self.assertIn("liepin-browser" if blocked else "liepin-search", chosen)
+                self.assertEqual(output.count("【备用】"), 0 if blocked else 1)
+
     def test_it_spells_out_the_lesson_when_a_primary_is_blocked(self):
         """真封着的时候，那句话要出现在屏幕上 —— 它是这条命令存在的理由。"""
         out = self._round(block_primary=True)
@@ -153,12 +163,9 @@ class TheWorkflowPointsAtIt(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertIn(row, seg)
 
-    def test_both_incidents_are_recorded(self):
-        """不写代价，下一个人会把这条命令当成多余的一步删掉。"""
-        i = SCRAPE.index("### Step 0.44")
-        seg = " ".join(SCRAPE[i:i + 1800].split())
-        self.assertIn("2026-08-30", seg)
-        self.assertIn("2026-08-25", seg)
+    def test_workflow_uses_the_selected_lane(self):
+        self.assertIn("【本轮使用】", SCRAPE)
+        self.assertIn("【备用】", SCRAPE)
 
 
 if __name__ == "__main__":

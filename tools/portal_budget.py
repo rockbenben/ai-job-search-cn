@@ -1399,7 +1399,11 @@ def main(argv=None) -> int:
         go = [r for r in rows if r[0]]
         print(f"这一轮该跑的通道（用户：{user}）：{len(go)}/{len(rows)} 条能跑")
         for ok, name, why in rows:
-            print(f"  {'✓' if ok else '✗'} {name:<16}{why}")
+            role = ""
+            if ok:
+                preferred = effective_lane(data, site_of(name), now)
+                role = "【本轮使用】" if lane_of(name) == preferred else "【备用】"
+            print(f"  {'✓' if ok else '✗'} {name:<16}{role}{why}")
         # **这句话是这条命令存在的理由。** 闸门按通道判、人按家想，
         # 两次整轮漏掉一条通道都是这么来的（2026-08-25、2026-08-30）。
         blocked_sites = {name.split("-")[0] for ok, name, _w in rows if not ok}

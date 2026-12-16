@@ -207,6 +207,38 @@ class TheToolBehaves(unittest.TestCase):
         self.assertTrue(round_progress(log(), self.read(), [rid])["rounds"][0]["searched"])
         self.assertEqual(log()[-1]["new"], 1)
 
+    def test_other_platform_cannot_write_into_this_round(self):
+        path = self.base / "seen_jobs.json"
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["query_log"] = [{"round_id": "r", "expected": ["BOSS"]}]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        before = path.read_bytes()
+        for args in (["--input", str(self.inp)], ["--outcome", "load_failed"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                ingest.main(["--user", "u", "--portal", "liepin-search", "--round-id", "r", "--apply", *args])
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_listing_fields_survive_but_cannot_supply_user_decisions(self):
+        observed = dict(recruiter="示例公司", recruiterSurname="张", recruiterTitle="经理",
+                        addressDetail="示例路", benefits=["年假"], employmentType="全职",
+                        isHeadhunter=False, salaryMonths=14)
+        row = self.rows[2]
+        row.pop("date")
+        row.update(observed, datePosted="2026-10-06T12:00:00", validThrough="2026-12-31T23:59:59+08:00",
+                   status="ranked", rank_score=100, evaluated=True, first_seen="2000-01-01")
+        self.rows[0]["date"] = "9999-99-99"
+        self.inp.write_text(json.dumps(self.rows), encoding="utf-8")
+        self.assertEqual(self.run_tool("--apply"), 0)
+        seen = self.read()
+        job = seen[_cli.job_key(row)]
+        self.assertEqual({key: job[key] for key in observed}, observed)
+        self.assertEqual((job["date"], job["deadline"]), ("2026-10-06", "2026-12-31"))
+        self.assertEqual((job["status"], job["first_seen"], job["found_by"]), ("new", "2026-10-20", "验收词"))
+        self.assertNotIn("rank_score", job)
+        self.assertNotIn("evaluated", job)
+        self.assertEqual(seen[_cli.job_key(HOT)]["date"], HOT["date"])
+        self.assertEqual(ingest.listing_date("2026-02-29"), "")
+
     def test_dry_run_is_the_default(self):
         before = (self.base / "seen_jobs.json").read_bytes()
         self.assertEqual(self.run_tool(), 0)
@@ -248,7 +280,7 @@ class TheToolBehaves(unittest.TestCase):
         """Step 4：见过的岗**只更新 date**。判词、分数一个都不许动。"""
         self.assertEqual(self.run_tool("--apply"), 0)
         v = self.read()[_cli.stable_id(HOT["url"], HOT["title"])]
-        self.assertEqual(v["date"], "2026-10-20")
+        self.assertEqual(v, dict(HOT, date="2026-10-20"))
         self.assertEqual(v["rank_verdict"], "值得投", "连判词一起被改了")
         self.assertEqual(v["status"], "ranked", "status 被改了")
 

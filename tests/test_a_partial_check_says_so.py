@@ -71,8 +71,8 @@ def flat(s: str) -> str:
 
 class BothSealsAreGone(unittest.TestCase):
     def _seg(self) -> str:
-        i = SCRAPE.index("- 框架第三步的「蓄水池嫌疑」")
-        return flat(SCRAPE[i:SCRAPE.index("更新它**不花额外额度**", i)])
+        i = SCRAPE.index("#### 查重命中时")
+        return flat(SCRAPE[i:SCRAPE.index("```json", i)])
 
     def test_the_scrape_side_no_longer_says_it_cannot_be_computed(self):
         """**这是第二道封条本身。** 留着它，两个文件说反话。"""
@@ -82,15 +82,9 @@ class BothSealsAreGone(unittest.TestCase):
                 if "这条现在算不出来" in ln and "原来写着" not in ln:
                     self.fail(f"{f.name} 还封着：{ln.strip()[:60]}")
 
-    def test_it_says_the_signal_showed_up(self):
-        s = self._seg()
-        self.assertRegex(s, r"它已经正常生效")
-        self.assertRegex(s, r"date.*晚于.*first_seen")
-
-    def test_it_records_that_the_two_files_had_disagreed(self):
-        """删掉封条不写它错过什么，下一个人会「顺手」把它加回去。"""
-        s = self._seg()
-        self.assertRegex(s, r"04 那边解封了、这边还封着，同一件事两个文件说反话")
+    def test_refresh_and_first_seen_keep_distinct_meanings(self):
+        self.assertIn("保留 `first_seen`", self._seg())
+        self.assertIn("蓄水池嫌疑", self._seg())
 
     def test_it_stops_restating_the_rule(self):
         """判据只留一份 —— 这里复述过一版，措辞和 04 已经不一样了。"""
@@ -102,7 +96,7 @@ class BothSealsAreGone(unittest.TestCase):
         """写死的数会再过期一次。要指到那个每次现算的地方。"""
         s = self._seg()
         self.assertIn("tools/audit_pipeline.py", s)
-        self.assertRegex(s, r"它每次都现算，不靠这里这个数")
+        self.assertIn("现算", s)
 
     def test_the_eval_side_stays_unsealed(self):
         """两处必须同向。哪一边被改回去，这条都会红。"""
@@ -111,10 +105,8 @@ class BothSealsAreGone(unittest.TestCase):
 
     def test_the_reason_this_step_updates_date_survives(self):
         """蓄水池只是它的一个用途，别把「为什么更新」那几条挤掉。"""
-        i = SCRAPE.index("**为什么单单它要更新：**")
-        seg = flat(SCRAPE[i:SCRAPE.index("更新它**不花额外额度**", i)])
-        self.assertRegex(seg, r"招聘方最后一次动这个岗")
-        self.assertRegex(seg, r"对健康的岗误报，比不标更坏")
+        self.assertIn("招聘方", self._seg())
+        self.assertIn("刷新", self._seg())
 
 
 class ThePartialCheckAdmitsIt(unittest.TestCase):

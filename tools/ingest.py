@@ -63,10 +63,7 @@
 
 ## 新岗写什么
 
-    {"url", "title", "company", "location", "salary", "salaryMonths",
-     "eduLevel", "workYears", "compIndustry", "compScale", "compStage",
-     "isHeadhunter", "recruiterTitle", "portal", "date", "first_seen",
-     "status": "new", "found_by"}
+平台字段见 CARRY。日期单独归一化，来源和轮次由查询参数或结果元数据提供。
 
 `status` 一律 `new`：入库不做判断，判断是 `prescreen.py`（预筛）和
 `/job-rank`（打分）的活。**这里下判断就是第二个真相。**
@@ -114,7 +111,18 @@ ATTEMPT_OUTCOMES = ("login_required", "captcha", "load_failed", "rate_limited")
 #: 不在这张表里的字段要么是抓取当次没有，要么是不该由本工具编。
 CARRY = ("url", "title", "company", "location", "salary", "salaryMonths",
          "eduLevel", "workYears", "compIndustry", "compScale", "compStage",
-         "isHeadhunter", "recruiterTitle")
+         "isHeadhunter", "recruiterTitle", "recruiter", "recruiterSurname",
+         "employmentType", "addressDetail", "benefits")
+
+
+def listing_date(value):
+    """平台可能返回 ISO 时间戳，缺失或无效时不上报日期。"""
+    if not isinstance(value, str):
+        return ""
+    try:
+        return _dt.date.fromisoformat(value.strip()[:10]).isoformat()
+    except ValueError:
+        return ""
 
 #: 「公司 + 岗位名」这一对怎么归一。两边都去空白、脱敏名照原样留着
 #: ——`is_anonymous_employer` 的 docstring 记着拿脱敏串当键的后果。
@@ -311,6 +319,8 @@ def main(argv=None) -> int:
     if args.round_id and header is None:
         ap.error("找不到这个轮次 ID，请使用 --start-round 返回的 ID")
     if args.outcome:
+        if PORTAL_ALIAS[args.portal] not in header["expected"]:
+            ap.error("该渠道不属于本轮登记的平台，请核对 --round-id 和 --portal")
         if not args.apply:
             print(_cli.DRY_RUN_NOTE)
             return 0
@@ -342,6 +352,8 @@ def main(argv=None) -> int:
             ap.error(f"请核对搜索结果与命令参数中的 {name}")
     if args.round_id and portal not in PORTAL_ALIAS:
         ap.error("--round-id 需要有效的 --portal 或含渠道的搜索结果")
+    if args.round_id and PORTAL_ALIAS[portal] not in header["expected"]:
+        ap.error("该渠道不属于本轮登记的平台，请核对 --round-id 和 --portal")
     if page is not None and (type(page) is not int or page < 1 or meta.get("page", page) != page):
         ap.error("请核对搜索结果与命令参数中的页码")
     retry_without_age = not rows and meta.get("droppedNoDate", 0) > 0
@@ -392,14 +404,14 @@ def main(argv=None) -> int:
         tally[kind] = tally.get(kind, 0) + 1
         url = str(row.get("url") or "")
         title = str(row.get("title") or "")
-        date = str(row.get("date") or "")[:10]
+        date = listing_date(row.get("date")) or listing_date(row.get("datePosted"))
         if kind == "seen":
             # 存档和现有职位可能共用旧键，更新日期前再核对职位身份。
             existing = seen.get(key)
             if (not existing or _cli.job_token(existing.get("url"), existing.get("title"))
                     != _cli.job_token(url, title)):
                 continue
-            if date > touched.get(key, str(existing.get("date") or "")[:10]):
+            if date > touched.get(key, listing_date(existing.get("date"))):
                 touched[key] = date
             continue
         if kind == "dup_in_batch":
@@ -425,6 +437,9 @@ def main(argv=None) -> int:
         entry["title"] = title
         entry.setdefault("company", str(row.get("company") or ""))
         entry["portal"] = portal or str(row.get("portal") or "")
+        deadline = listing_date(row.get("validThrough")) or listing_date(row.get("deadline"))
+        if deadline:
+            entry["deadline"] = deadline
         entry["date"] = date
         entry["first_seen"] = today
         entry["status"] = "new"

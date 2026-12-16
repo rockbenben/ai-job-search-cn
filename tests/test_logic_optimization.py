@@ -204,15 +204,81 @@ class LogicOptimizationTests(unittest.TestCase):
         report = auto_progress.round_progress(log, {}, ["a", "b"])
         self.assertFalse(report["stop_empty"])
         self.assertEqual(report["rounds"][-1]["incomplete"], ["猎聘"])
+        self.assertEqual(report["rounds"][-1]["retry"][0]["page"], 2)
         log.append(event("b", portal="liepin-browser", query="运营", page=2, outcome="ok", new=0))
         self.assertFalse(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
         log.append(event("a", portal="liepin-search", query="运营", page=1, outcome="ok", new=0))
         self.assertTrue(auto_progress.round_progress(log, {}, ["a", "b"])["stop_empty"])
         self.assertFalse(auto_progress.round_progress(log, {}, ["a", "a"])["stop_empty"])
 
+    def test_plan_combines_real_round_arguments_and_snapshot_without_writing(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp, patch.object(auto_progress, "ROOT", Path(tmp)):
+            store = Path(tmp) / "users/u/job_scraper"
+            dashboard = store / "dashboard"
+            dashboard.mkdir(parents=True)
+            document = dict(seen={}, query_log=[dict(round_id="r", expected=["猎聘"])])
+            path = store / "seen_jobs.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            data = dict(activeUser="u", jobs=[dict(id=k, verdict="值得投") for k in ("a", "b")])
+            (dashboard / "data.json").write_text(json.dumps(data), encoding="utf-8")
+            args = ["--user", "u", "--plan", "--target", "1", "--round-id", "r",
+                    "--materials", "--deferred-id", "a"]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(auto_progress.main(args), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["batch"], ["b"])
+            self.assertEqual(result["rounds_used"], 1)
+            self.assertEqual(result["search"]["rounds"][0]["incomplete"], ["猎聘"])
+            self.assertFalse(result["target_met"])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), document)
+
+    def test_plan_separates_candidate_count_from_delivery_and_replenishes(self):
+        search = auto_progress.round_progress([], {}, [])
+        jobs = [dict(id=str(i), verdict="值得投") for i in range(3)]
+        state = auto_progress.progress(jobs, 2)
+        step = auto_progress.next_step(state, search)
+        self.assertEqual(step["action"], "review_materials")
+        self.assertFalse(step["target_met"])
+        self.assertEqual(auto_progress.next_step(state, search, materials=True)["batch"], ["0", "1"])
+        self.assertEqual(auto_progress.next_step(state, search, rank_only=True)["action"], "finish")
+        jobs[0].update(evaluationSaved=True, materials={"greeting": "你好"})
+        state = auto_progress.progress(jobs, 2, deferred=["1"])
+        self.assertEqual(auto_progress.next_step(state, search, materials=True)["batch"], ["2"])
+        state = auto_progress.progress(jobs, 2, deferred=["1", "2"])
+        self.assertEqual(auto_progress.next_step(state, search, materials=True)["action"], "scrape")
+        step = auto_progress.next_step(state, search, materials=True, no_scrape=True)
+        self.assertEqual(step["action"], "finish")
+        self.assertFalse(step["target_met"])
+        jobs[2].update(evaluationSaved=True, materials={"greeting": "你好"})
+        step = auto_progress.next_step(auto_progress.progress(jobs, 2), search, materials=True)
+        self.assertEqual(step["action"], "finish")
+        self.assertTrue(step["target_met"])
+
+    def test_scope_and_round_limits_leave_materials_for_review(self):
+        state = auto_progress.progress([dict(id="job", verdict="值得投")])
+        ids = [str(i) for i in range(20)]
+        log = [dict(round_id=i, expected=["猎聘"]) for i in ids]
+        search = auto_progress.round_progress(log, {}, ids[:-1] + ["1"])
+        self.assertEqual(auto_progress.next_step(state, search)["action"], "scrape")
+        self.assertEqual(auto_progress.next_step(state, dict(search, stop_paging=True))["action"], "change_scope")
+        self.assertEqual(auto_progress.next_step(state, dict(search, missing=["x"]))["action"], "check_rounds")
+        search = auto_progress.round_progress(log, {}, ids)
+        self.assertEqual(auto_progress.next_step(state, search)["reason"], "round_limit")
+        self.assertEqual(auto_progress.next_step(state, search)["action"], "review_materials")
+        self.assertEqual(auto_progress.next_step(state, search, materials=True)["batch"], ["job"])
+        self.assertEqual(auto_progress.next_step(state, search, rank_only=True)["action"], "finish")
+
+    def test_page_ranges_cannot_overlap_skip_or_reverse(self):
+        for a, b, ok in [({1, 2}, {3, 4}, True), ({1}, {1}, False), ({1, 3}, {4}, False),
+                         ({2}, {1}, False), ({1}, {3}, False), ({None}, {1}, False)]:
+            self.assertEqual(auto_progress.consecutive_pages(a, b), ok)
+
     def test_paged_stop_only_counts_the_rounds_own_rated_jobs(self):
         log = [{"round_id": round_id, **fields} for round_id in ("a", "b") for fields in (
             {"expected": ["猎聘"]}, {"portal": "liepin-search", "query": "运营", "city": "北京", "outcome": "ok", "new": 1})]
+        log[1]["page"], log[3]["page"] = 2, 3
         seen = {"x": {"scrape_round_id": "a", "status": "ranked", "rank_verdict": "不建议"},
                 "y": {"scrape_round_id": "b", "status": "new"},
                 "older": {"status": "ranked", "rank_verdict": "值得投"}}
@@ -221,6 +287,10 @@ class LogicOptimizationTests(unittest.TestCase):
         self.assertFalse(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
         seen["y"]["rank_verdict"] = "不建议"
         self.assertTrue(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
+        for page in (2, 4, None):
+            log[3]["page"] = page
+            self.assertFalse(auto_progress.round_progress(log, seen, ["a", "b"])["stop_paging"])
+        log[3]["page"] = 3
         del seen["y"]
         report = auto_progress.round_progress(log, seen, ["a", "b"])
         self.assertFalse(report["stop_paging"])
