@@ -22,6 +22,10 @@ describe("decodeHtmlEntities", () => {
     expect(decodeHtmlEntities("&#33021;&#x529B;")).toBe("能力")
   })
 
+  test("补充平面字符完整解码，超出 Unicode 范围的实体不影响后文", () => {
+    expect(decodeHtmlEntities("&#128512;&#x110000;后文")).toBe("😀后文")
+  })
+
   test("nbsp 变成普通空格", () => {
     expect(decodeHtmlEntities("a&nbsp;b")).toBe("a b")
   })
@@ -316,6 +320,20 @@ describe("parseJobDetail", () => {
       '<body><dd data-selector="job-intro-content">正文正文正文</dd></body></html>'
     const detail = parseJobDetail(html, "1", "https://www.liepin.com/job/1.shtml")
     expect(detail.company).toBe("首个公司")
+  })
+
+  test("结构化标题优先于不同的网页标题，并还原转义引号", () => {
+    const data = JSON.stringify({ "@type": "JobPosting", title: '工程师 "平台组"' })
+    const html = '<title>【上海 兜底职位招聘】</title><script type="application/ld+json">' + data + '</script>'
+    expect(parseJobDetail(html, "1", jobUrl).title).toBe('工程师 "平台组"')
+  })
+
+  test("结构化数据缺标题时只回退标题，保留公司名", () => {
+    const html = '<title>【上海 兜底职位招聘】-兜底公司上海招聘信息-猎聘</title>' +
+      '<script type="application/ld+json">{"@type":"JobPosting","hiringOrganization":{"name":"示例公司"}}</script>'
+    const detail = parseJobDetail(html, "1", jobUrl)
+    expect(detail.title).toBe("兜底职位")
+    expect(detail.company).toBe("示例公司")
   })
 
   test("没有 JSON-LD 但有 <title> 标签时，标题回落到 <title> 解析", () => {
