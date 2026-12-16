@@ -1,31 +1,4 @@
-"""`05-cv-templates.md` 里的用法示例，必须真的能用当前模板编译出来。
-
-## 文档会悄悄落后于实现
-
-这份文件是 `/job-apply` **起草简历前必读**的那一份（`apply.md` 5b：「动手前先读取
-`05-cv-templates.md`：裁剪优先级、页预算、七段顺序都写在那里」）。它写错了，
-每一次定制简历都跟着错。
-
-实测抓到过一次，而且是**改实现没改文档**：
-
-    - **`·` 开头的行是普通文本**，不是 Typst 列表语法。这样写是刻意的：
-      中文简历的项目符号用 `·` 比 `-` 更常见，且避免 Typst 列表的默认缩进。
-
-模板早就改成了原生列表 —— `set list(marker: text(fill: 淡)[·])`，`entry` 内部
-是 `list(..要点)`。**看起来是 `·`，写的时候是 `-`。** 文档教的是相反的写法。
-
-差别在**续行**（实测两种写法各编译一次比对过）：原生列表的第二行悬挂缩进、
-对齐在正文下方；手写「`· 文字`」的第二行顶格，和 `·` 对齐——一条要点只要超过
-一行，扫读时就会被当成新的一条。而简历上超过一行的要点是常态。
-
-## 判据
-
-把文档里那段 ```typst 示例原样抽出来，配上当前的 `resume/template.typ` 编译一次。
-**这条不是在检查措辞，是在检查文档还成不成立**——签名改了、导出的函数改了、
-参数名改了，示例当场编译失败。
-
-没装 typst 就跳过（本仓库对它是软依赖，见 `AGENTS.md` 能力对照表）。
-"""
+"""编译共享模板的唯一示例，并检查参考文档没有教过期列表写法。"""
 
 import re
 import shutil
@@ -44,17 +17,16 @@ def typst_available() -> bool:
 
 
 def doc_example() -> str:
-    m = re.search(r"```typst\n(.*?)```", DOC.read_text(encoding="utf-8"), re.S)
-    return m.group(1) if m else ""
+    return (ROOT / "resume/example.typ").read_text(encoding="utf-8")
 
 
 class TheDocumentedUsageStillWorks(unittest.TestCase):
 
-    def test_there_is_an_example(self):
-        """控制用例：文档里真有那段示例，否则下面那条是空跑。"""
-        ex = doc_example()
-        self.assertIn("resume.with", ex,
-                      "05-cv-templates.md 里找不到 ```typst 用法示例了")
+    def test_example_uses_template(self):
+        example = doc_example()
+        self.assertIn('#import "template.typ"', example)
+        self.assertIn("resume.with", example)
+        self.assertIn("#entry(", example)
 
     def test_the_template_exists(self):
         self.assertTrue(TEMPLATE.is_file(), f"{TEMPLATE} 不在")
@@ -71,10 +43,7 @@ class TheDocumentedUsageStillWorks(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             self.assertEqual(
                 r.returncode, 0,
-                "05-cv-templates.md 的用法示例编译不过当前的 resume/template.typ：\n"
-                + (r.stderr or "")[:1200]
-                + "\n\n这份文件是 /job-apply 起草简历前必读的那一份——它对不上实现，"
-                "\n每一次定制简历都跟着错。")
+                "共享示例无法使用当前简历模板编译：" + (r.stderr or "")[:1200])
             self.assertTrue((dd / "out.pdf").is_file(), "编译报成功却没有产出 PDF")
 
     def test_the_doc_does_not_teach_the_old_bullet_syntax(self):

@@ -98,18 +98,11 @@ class TheDatedRecordsStayButDeferToo(unittest.TestCase):
     def test_the_record_is_kept(self):
         self.assertIn("命中时必须写清是哪一条排除", self._seg())
 
-    def test_it_now_says_the_record_is_not_the_present(self):
-        s = self._seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-
-    def test_it_points_at_the_same_live_check(self):
-        """两处指同一个地方 —— 各指各的就又是两份。"""
-        s = self._seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-        self.assertRegex(s, r"哪一条排除最贵")
-
-    def test_it_tells_the_reader_not_to_quote_this_one(self):
-        self.assertIn("tools/audit_pipeline.py", self._seg())
+    def test_counts_follow_the_current_sample(self):
+        from tests.test_reference_behavior import _cli
+        for n in (0, 1, 4):
+            counts, blank, orphan = _cli.exclusion_tally(["跨城搬迁"], ["跨城搬迁"] * n)
+            self.assertEqual((counts["跨城搬迁"], blank, orphan), (n, 0, 0))
 
 
 class TheLiveCheckReallyGivesBoth(unittest.TestCase):

@@ -272,11 +272,12 @@ class TheRuleItServesIsStillWritten(unittest.TestCase):
         self.assertRegex(
             flat(EVAL), r"命中时必须写清是哪一条排除，不能只写「明确排除」四个字")
 
-    def test_the_rule_still_gives_this_reason(self):
-        self.assertRegex(flat(EVAL), r"他得先知道\*\*每条各挡掉了多少个岗\*\*")
-
-    def test_the_rule_still_says_it_is_the_only_adjustable_one(self):
-        self.assertRegex(flat(EVAL), r"它是七道里唯一他能改的")
+    def test_most_frequent_rule_changes_with_the_jobs(self):
+        from tests.test_reference_behavior import _cli
+        rules = ["长期出差", "薪资过低"]
+        for selected in rules:
+            counts, _, _ = _cli.exclusion_tally(rules, rules + [selected])
+            self.assertEqual(counts.most_common(1), [(selected, 2)])
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

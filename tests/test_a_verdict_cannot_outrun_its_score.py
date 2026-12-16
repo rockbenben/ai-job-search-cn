@@ -132,15 +132,12 @@ class TheTwoTablesMatchTheFramework(unittest.TestCase):
         self.assertEqual(ap._VERDICT_CEILINGS,
                          ((80, "强匹配"), (60, "值得投"), (40, "可以考虑")))
 
-    def test_the_framework_still_says_80_60_40(self):
-        """04 把第二版的 70/50/30 判成过拟合并改成了 80/60/40。
-        哪天它再改一次，这里必须跟着改 —— 所以钉住那句话还在。"""
-        self.assertIn("改成 80/60/40 之后", FRAMEWORK)
-
-    def test_the_ceiling_exists_because_money_can_carry_a_bad_match(self):
-        """天花板的理由不是「更严一点」，是薪资 25% 能把技能 28 抬过 60。"""
-        self.assertTrue(re.search(r"只要钱给够，\s*技能再差总分也能爬到 60", FRAMEWORK),
-                        "04 里那句话没了 —— 天花板就成了没来由的额外收紧")
+    def test_high_pay_cannot_override_low_skill(self):
+        from tests.test_reference_behavior import scoring
+        for skill, cap in [(39, "不建议"), (40, "可以考虑"), (59, "可以考虑"),
+                           (60, "值得投"), (79, "值得投"), (80, "强匹配")]:
+            with self.subTest(skill=skill):
+                self.assertEqual(scoring.verdict_of(100, skill), cap)
 
 
 class ItIsRegistered(unittest.TestCase):

@@ -79,23 +79,11 @@ class TheSpecNowAsksForIt(unittest.TestCase):
         i = EVAL.index("## 职位评估：[公司] - [岗位]")
         self.assertIn("- 评估日期：YYYY-MM-DD", EVAL[i:i + 300])
 
-    def test_it_says_why_the_line_matters(self):
-        i = EVAL.index("「评估日期」那一行不是装饰")
-        seg = flat(EVAL[i:i + 1200])
-        self.assertRegex(seg, r"所有按批次看趋势的分析唯一的依据")
-        self.assertRegex(seg, r"全库累计数")
-        self.assertRegex(seg, r"只会随产量涨")
-
-    def test_it_records_the_incident(self):
-        i = EVAL.index("「评估日期」那一行不是装饰")
-        seg = flat(EVAL[i:i + 1200])
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"两份是当天照这份格式写的")
-
-    def test_it_warns_against_leaning_on_the_parser(self):
-        i = EVAL.index("「评估日期」那一行不是装饰")
-        seg = flat(EVAL[i:i + 1200])
-        self.assertRegex(seg, r"靠解析器兜底就等于把格式交给下一个人各写各的")
+    def test_date_round_trip_from_template(self):
+        from tests.test_reference_behavior import audit
+        day = "2030-03-12"
+        text = EVAL.replace("YYYY-MM-DD", day)
+        self.assertEqual(audit._eval_date(text), day)
 
 
 class TheBatchNoteSaysTheRightThing(unittest.TestCase):

@@ -173,41 +173,15 @@ class TheTwoChecksDoNotOverlap(unittest.TestCase):
         self.assertRegex(seg, r"那边 103 份、这边 104 份")
 
 
-class TheRuleIsAtTheWritersElbow(unittest.TestCase):
-    """规则贴在写手眼前才算数 —— 这是 04 自己记过的一课。"""
-
-    def _seg(self) -> str:
-        i = EVAL.index("## 输出格式")
-        return flat(EVAL[i:EVAL.index("```", i)])
-
-    def test_the_output_format_says_it_is_user_facing(self):
-        self.assertRegex(self._seg(),
-                         r"\*\*这份文件是给用户看的，不是内部记录。\*\*")
-
-    def test_it_carries_the_replacement_table(self):
-        seg = self._seg()
-        for pair in ("判词", "四维", "硬门 / 硬门 FAIL"):
-            with self.subTest(pair=pair):
-                self.assertIn(pair, seg)
-
-    def test_it_points_out_the_irony(self):
-        """正解就是同一份模板里那两节的名字 —— 不点破，下一个人还会犯。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"它们的正解\*\*就是这份模板里那两节的名字\*\*")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"191 份命中（71%）")
-
-    def test_it_excuses_ordinary_chinese(self):
-        self.assertRegex(self._seg(), r"「硬门槛」这种日常说法\*\*不算\*\*")
-
-    def test_it_says_the_panel_layer_is_not_enough(self):
-        self.assertRegex(self._seg(), r"\*\*但那只救得了面板\*\*")
-
-    def test_it_names_the_check(self):
-        self.assertIn("话术与深评正文里有框架词", self._seg())
+class ReadableAlternatives(unittest.TestCase):
+    def test_user_facing_equivalents_pass_in_both_channels(self):
+        for file in ("evaluation.md", "outreach.md"):
+            for internal, label in (("硬门", "硬性条件"), ("四维", "评分明细"), ("判词", "结论")):
+                with self.subTest(file=file, internal=internal):
+                    section = "## 打招呼开场白" if file == "outreach.md" else "## 结论"
+                    text = f"# 示例\n\n{section}\n\n请查看"
+                    self.assertTrue(titles({file: text + internal}))
+                    self.assertFalse(titles({file: text + label}))
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

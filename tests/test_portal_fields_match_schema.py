@@ -102,12 +102,12 @@ class ExtractionListCoversTheSchema(unittest.TestCase):
         unknown = sorted(f for f in named & set(SCORING_FIELDS) if f not in schema)
         self.assertFalse(unknown, f"这些字段名 schema 里没有，两边对不上：{unknown}")
 
-    def test_the_loss_is_documented_so_the_list_is_not_shortened_again(self):
-        """光补清单不够——要写清为什么，否则下次精简文档时又会被删回去。"""
-        sec = extraction_section()
-        self.assertRegex(
-            sec, r"0/55|全是 0",
-            "要留下实测数字，说明清单短了会丢多少数据")
+    def test_optional_fields_have_a_storage_destination(self):
+        from tests import test_reference_behavior
+        import jd_store
+        for key in ("salaryMonths", "compScale", "compIndustry", "employmentType"):
+            self.assertIn(key, jd_store.MERGE_FIELDS)
+        self.assertEqual(jd_store.MERGE_RENAME["validThrough"], "deadline")
 
     def test_scrape_md_no_longer_claims_cdp_had_the_fields(self):
         """那句错误论断本身是这次事故的成因，不能留在文档里。"""

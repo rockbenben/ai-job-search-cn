@@ -247,21 +247,13 @@ class TheSpecSaysIt(unittest.TestCase):
         seg = flat(TPL[i:i + 1800])
         self.assertIn("它证明的是**转过岗**".replace("**", ""), seg.replace("**", ""))
 
-    def test_it_records_the_overturned_judge(self):
-        i = TPL.index("### 「个人优势」第一条")
-        seg = flat(TPL[i:i + 2200])
-        self.assertIn("第一条里要有数字", seg)
-        self.assertIn("指不指得到一件能被点开的东西", seg)
-
-    def test_it_names_the_mechanical_check(self):
-        i = TPL.index("### 「个人优势」第一条")
-        seg = TPL[i:i + 2200]
-        self.assertIn("check_the_lead_advantage_points_at_something", seg)
-
-    def test_it_says_names_are_not_hardcoded(self):
-        i = TPL.index("### 「个人优势」第一条")
-        seg = flat(TPL[i:i + 2200])
-        self.assertIn("不硬编码", seg)
+    def test_same_line_needs_a_matching_project(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            check = TheJudgeIsAboutEvidenceNotDigits()._run
+            statement = "开发了 Some Open Toolkit"
+            self.assertFalse(check(pathlib.Path(d), statement, "Some Open Toolkit"))
+            self.assertTrue(check(pathlib.Path(d), statement, "另一个项目"))
 
     def test_it_does_not_claim_to_judge_ordering(self):
         """排序按什么排是判断不是机械题 —— 这一条别越界。"""

@@ -233,41 +233,17 @@ class ItCatchesEachKindOnConstructedInput(unittest.TestCase):
         self.assertEqual(self._titles({"甲_岗": t}), [])
 
 
-class TheSpecMatchesWhatIsActuallyProduced(unittest.TestCase):
-    def _seg(self) -> str:
-        i = TPL.index("一条规格")
-        return flat(TPL[i:i + 2600])
-
-    def test_it_admits_the_old_shape_was_never_followed(self):
-        self.assertRegex(self._seg(), r"只钉内容，不钉行数")
-
-    def test_it_says_to_suspect_the_spec_first(self):
-        """规格不被遵守时，先怀疑规格。"""
-        self.assertRegex(self._seg(), r"一条规格.*不被遵守，先怀疑规格")
-
-    def test_it_says_the_merged_line_is_better(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*执行者做的那件事更好\*\*")
-        self.assertRegex(seg, r"拆成两行只是把同一件事说两遍")
-
-    def test_it_now_pins_content_not_line_count(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*所以这里只钉内容，不钉行数\*\*")
-        self.assertRegex(seg, r"从此是示例，不是唯一合法形状")
-
-    def test_the_four_required_things_are_listed(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"有没有对话方，以及是猎头还是 HR 直招")
-        self.assertRegex(seg, r"这一档是什么")
-        self.assertRegex(seg, r"链接与日期")
-        self.assertRegex(seg, r"不许出现内部词")
-
-    def test_it_names_the_check_that_watches_it(self):
-        self.assertIn("话术：抬头没说清在跟谁说话", self._seg())
-
-    def test_it_carries_the_anonymous_employer_argument(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"针对隐去公司名的猎头代招岗")
+class TheHeaderIsRepairable(unittest.TestCase):
+    def test_missing_role_is_filled_once_and_date_is_preserved(self):
+        import outreach_header
+        for flag, role in ((True, "猎头"), (False, "直招")):
+            entry = {"isHeadhunter": flag, "url": "https://example.org/1"}
+            text = "- 渠道判定：**有对话方 · 聊天框**\n- 生成日期：2030-05-01\n- 评分：72"
+            fixed, notes = outreach_header.fix_header(text, entry)
+            self.assertTrue(notes)
+            self.assertIn(role, fixed)
+            self.assertIn("2030-05-01", fixed)
+            self.assertEqual(outreach_header.fix_header(fixed, entry), (fixed, []))
 
     def test_the_skeleton_no_longer_lists_the_dead_field(self):
         i = TPL.index("# <公司> - <岗位> 投递话术")

@@ -149,10 +149,11 @@ class TheRuleDateIsPinnedToItsSource(unittest.TestCase):
     def test_the_constant_exists(self):
         self.assertTrue(re.fullmatch(r"\d{4}-\d{2}-\d{2}", AP._ASK_RULE_SINCE))
 
-    def test_it_matches_what_the_document_says(self):
-        """常量和正本各写各的，两边就会飘。04 自己写着这一节哪天进的输出格式。"""
-        self.assertIn(f"这一节是 {AP._ASK_RULE_SINCE} 补进输出格式的", EVAL_DOC,
-                      "04 里那句话和 _ASK_RULE_SINCE 对不上了")
+    def test_small_sample_does_not_override_a_full_batch(self):
+        from tests.test_reference_behavior import audit
+        rows = [("2030-04-03", True), ("2030-04-02", False), ("2030-04-02", True)]
+        self.assertIn("2030-04-02", audit.batch_note(rows, min_size=2))
+        self.assertFalse(audit.batch_note(rows, min_size=3))
 
 
 class TheEvalDateComesFromTheFileNotTheFilesystem(unittest.TestCase):

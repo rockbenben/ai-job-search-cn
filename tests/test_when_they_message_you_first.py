@@ -105,16 +105,12 @@ class TheReplyVariantExists(unittest.TestCase):
     def test_the_salutation_still_stays(self):
         self.assertIn("「您好，」", self._seg())
 
-    def test_it_bans_the_double_mistake(self):
-        seg = flat(self._seg())
-        self.assertRegex(seg, r"「看到这个岗」这类话在这里是双重错误")
-        self.assertRegex(seg, r"\*\*那是他发给你的\*\*")
-
-    def test_it_bans_the_thank_you_opener(self):
-        """「谢谢关注」占的是匹配点的位置 —— 这是回信版最容易长出来的东西。"""
-        seg = flat(self._seg())
-        self.assertRegex(seg, r"别把它写成感谢信")
-        self.assertRegex(seg, r"「谢谢关注」")
+    def test_reply_context_changes_the_padding_check(self):
+        check = TheCheckOnlyFiresOnTheMarkedOnes()
+        for start in ("看到这个岗", "谢谢关注"):
+            text = f"您好，{start}。我负责过交付。"
+            self.assertIn(check.TITLE, check._run(check.IN, text))
+            self.assertNotIn(check.TITLE, check._run(check.OUT, text))
 
     def test_the_pay_rule_still_holds_even_when_asked(self):
         """对面先问了薪资，也不在这 200 字里报 —— 那两个数留到第二轮。"""
@@ -139,30 +135,14 @@ class TheEntryPointIsNamed(unittest.TestCase):
         self.assertIn("抓不到时请用户改为粘贴全文", APPLY)
 
 
-class TheHeaderRecordsWhichVariantItIs(unittest.TestCase):
-    """抬头不记这一笔，打开文件的人分不清是照回信版写的、还是把规则写漏了。
-
-    **默认不写。** 自己找到再发过去的是常态，全部要求标一遍等于凭空造出
-    两百多条待办（实测活动用户 2026-08-24：236 份产出里 0 份是对方先来的）。
-    标记的价值全在稀有。
-    """
-
-    def _seg(self) -> str:
-        i = TPL.index("有没有对话方，以及是猎头还是 HR 直招")
-        return flat(TPL[i:i + 900])
-
-    def test_the_spec_asks_for_the_marker(self):
-        self.assertRegex(
-            self._seg(),
-            r"\*\*对方先来找你的，在这一行末尾加一句「他先开口」\*\*")
-
-    def test_it_says_the_marker_is_opt_in(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*默认不写。\*\*")
-        self.assertRegex(seg, r"标记的价值全在稀有")
-
-    def test_it_says_why_the_header_must_carry_it(self):
-        self.assertRegex(self._seg(), r"分不清这一份是照回信版写的，还是把规则写漏了")
+class ReplyMarker(unittest.TestCase):
+    def test_header_repair_preserves_the_direction(self):
+        from tests import test_reference_behavior
+        import outreach_header
+        for marker in ("", " · 他先开口"):
+            head = "- 渠道判定：有对话方 · 聊天框" + marker
+            fixed, _ = outreach_header.fix_header(head, {"isHeadhunter": True})
+            self.assertEqual("他先开口" in fixed, bool(marker))
 
 
 class TheCheckOnlyFiresOnTheMarkedOnes(unittest.TestCase):

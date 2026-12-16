@@ -35,31 +35,14 @@ def _stage_map() -> str:
 
 
 class TheStageMapSaysItIsNotIndexedByOrdinal(unittest.TestCase):
-    def test_the_note_exists(self):
-        self.assertIn("「二面」不是这张表里的一行", _stage_map(),
-                      "阶段地图没说清它不按序数索引")
-
-    def test_it_says_there_is_no_fixed_mapping(self):
-        """给一张假的映射表（一面=HR 初面…）比不给更坏。"""
-        self.assertRegex(_stage_map(), r"没有固定映射")
-
-    def test_it_gives_the_resolving_question(self):
-        """光说「别猜」是把人留在原地。要给出问哪一句。"""
-        seg = _stage_map()
-        self.assertRegex(seg, r"这一关是谁面你")
-        self.assertRegex(seg, r"面试官的身份决定这一关问什么")
-
-    def test_it_says_what_to_do_when_nobody_answers(self):
-        """问不出来时要有一条路，而且要标明那是推断。"""
-        seg = _stage_map()
-        self.assertRegex(seg, r"按\*\*上一关是谁\*\*往下推一格|往下推一格")
-        self.assertRegex(seg, r"那是推断，不是事实|让他自己核一眼")
-
-    def test_the_ordinal_is_still_used_for_numbering(self):
-        """**别把序数一起否掉** —— 文件名和模拟面轮次都按它编号。"""
-        seg = _stage_map()
-        self.assertRegex(seg, r"记序数，判性质")
-        self.assertIn("interview_prep_", seg, "没说清序数还用在哪儿")
+    def test_reject_ordinals_but_keep_the_interviewer_role(self):
+        from tests import test_reference_behavior
+        import interview
+        data = dict(scene="电话", qa=[dict(q="问题", a="回答", feedback="补充")])
+        for stage in ("第2轮", "第二关", "二面", "3面"):
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                interview.render_round(dict(data, stage=stage))
+        self.assertEqual(interview.render_round(dict(data, stage="主管面"))[0], "主管面")
 
     def test_the_merged_rounds_caveat_survives(self):
         """「可能合并或跳过其中几关」是这条规矩的前提，不许被挤掉。"""

@@ -70,10 +70,11 @@ class TheTemplateSaysWhichSectionGetsWhat(unittest.TestCase):
         seg = _section("### 职位真伪信号")
         self.assertRegex(seg, r"\*\*正面\*\*|正面信号也写")
 
-    def test_it_carries_the_measured_cost(self):
-        seg = _section("### 职位真伪信号")
-        self.assertRegex(seg, r"86 份")
-        self.assertRegex(seg, r"不是漏写，是这份模板要了同一件事两遍")
+    def test_legacy_and_current_signals_are_not_double_counted(self):
+        from tests.test_reference_behavior import audit
+        for heading in ("职位真伪信号", "待核实的信息"):
+            self.assertNotIn("职位真伪信号", audit.missing_sections("### " + heading))
+        self.assertIn("职位真伪信号", audit.missing_sections("### 建议"))
 
 
 class TheAdviceSectionIsNotTheVerdictAgain(unittest.TestCase):
@@ -91,9 +92,11 @@ class TheAdviceSectionIsNotTheVerdictAgain(unittest.TestCase):
         self.assertIn("要给的是**条件**", seg, "只禁不给，写手只能留白")
         self.assertIn("同上", seg, "没说条件已在结论里时怎么办")
 
-    def test_it_keeps_the_measured_cost(self):
-        seg = _section("### 建议")
-        self.assertRegex(seg, r"89 份（50%）|50%")
+    def test_suggestion_does_not_count_as_a_question(self):
+        from tests.test_reference_behavior import web
+        text = "### 建议\n- 是否支持异地？"
+        self.assertEqual(web.parse_ask_before(text), [])
+        self.assertEqual(web.parse_ask_before(text.replace("建议", "投前必问")), ["是否支持异地？"])
 
     def test_the_placeholder_no_longer_leads_with_the_verb(self):
         """占位符原来写着「投 / 不投 / 有条件地投」—— 写手照抄，

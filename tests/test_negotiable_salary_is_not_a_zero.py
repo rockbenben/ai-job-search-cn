@@ -199,60 +199,21 @@ class TheAuditChecksIt(unittest.TestCase):
         self.assertNotIn("面议\"", body, "又在这里枚举写法了")
 
 
-class TheInventedMiddlePathIsNamed(unittest.TestCase):
-    """规则正着说「不打分」不够 —— 执行者发明了第三条听起来很合规的路。"""
+class MissingPayBehavior(unittest.TestCase):
+    def test_neutral_value_distorts_both_high_and_low_scores(self):
+        import scoring
+        for value in (0, 20, 85, 100):
+            dims = dict.fromkeys(scoring.DIM_WEIGHTS, value)
+            dims["薪资与职级"] = None
+            self.assertEqual(scoring.composite(dims), value)
+            dims["薪资与职级"] = 50
+            self.assertNotEqual(scoring.composite(dims), value)
 
-    def _seg(self) -> str:
-        i = EVAL.index("「折算一个中性值」不算「不打分」")
-        return EVAL[i:EVAL.index("## ", i)]
-
-    def test_the_wrong_form_is_named(self):
-        self.assertIn("「折算一个中性值」不算「不打分」——那是第三条路，别走。",
-                      EVAL, "框架仍然只正着说「不打分」")
-
-    def test_it_says_the_phrase_is_invented(self):
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"在本框架和所有工作流里查无出处")
-        self.assertRegex(seg, r"听起来很像在守规矩")
-
-    def test_the_phrase_really_is_absent_elsewhere(self):
-        """这条断言是上面那句的事实基础 —— 哪天真写进别处，这一段要重写。"""
-        for f in sorted((ROOT / "workflows").rglob("*.md")):
-            with self.subTest(f=f.name):
-                body = f.read_text(encoding="utf-8")
-                if f.name == "04-job-evaluation.md":
-                    body = body.replace(self._seg(), "")
-                self.assertNotIn("折算中性值", body)
-
-    def test_it_explains_why_neutral_is_not_neutral(self):
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"仍然占 25% 权重，会把总分\*\*往它自己身上拉\*\*")
-        self.assertRegex(seg, r"只有碰巧等于其余三项时它才无害")
-
-    def test_it_carries_the_recomputed_costs(self):
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"38 → 50（\+13")
-        self.assertRegex(seg, r"64 → 70（\+6）")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_gives_the_right_output_shape(self):
-        """只说「别那样」不够，要说清那一格该写什么。"""
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"薪资那一格写「信息缺失」，不写数字")
-
-    def test_it_points_at_the_checker(self):
-        self.assertIn("「薪资：面议不该打分」", self._seg())
-
-    def test_it_carves_out_the_empty_case(self):
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"`salary` 为空是另一回事")
-        self.assertRegex(seg, r"只有平台\*\*明写\*\*「面议 / 另议 / 详谈」时")
-
-    def test_the_carve_out_gives_its_evidence(self):
-        """例外不给实例就会被当成含糊其辞删掉 —— 那一个岗是这条例外的全部依据。"""
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"深评读过 JD 正文")
-        self.assertRegex(seg, r"评估里明写着「25-35k·15薪」")
+    def test_unpriced_listings_stay_unpriced(self):
+        import scoring
+        for pay in ("面议", "", None):
+            with self.subTest(pay=pay):
+                self.assertIsNone(scoring.pay_dim({"salary": pay}, 20, (30, 40)))
 
 
 class TheFrameworkRuleItEnforcesIsIntact(unittest.TestCase):

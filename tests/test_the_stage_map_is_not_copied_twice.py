@@ -90,10 +90,12 @@ class TheOriginalStillHasAllTenStages(unittest.TestCase):
         self.assertTrue(any("笔试" in r for r in rows))
         self.assertTrue(any("演练" in r for r in rows))
 
-    def test_the_ordinal_warning_is_still_there(self):
-        """3.1 现在直接指着它。它没了，那句「别从序数推」就落空了。"""
-        self.assertIn("「二面」不是这张表里的一行", REF)
-        self.assertRegex(flat(REF), r"这一关是谁面你？")
+    def test_interview_type_is_preserved_in_feedback(self):
+        from tests import test_reference_behavior
+        import interview
+        for stage in ("业务面", "HR 面"):
+            data = dict(stage=stage, scene="视频", qa=[dict(q="问题", a="回答", feedback="建议")])
+            self.assertEqual(interview.render_round(data)[0], stage)
 
 
 class TheWorkflowNoLongerKeepsACopy(unittest.TestCase):

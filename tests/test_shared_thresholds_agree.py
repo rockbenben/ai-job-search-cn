@@ -329,16 +329,13 @@ class TheDocAndTheScorerAgree(unittest.TestCase):
                         f"{name} 写的「{dim} {int(w * 100)}」和 "
                         f"scoring.DIM_WEIGHTS 对不上")
 
-    def test_the_weights_match(self):
-        m = re.search(r"默认权重是\*\*([^*]+)\*\*", self.FRAMEWORK)
-        self.assertIsNotNone(m, "04 里找不到那句「默认权重是…」")
-        doc = {}
-        for part in m.group(1).split("/"):
-            name, _sp, num = part.strip().rpartition(" ")
-            doc[name.strip()] = int(num) / 100
-        self.assertEqual(doc, sc.DIM_WEIGHTS,
-                         "04 的默认权重和 scoring.DIM_WEIGHTS 对不上")
-        self.assertAlmostEqual(sum(doc.values()), 1.0, msg="04 的权重加起来不是 1")
+    def test_weights_match_observed_basis_scores(self):
+        for key, weight in sc.DIM_WEIGHTS.items():
+            dims = dict.fromkeys(sc.DIM_WEIGHTS, 0)
+            dims[key] = 100
+            self.assertEqual(sc.composite(dims), round(100 * weight))
+        self.assertEqual(_weights(self.FRAMEWORK),
+                         tuple(round(100 * v) for v in sc.DIM_WEIGHTS.values()))
 
     def test_the_greeting_limit_matches(self):
         """开场白字数上限：`06` 里那个数要等于 `_cli.GREETING_MAX`。

@@ -68,27 +68,18 @@ class TheGateNameColumnIsGoverned(unittest.TestCase):
         self.assertLess(EVAL.index("门名也只许用下表这七个"),
                         EVAL.index("| 门槛 | FAIL 的判据 | 注意 |"))
 
-    def test_it_says_what_goes_wrong(self):
-        """「不许自造」不给后果，就会被当成措辞洁癖。"""
-        seg = " ".join(rule().split())
-        self.assertRegex(seg, r"`_cli\.gate_of\(\)` 认不出就返回空串")
-        self.assertRegex(seg, r"同时隐形")
+    def test_unknown_gate_cannot_be_submitted(self):
+        from tests.test_reference_behavior import _cli, validation
+        for field in ("行业背景", "技术栈", "通勤距离"):
+            self.assertFalse(_cli.gate_of(field))
+            row = {"status": "ranked", "rank_score": 65, "rank_breakdown":{"硬性条件":{field:"PASS"}}}
+            self.assertTrue(validation.rank_errors(row))
 
-    def test_it_carries_the_measured_number(self):
-        seg = " ".join(rule().split())
-        self.assertIn("七道之外的名字", seg)
-
-    def test_it_gives_both_landing_rules(self):
-        """两类去处不同：一类归明确排除，一类根本不是门。少一类就白写。"""
-        seg = " ".join(rule().split())
-        self.assertRegex(seg, r"归 \*\*「候选人明确排除」\*\*")
-        self.assertRegex(seg, r"本来就是第 1 维要打的分")
-
-    def test_the_parenthesis_is_required(self):
-        """光写「明确排除」四个字，那一档就还是个黑盒。"""
-        seg = " ".join(rule().split())
-        self.assertIn("括号是必须的", seg)
-        self.assertIn("只写了「明确排除」四个字", seg)
+    def test_parentheses_distinguish_the_reason(self):
+        from tests.test_reference_behavior import _cli
+        for left, right in ("()", "（）"):
+            verdict = f"硬门 FAIL (候选人明确排除{left}跨城{right})"
+            self.assertEqual(_cli.exclusion_reason(verdict), "跨城")
 
     def test_it_leans_on_the_veto_criterion(self):
         """「技术栈不该当门」不是口味问题，它违反本文档自己的判据。"""
@@ -101,11 +92,11 @@ class TheGateNameColumnIsGoverned(unittest.TestCase):
         self.assertIn("执业资格/证照/职称", seg)
         self.assertRegex(seg, r"必须持有 / 无 X 不予考虑")
 
-    def test_it_names_both_places_to_change(self):
-        """只改一处正是这 19 个岗现在的样子。"""
-        seg = " ".join(rule().split())
-        self.assertIn("`tools/_cli.py` 的 `GATES`", seg)
-        self.assertRegex(seg, r"只改一处的后果")
+    def test_each_gate_round_trips(self):
+        from tests.test_reference_behavior import _cli
+        self.assertEqual(len(_cli.GATES), 7)
+        for gate in _cli.GATES:
+            self.assertEqual(_cli.gate_of(gate), gate)
 
     def test_the_sibling_rule_it_pairs_with_survives(self):
         """它是「判定格那一节」的姊妹条。那一节没了，这条就没有参照。"""
@@ -121,16 +112,10 @@ class TheLocationSectionNoLongerContradicts(unittest.TestCase):
         i = EVAL.index("#### 4.1 地点 —— 是 Pass/Fail 的门")
         return EVAL[i:EVAL.index("#### 4.2", i)]
 
-    def test_it_says_there_is_no_gate_called_location(self):
-        self.assertIn("硬门表里没有一道叫「地点」的门", self._s41())
-
-    def test_it_names_the_row_the_verdict_lands_in(self):
-        self.assertIn("`候选人明确排除（跨城搬迁）`", self._s41())
-
-    def test_it_separates_judging_from_naming(self):
-        """这才是原来缺的那一句 —— 4.1 说的是怎么判，不是行叫什么名。"""
-        self.assertRegex(" ".join(self._s41().split()),
-                         r"这一节说的是\*\*怎么判\*\*")
+    def test_relocation_uses_the_user_exclusion_gate(self):
+        from tests.test_reference_behavior import _cli
+        self.assertFalse(_cli.gate_of("地点"))
+        self.assertEqual(_cli.gate_of("候选人明确排除（跨城搬迁）"), "候选人明确排除")
 
     def test_the_three_outcomes_survive(self):
         """搬迁 FAIL / 远程 PASS / 出差外派 FLAG —— 判定本身一条都不能少。"""

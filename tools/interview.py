@@ -79,7 +79,10 @@ def save_prep(base, folder, number, text):
 
 def render_round(data):
     stage = field(data["stage"], line=True)
-    if re.search(r"[·•]|第\s*[\d一二三四五六七八九十]+\s*[轮关]", stage) or followups.parse_date(stage):
+    ordinal = r"[\d一二三四五六七八九十]+"
+    if (re.search(rf"[·•]|第\s*{ordinal}\s*[轮关]", stage)
+            or re.fullmatch(rf"第?\s*{ordinal}\s*面", stage)
+            or followups.parse_date(stage)):
         raise ValueError("阶段不能包含轮次或分隔符")
     scene = field(data["scene"], line=True)
     if not isinstance(data["qa"], list) or not data["qa"]:

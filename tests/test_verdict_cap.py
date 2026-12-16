@@ -52,10 +52,9 @@ class TheRuleIsDocumented(unittest.TestCase):
         self.assertRegex(t, r"40-59", "缺少「40-59 → 最高可以考虑」")
         self.assertRegex(t, r"<\s*40", "缺少「<40 → 最高不建议」")
 
-    def test_the_upper_half_hole_is_recorded(self):
-        """全档天花板的存在理由：只封下半区时，技能 55 也能顶着强匹配。"""
-        t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("78.5", t, "要留下那个穿洞的构造例，否则天花板又会被简化回下半区")
+    def test_upper_half_counterexample(self):
+        from tests.test_reference_behavior import scoring
+        self.assertEqual(scoring.verdict_of(78.5, 55), "可以考虑")
 
     def test_rank_workflow_applies_the_ceiling(self):
         t = RANK.read_text(encoding="utf-8")
@@ -63,22 +62,10 @@ class TheRuleIsDocumented(unittest.TestCase):
                       "rank.md 的判词映射没提天花板，框架写了也不会被执行")
         self.assertIn("较低者", t, "要写明判词取总分档与技能档的较低者")
 
-    def test_boundaries_derive_from_the_dimension_not_from_a_sample(self):
-        """档位边界必须从框架自己的语义推，不能从某一个用户的分数分布拟合。
-
-        曾经写成 70/50/30，理由是「用实测案例校准」——那是看着**一位**候选人的
-        高分岗恰好落在 84/82/79，于是 70 看起来像个好切点。换个人换个行业，
-        分布不一样，这套切点就没有任何依据：**把「这批数据长什么样」误当成了
-        「规则该是什么样」**。
-        """
-        t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("过拟合", t, "要写明 70/50/30 错在哪，否则会被改回去")
-        self.assertRegex(
-            t, r"技能与经验自己的分档|取技能与经验自己的分档",
-            "要写明边界直接取第 1 维的分档，不是另定的数字")
-        # 第 1 维那两张表的边界就是 80/60/40，两处必须一致
-        for b in ("80-100", "60-79", "40-59"):
-            self.assertIn(b, t, f"第 1 维的 {b} 档不在了，天花板就失去依据")
+    def test_each_band_constrains_the_ceiling(self):
+        from tests.test_reference_behavior import scoring
+        for score in range(101):
+            self.assertEqual(scoring.verdict_of(score, 100), scoring.band_of(score))
 
     def test_the_reason_is_recorded_so_it_is_not_deleted_later(self):
         t = FRAMEWORK.read_text(encoding="utf-8")

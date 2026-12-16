@@ -61,26 +61,18 @@ def decomposed():
     return out
 
 
-class TheRuleIsDocumented(unittest.TestCase):
-    def test_formula_and_cap_are_written(self):
-        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        self.assertIn("专业能力 × 0.6 + 业务领域 × 0.4", t, "合成算式不在框架里")
-        self.assertIn("封顶 65", t, "业务域 <40 的封顶规则不在")
-        self.assertIn("封顶是合成的最后一步", t,
-                      "没写先后顺序——两种读法差最多 8 分，足以跨档位线")
+class CompositionExamples(unittest.TestCase):
+    def test_bonus_before_cap(self):
+        from tests.test_reference_behavior import scoring
+        for hits in (0, 1, 4, 9):
+            self.assertEqual(scoring.skill_score(100, 39, hits), 65)
+            self.assertEqual(scoring.skill_score(100, 40, hits), 76 + 2 * min(4, hits))
 
-    def test_the_example_computes(self):
-        """示例必须自己算得出来——它错过一次，把执行者校准歪了。"""
-        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        m = re.search(r"技能与经验\s*(\d+)\s*=\s*专业能力\s*(\d+)\s*×\s*0\.6"
-                      r"\s*\+\s*业务领域\s*(\d+)\s*×\s*0\.4", t)
-        self.assertIsNotNone(m, "框架里那行示例不见了")
-        got, pro, dom = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        base = pro * 0.6 + dom * 0.4
-        self.assertLessEqual(abs(got - base), BONUS_MAX + 0.5,
-                             f"示例自己算不平：{pro}×0.6+{dom}×0.4={base}，却写 {got}")
+    def test_sample_and_boundary(self):
+        from tests.test_reference_behavior import scoring
+        self.assertEqual(scoring.skill_score(88, 25, 0), 63)
+        self.assertEqual(scoring.skill_score(88, 25, 3), 65)
+        self.assertEqual(scoring.skill_score(100, 100, 4), 100)
 
 
 class RealScoresFollowTheFormula(unittest.TestCase):

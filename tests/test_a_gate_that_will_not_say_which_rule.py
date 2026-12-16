@@ -147,19 +147,11 @@ class ABareExclusionFailIsAFinding(unittest.TestCase):
         self.assertIn("硬门：判了排除却没说是哪一条", names)
 
 
-class TheRuleReallySaysThat(unittest.TestCase):
-    """**现拿规格原文来对。** 引一条不存在的规则，这个仓库栽过一次
-    （「规则真、出处假」，事故记在 `docs/why/guidance.md`）。"""
-
-    def test_the_spec_line_exists(self):
-        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        self.assertRegex(t, r"写不出是哪一条[^\n]{0,6}→[^\n]{0,10}那就不该判 FAIL")
-
-    def test_the_spec_says_why_this_gate_is_the_changeable_one(self):
-        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        self.assertRegex(t, r"七道里唯一他能改的")
+class ExclusionSpecificity(unittest.TestCase):
+    def test_unqualified_failure_lacks_reason(self):
+        from tests.test_reference_behavior import _cli
+        self.assertFalse(_cli.exclusion_reason("硬门 FAIL (明确排除)"))
+        self.assertEqual(_cli.exclusion_reason("硬门 FAIL (明确排除（跨城）)"), "跨城")
 
 
 class TheOldPlaceNoLongerExplainsIt(unittest.TestCase):

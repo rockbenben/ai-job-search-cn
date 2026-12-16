@@ -46,63 +46,25 @@ def about_the_job() -> str:
 
 
 class TheQuestionExists(unittest.TestCase):
-    def test_it_is_in_the_list(self):
-        self.assertIn("「这个岗是新增的，还是有人走了补上来的？」", about_the_job(),
-                      "反问清单里仍然没有一条问这个位置为什么空着")
-
-    def test_it_is_first_in_its_group(self):
-        """信息量最大的排第一 —— 反问只有几分钟，顺序就是优先级。"""
-        seg = about_the_job()
-        self.assertLess(seg.index("新增的，还是有人走了补上来的"),
-                        seg.index("日常的工作节奏"))
-
-    def test_both_answers_have_a_follow_up(self):
-        """只问不接，等于什么也没问到。两种答案各要接一句。"""
-        seg = " ".join(about_the_job().split())
-        self.assertRegex(seg, r"\*\*新增\*\* → 「这条线是什么时候立的？")
-        self.assertRegex(seg, r"\*\*替补\*\* → 「上一位在这个位置上做了多久？」")
-
-    def test_each_follow_up_says_what_the_answer_means(self):
-        """给个问题不给判读，用户听完还是不知道该怎么想。"""
-        seg = " ".join(about_the_job().split())
-        self.assertRegex(seg, r"预算只批到年底，做半年被并掉")
-        self.assertRegex(seg, r"问题多半不在人身上")
-
-    def test_it_says_which_round_to_ask_in(self):
-        seg = " ".join(about_the_job().split())
-        self.assertRegex(seg, r"在用人部门那一轮问，不在 HR 面问")
-        self.assertRegex(seg, r"HR 通常只知道有这个 headcount")
-
-    def test_it_treats_the_dodge_as_a_signal(self):
-        """答不答得痛快本身是信息 —— 这一句是这条问题真正的杠杆。"""
-        self.assertRegex(" ".join(about_the_job().split()),
-                         r"痛快说还是绕开——本身就是一条信号")
-
-    def test_it_cites_the_rule_it_leans_on(self):
-        """「哪一轮问什么本身是一道考题」是既有规则，引它、别另立一条。"""
-        self.assertIn("哪一轮问什么本身是一道考题", about_the_job())
-        self.assertIn("**哪一轮问什么，本身就是一道考题。**", PREP)
-
-    def test_it_links_to_the_posting_side_signal(self):
-        seg = about_the_job()
-        self.assertIn("蓄水池嫌疑", seg)
-        self.assertRegex(" ".join(seg.split()),
-                         r"那条看\*\*这条职位在被怎样发布\*\*")
-
+    def test_each_vacancy_type_has_a_distinct_follow_up(self):
+        import re
+        section = about_the_job()
+        questions = {}
+        for branch in ("新增", "替补"):
+            match = re.search(r"^\s*[-*] .*?" + branch + r".*?[？?]", section, re.M)
+            self.assertIsNotNone(match, branch)
+            questions[branch] = match[0].strip()
+        self.assertNotEqual(questions["新增"], questions["替补"])
+        self.assertIn("蓄水池嫌疑", section)
     def test_the_posting_side_signal_really_exists(self):
         """引了框架那一条，它得真的在。"""
         self.assertIn("| **蓄水池嫌疑** |", EVAL)
 
-    def test_the_overtime_question_keeps_its_note(self):
-        """顺手补的那半句：国内直接问「要不要加班」是减分的。"""
-        self.assertRegex(" ".join(about_the_job().split()),
-                         r"国内直接问「要不要加班」是减分的")
-
-    def test_the_rest_of_the_group_survives(self):
-        seg = about_the_job()
-        for q in ("日常的工作节奏", "成功的标准是什么", "最大挑战是什么"):
-            with self.subTest(q=q):
-                self.assertIn(q, seg)
+    def test_job_questions_cover_the_decision(self):
+        import re
+        section = about_the_job()
+        for topic in ("节奏|工时", "目标|标准", "挑战|难点"):
+            self.assertRegex(section, rf"(?:{topic}).*?[？?]")
 
 
 class TheRoundMappingDoesNotMisrouteIt(unittest.TestCase):

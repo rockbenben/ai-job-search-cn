@@ -50,8 +50,7 @@ import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 
 AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-FRAME = (ROOT / "workflows" / "reference"
-         / "04-job-evaluation.md").read_text(encoding="utf-8")
+
 
 
 def flat(s: str) -> str:
@@ -84,26 +83,21 @@ def code() -> str:
     return b.split('"""', 2)[2] if b.count('"""') >= 2 else b
 
 
-class TheRuleItEnforcesIsReal(unittest.TestCase):
-    def test_the_basis_sentence_is_required(self):
-        self.assertRegex(
-            flat(FRAME),
-            r"判完在依据里写清「本次按什么信号判的」——口径要能被用户看见和纠正")
+class IntensitySignals(unittest.TestCase):
+    def test_scored_rows_require_a_basis_across_industries(self):
+        for signal in ("按版本发布", "每周两次夜班", "旺季按月考核", "作息未知"):
+            with self.subTest(signal=signal):
+                row = {"强度与公司性质": 60, "依据": signal}
+                jobs = {"sample": {"rank_breakdown": row}}
+                self.assertTrue(ap.check_intensity_score_has_a_basis(jobs, {}))
+                row["依据"] = "工作强度：" + signal
+                self.assertEqual(ap.check_intensity_score_has_a_basis(jobs, {}), [])
 
-    def test_unstated_means_unknown(self):
-        self.assertRegex(
-            flat(FRAME),
-            r"无论用哪套词，\*\*JD 不提就标记未知\*\* —— 不要因为没提就假设是轻松的")
-
-    def test_the_word_list_warning_is_still_there(self):
-        """这条检查**不**自己造词表，靠的就是这段警告。"""
-        self.assertRegex(flat(FRAME), r"那是\*\*某一个行业的\s*黑话\*\*")
-        self.assertRegex(flat(FRAME), r"不是没信息，是拿错了尺子")
-
-    def test_the_dimension_is_weighted(self):
-        """20% 是这一条全部的分量 —— 它要是一维小权重，猜错也就算了。"""
-        self.assertIn("- 强度与公司性质：20%", FRAME)
-        self.assertIn("强度与公司性质 20 / 发展与风险 25", FRAME.replace("**", ""))
+    def test_intensity_contribution(self):
+        from tests.test_reference_behavior import scoring
+        dims = dict.fromkeys(scoring.DIM_WEIGHTS, 0)
+        dims["强度与公司性质"] = 100
+        self.assertEqual(scoring.composite(dims), 20)
 
 
 class TheCheckAsksOnlyOneThing(unittest.TestCase):
@@ -207,10 +201,13 @@ class TheMessageIsFitForTheTerminal(unittest.TestCase):
         self.assertIn('return [("warn", "强度那一维给了分，却没说按什么判的"', b)
         self.assertNotIn('"error"', b)
 
-    def test_it_quotes_the_rule_verbatim(self):
-        b = body()
-        self.assertIn("判完在依据里写清『本次按什么信号判的』", b)
-        self.assertIn("JD 不提就标记未知", b)
+    def test_mixed_batch_counts_only_unexplained_numeric_scores(self):
+        jobs = {str(i): {"rank_breakdown": {"强度与公司性质": score, "依据": note}}
+                for i, (score, note) in enumerate([(55, "技能吻合"), (60, "强度未知"),
+                                                   ("不适用", "")])}
+        warnings = ap.check_intensity_score_has_a_basis(jobs, {})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("1/2", warnings[0][2])
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

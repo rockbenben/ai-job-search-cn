@@ -202,20 +202,10 @@ class TheTableSaysWhatChanges(unittest.TestCase):
         self.assertIn("认不出就是认不出", seg)
         self.assertIn("别猜", seg)
 
-    def test_it_carries_the_measurement(self):
-        seg = flat(self._seg())
-        self.assertIn("用人方本人", seg)
-        self.assertIn("根本不是 HR", seg)
-
-    def test_it_records_why_the_field_was_dismissed_before(self):
-        """否掉的理由是对的，错的是「否掉之后再没人看它」—— 两句都要留。"""
-        seg = flat(self._seg())
-        self.assertIn("两句都对", seg)
-        self.assertIn("一个字段按一种用途否掉之后就没人再看它", seg)
-
-    def test_that_dismissal_is_still_in_the_portal_table(self):
-        """引的是 `cdp-portals.md` 里的原话 —— 它没了这段就成了无源之谈。"""
-        self.assertIn("既当不了外包硬门要的招聘主体名称", PORTALS)
+    def test_recruitment_role_is_not_inferred_by_elimination(self):
+        from tests.test_reference_behavior import _cli
+        for role, expected in (("猎头顾问", "猎头"), ("HR", "HR"), ("研发总监", "用人方"), ("未知人员", "")):
+            self.assertEqual(_cli.counterpart_of(role), expected)
 
 
 class TheApplyStepUsesIt(unittest.TestCase):

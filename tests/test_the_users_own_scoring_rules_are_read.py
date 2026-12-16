@@ -119,22 +119,13 @@ class ThePublicationsSectionHasAConsumer(unittest.TestCase):
         self.assertIn("发表与获奖", bonus(),
                       "「发表与获奖」仍然只有写它的人提到它")
 
-    def test_it_says_what_jds_actually_write(self):
-        seg = " ".join(bonus().split())
-        self.assertRegex(seg, r"有专利 / 论文 / 软著 / 获奖 / 行业评优者优先")
-
-    def test_it_refuses_to_pad(self):
-        """加分项是 +2 一条，最容易被拿别处的成果凑。"""
-        self.assertRegex(" ".join(bonus().split()),
-                         r"不要拿别处的成果去凑")
-
-    def test_the_empty_case_is_covered(self):
-        self.assertRegex(" ".join(bonus().split()), r"那一节是「无」就当没有")
-
-    def test_the_bonus_arithmetic_survives(self):
-        seg = bonus()
-        self.assertIn("每命中一条 **+2**，最多 **+8**", seg)
-        self.assertIn("一条都没命中时不扣分", seg)
+    def test_bonus_is_bounded_even_for_many_publications(self):
+        from tests.test_reference_behavior import scoring
+        for count in range(10):
+            self.assertEqual(scoring.skill_score(70, 70, count), 70 + 2 * min(count, 4))
+        for invalid in (-1, 1.5, True):
+            with self.assertRaises(ValueError):
+                scoring.skill_score(70, 70, invalid)
 
 
 class TheSectionsReallyExistInTheTemplate(unittest.TestCase):
@@ -157,9 +148,12 @@ class TheSectionsReallyExistInTheTemplate(unittest.TestCase):
             with self.subTest(w=w):
                 self.assertIn(w, s, f"`/job-setup` 不再收「{w}」了")
 
-    def test_the_precedent_is_still_on_the_record(self):
-        """「明确排除」那次事故是这条检查存在的理由。"""
-        self.assertIn("这一节原来**没有任何消费者**", EVAL)
+    def test_user_exclusion_beats_positive_match(self):
+        from tests.test_reference_behavior import validation
+        row = dict(status="ranked", rank_score=95, rank_breakdown={"硬性条件":{"候选人明确排除":"FAIL"}})
+        self.assertTrue(validation.rank_errors(row))
+        row["rank_score"] = None
+        self.assertFalse(validation.rank_errors(row))
 
 
 if __name__ == "__main__":

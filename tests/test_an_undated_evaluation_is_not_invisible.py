@@ -42,10 +42,10 @@ class TheRequirementIsStillWrittenDown(unittest.TestCase):
     def test_the_format_asks_for_it(self):
         self.assertIn("- 评估日期：YYYY-MM-DD", EVAL04)
 
-    def test_the_reason_is_written_next_to_it(self):
-        """判据没了，下面几条就只是一条口味规则。"""
-        self.assertIn("不是装饰", EVAL04)
-        self.assertIn("新加的规则就再也验不了", EVAL04)
+    def test_other_dates_do_not_mask_missing_evaluation_date(self):
+        from tests.test_reference_behavior import audit
+        self.assertFalse(audit._eval_date("- 发布日期：2030-05-01"))
+        self.assertEqual(audit._eval_date("- 评估日期：2030-05-02"), "2030-05-02")
 
 
 class TheGateDoesNotSkipUndatedFiles(unittest.TestCase):

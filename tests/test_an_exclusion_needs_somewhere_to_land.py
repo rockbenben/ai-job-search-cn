@@ -160,20 +160,12 @@ class TheGateReadsWiderThanOneSection(unittest.TestCase):
         self.assertIn("语言", seg)
         self.assertRegex(seg, r"英语口语.*按硬门处理|按硬门处理")
 
-    def test_it_explains_why_the_literal_reading_still_worked(self):
-        """不解释这个，读的人会以为规则本来就没问题。"""
-        self.assertRegex(self._seg(), r"照这里的字面读反而会漏掉它")
-
-    def test_it_says_the_template_already_fixed_the_new_case(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"新用户照模板填不会再散")
-        self.assertRegex(seg, r"\*\*存量资料还是散的\*\*")
-
-    def test_the_reason_must_name_its_section(self):
-        """出处不同意味着能不能改不同 —— 这才是写出处的用处。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"还要写清是资料哪一节说的")
-        self.assertRegex(seg, r"「能力边界」里的一条得先真的补上那个能力")
+    def test_cross_section_condition_still_needs_verbatim_evidence(self):
+        from tests.test_reference_behavior import exclusion_errors
+        for section in ("语言", "明确排除", "补充确认"):
+            profile = f"## {section}\n- 不接受英文会议"
+            self.assertFalse(exclusion_errors("不接受英文会议", "全英文会议", profile, "须全英文会议"))
+            self.assertTrue(exclusion_errors("不接受外企", "全英文会议", profile, "须全英文会议"))
 
 
 class TheOlderRulesAreIntact(unittest.TestCase):

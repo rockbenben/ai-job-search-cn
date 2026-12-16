@@ -37,11 +37,12 @@ class JudgmentAllocationIsStated(unittest.TestCase):
         self.assertIn("不要当成「没有」", t,
                       "资料里没记录 ≠ 没有——要问用户，这是猎头和扫描器的分界")
 
-    def test_the_cost_asymmetry_is_recorded(self):
-        t = text()
-        self.assertIn("宁可多一条 FLAG，不可多一个错杀", t)
-        self.assertIn("26 个 FAIL 错了 8 个", t,
-                      "要留下实测数字——没有它，下次会觉得从严更「安全」")
+    def test_failure_requires_card_or_detail_evidence(self):
+        from tests.test_reference_behavior import audit
+        for gate, field, value in (("工作年限", "workYears", "5年"), ("学历与院校", "eduLevel", "本科")):
+            job = {"rank_verdict": f"硬门 FAIL ({gate})", "title": "设计", "url": "https://example.org/a"}
+            self.assertTrue(audit._unfounded_gate_fails({"a": job}, {}))
+            self.assertFalse(audit._unfounded_gate_fails({"a": dict(job, **{field: value})}, {}))
 
 
 class MajorMismatchIsNotAGate(unittest.TestCase):

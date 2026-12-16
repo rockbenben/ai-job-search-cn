@@ -140,12 +140,11 @@ class TheRuleItEnforcesIsStillWritten(unittest.TestCase):
                          f"1035 前面没有日期，读起来像在说「现在」：{before}")
         self.assertIn("只剩 1 条", text, "没记下修之前最后剩的那一条是什么")
 
-    def test_the_channel_two_note_is_still_there(self):
-        """这条改动的由头就是 06 那句「比多几个星号糟得多」。"""
-        ref = (ROOT / "workflows" / "reference"
-               / "06-outreach-templates.md").read_text(encoding="utf-8")
-        self.assertIn("比多几个星号糟得多", ref)
-        self.assertIn("整段选中、粘进邮件发给用人方", ref)
+    def test_only_the_sendable_body_survives(self):
+        from tests import test_reference_behavior
+        import build_dashboard
+        body = "> 您好，\n> 附上简历。"
+        self.assertEqual(build_dashboard._clean_email_body(body), "您好，\n附上简历。")
 
 
 if __name__ == "__main__":

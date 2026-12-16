@@ -174,10 +174,12 @@ class TheTemplateNowSaysWhatGoesThere(unittest.TestCase):
     def test_it_forbids_the_pointer(self):
         self.assertIn("这四格不许只写「见某节」", FRAMEWORK)
 
-    def test_it_says_why_it_matters(self):
-        """理由要留下 —— 不然下一个人会以为这是格式洁癖。"""
-        self.assertIn("渲染在那两节旁边", FRAMEWORK)
-        self.assertIn("规格没说该填什么", FRAMEWORK)
+    def test_dimension_note_reaches_the_reader(self):
+        from tests.test_reference_behavior import web
+        for note in ("岗位要求夜班", "正文没有说明工作时间"):
+            text = f"### 评分明细\n| 维度 | 分数 | 依据 |\n|---|---|---|\n| 强度与公司性质 | 50 | {note} |"
+            row, = web.parse_dimensions(text)
+            self.assertEqual(row["note"], note)
 
 
 class TheBatchVoteHasADirection(unittest.TestCase):

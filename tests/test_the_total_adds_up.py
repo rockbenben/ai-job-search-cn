@@ -138,12 +138,14 @@ class TheWeightsMatchTheFramework(unittest.TestCase):
     def test_they_sum_to_one(self):
         self.assertAlmostEqual(sum(ap._DIM_WEIGHTS.values()), 1.0)
 
-    def test_the_framework_still_says_four_not_five(self):
-        """地点是 Pass/Fail，不计权重。它一旦进了权重表，每个分都会错。"""
-        self.assertIn("所以是四维，不是五维", FRAMEWORK)
+    def test_location_is_not_an_extra_weight(self):
+        from tests.test_reference_behavior import scoring, dimensions
+        self.assertEqual(scoring.composite(dict(dimensions(), 地点=0)), 70)
 
-    def test_the_redistribution_rule_is_still_in_the_framework(self):
-        self.assertIn("把它的权重按比例分摊到其余三维", FRAMEWORK)
+    def test_missing_pay_preserves_the_relative_weights(self):
+        from tests.test_reference_behavior import scoring, dimensions
+        row = dimensions(技能与经验=100, 薪资与职级=None, 强度与公司性质=0, 发展与风险=0)
+        self.assertEqual(scoring.composite(row), 40)
 
 
 class TheSchemaNowCarriesTheField(unittest.TestCase):

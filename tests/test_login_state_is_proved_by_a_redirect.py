@@ -84,11 +84,12 @@ class TheLoginCheckRedirectsInsteadOfReadingTheNav(unittest.TestCase):
             self.assertIn(w, self.SEC, f"{w} 那一行实测没记")
         self.assertIn("2026-10-12", self.SEC, "实测日期没留在原地")
 
-    def test_a_blank_page_is_not_read_as_logged_out(self):
-        """这一次真正的问题就是它：登录态对了但页面不出数据。"""
-        self.assertRegex(self.SEC, r"页面不出数据\s*≠\s*没登录|不出数据.*不是「没登录」",
-                         "没把「页面不出数据 ≠ 没登录」写下来 —— "
-                         "这两种混着报，真正的原因就永远找不到")
+    def test_no_rows_need_an_explicit_empty_state(self):
+        from tests import test_reference_behavior
+        import browser_results as br
+        for state in ("", "loading", "login", "results", "empty"):
+            result = dict(query="设计", city="甲", state=state, url="https://www.zhipin.com/search")
+            self.assertEqual(br.verified_search(result, "BOSS", "设计", "甲", []), state == "empty")
 
 
 class TheOldCriterionIsGoneFromTheDoc(unittest.TestCase):

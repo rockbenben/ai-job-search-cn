@@ -148,15 +148,11 @@ class TheThreePlacesTellTheSameStory(unittest.TestCase):
         self.assertNotIn("粘进猎聘/BOSS 的聊天框", head, "铁律 0 还是旧说法")
         self.assertNotIn("（猎聘 / BOSS 直聘聊天框）", head, "渠道 1 标题还是旧说法")
 
-    def test_the_template_points_at_the_split(self):
-        head = TPL[:TPL.index("### 这 200 字在回答一个问题")]
-        self.assertIn("企业直招", head, "没说清哪一类没有对话入口")
-        self.assertIn("send_hint", head, "没指向机器可读的那份判据")
-
-    def test_it_does_not_change_how_the_text_is_written(self):
-        """入口变了，写法没变 —— 不说这句，读者会以为站内信那一类要另写一套。"""
-        head = TPL[:TPL.index("### 这 200 字在回答一个问题")]
-        self.assertRegex(head, r"照样适用|变的只是")
+    def test_channel_switch_only_changes_the_delivery_hint(self):
+        from tests.test_reference_behavior import _cli
+        self.assertIn("猎头", _cli.send_hint("猎聘", True))
+        self.assertNotIn("猎头", _cli.send_hint("猎聘", False))
+        self.assertIn("聊天框", _cli.send_hint("BOSS", False))
 
     def test_the_no_counterparty_rule_is_a_different_thing(self):
         """`job-apply.md` 1.5a 讲的是「根本没有人可写」（网申/考编/公共邮箱），

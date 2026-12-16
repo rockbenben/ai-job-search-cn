@@ -62,24 +62,18 @@ class TheTwoRulesNoLongerContradict(unittest.TestCase):
         seg = flat(PORTALS[max(0, i - 600):i + 2200])
         self.assertIn("别把 `a.comp` 当详情链接", seg)
 
-    def test_it_records_the_cost(self):
-        i = PORTALS.index(':not([href*="/all/co"])')
-        seg = flat(PORTALS[i:i + 2200])
-        self.assertIn("164 个岗", seg)
-        self.assertIn("取到过 JD 的 1 个", seg)
-
-    def test_it_records_the_evidence_not_just_the_conclusion(self):
-        """「一个链接挂三个不相干的岗」是这条的证据，删了就只剩断言。"""
-        i = PORTALS.index(':not([href*="/all/co"])')
-        seg = flat(PORTALS[i:i + 2200])
-        self.assertIn("三个毫不相干的岗", seg)
-        self.assertIn("真的职位页不可能是三个职位", seg)
+    def test_same_url_different_jobs_do_not_overwrite_each_other(self):
+        from tests.test_reference_behavior import _cli
+        import jd_store
+        url = "https://jobs.51job.com/all/co123.html"
+        for key in (_cli.job_token, jd_store.key_for):
+            self.assertNotEqual(key(url, "设计"), key(url, "研发"))
 
     def test_it_names_the_shape_that_works(self):
         """光说别用什么不够，要说用什么 —— 实测通的那个形状。"""
         seg = flat(PORTALS[PORTALS.index(':not([href*="/all/co"])'):][:2200])
         self.assertIn("jobs.51job.com/<城市>-<区码>/<职位id>.html", seg)
-        self.assertIn("2026-08-25", seg)
+
 
     def test_the_dedup_key_rule_survives(self):
         """去重键带职位名那条不许因为「链接修好了」被删 —— 它防的是另一件事。"""

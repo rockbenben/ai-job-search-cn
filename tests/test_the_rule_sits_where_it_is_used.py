@@ -115,12 +115,11 @@ class TheTwoSynonymousSectionsAreDistinguished(unittest.TestCase):
                 self.assertIn(other, _section(EVAL, head),
                               f"{head} 没说和另一节怎么分")
 
-    def test_the_routing_instructions_still_land_somewhere(self):
-        """那四处指令是有主人的 —— 合并或改名会让它们无处可去。"""
-        n = EVAL.count("放进沟通必问")
-        self.assertGreaterEqual(n, 3, f"「放进沟通必问清单」的指令只剩 {n} 处")
-        self.assertIn("本文里所有「放进沟通必问清单」的指令都落在这一节",
-                      _section(EVAL, "### 投前先问清楚（沟通必问）"))
+    def test_both_question_headings_reach_the_panel(self):
+        from tests.test_reference_behavior import web
+        for heading in ("投前必问", "投前先问清楚（沟通必问）"):
+            text = f"### {heading}\n- 实际雇主是哪家？\n### 建议\n- 查看工商资料"
+            self.assertEqual(web.parse_ask_before(text), ["实际雇主是哪家？"])
 
     def test_the_downstream_accepts_either(self):
         """两个标题并存的前提是下游宽进。哪天收窄了，这两节就得合并。"""

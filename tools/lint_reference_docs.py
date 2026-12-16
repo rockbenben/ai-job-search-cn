@@ -20,8 +20,52 @@ RULES = {
 }
 
 
+# 仅检查读取共享资料的测试，区分供解析的字段与对历史说明逐字匹配的断言。
+_HISTORY = re.compile(r"20\d\d-\d\d-\d\d|\d+\s*(?:份|个岗|个 FAIL)|实测|旧规格|第一版|当时|这一节原来|只改一处的后果")
+
+
+def prose_assertions(source):
+    tree = ast.parse(source)
+    docs = set()
+
+    def references_doc(expr):
+        for node in ast.walk(expr):
+            if isinstance(node, ast.Name) and node.id in docs:
+                return True
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if any(node.value.endswith(stem + ".md") for stem in RULES):
+                    return True
+        return False
+
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and references_doc(statement.value):
+            docs.update(t.id for t in statement.targets if isinstance(t, ast.Name))
+    bad = []
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+            continue
+        op = call.func.attr
+        if op not in {"assertIn", "assertRegex", "assertEqual"} or len(call.args) < 2:
+            continue
+        literal, subject = call.args[:2]
+        if op == "assertRegex" or (op == "assertEqual" and not isinstance(literal, ast.Constant)):
+            literal, subject = subject, literal
+        if not isinstance(literal, ast.Constant) or not isinstance(literal.value, str):
+            continue
+        if not references_doc(subject):
+            continue
+        if _HISTORY.search(literal.value):
+            bad.append(call.lineno)
+    return bad
+
+
 def check(root, *, wiring=True):
     errors = []
+    for test in sorted((root / "tests").glob("test_*.py")):
+        source = test.read_text(encoding="utf-8-sig")
+        if any(stem + ".md" in source for stem in RULES):
+            for line in prose_assertions(source):
+                errors.append(f"{test.name}:{line} 请用行为样本替代参考文档的历史文案断言")
     folder = root / "workflows/reference"
     for path in sorted(folder.glob("*.md")):
         if path.stem not in RULES:

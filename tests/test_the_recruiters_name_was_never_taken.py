@@ -231,28 +231,21 @@ class ContactSource(unittest.TestCase):
         self.assertIn("compIndustry", OUT)
 
 
-class ThePortalTableNamesTheRightField(unittest.TestCase):
-    def _row(self) -> str:
-        return next(l for l in PORTALS.splitlines()
-                    if l.startswith("> | `recruiter` |"))
+class RoleAndNameAreIndependent(unittest.TestCase):
+    def test_title_does_not_supply_a_personal_name(self):
+        from tests.test_reference_behavior import _cli
+        import jd_store
+        self.assertTrue({"recruiter", "recruiterTitle"}.issubset(jd_store.MERGE_FIELDS))
 
-    def test_it_admits_it_named_the_wrong_field(self):
-        r = flat(self._row())
-        self.assertRegex(r, r"\*\*那是指错了字段\*\*")
-        self.assertIn("2026-08-25", r)
-
-    def test_it_says_why_the_title_could_never_work(self):
-        r = flat(self._row())
-        self.assertRegex(r, r"既当不了外包硬门要的招聘主体名称，也当不了跟进消息里的称呼")
-
-    def test_it_names_the_field_that_does(self):
-        self.assertIn("recruiterName", self._row())
-        self.assertIn("recruiterSurname", self._row())
-
-    def test_the_warning_above_the_table_survives(self):
-        """「页面上有」不等于「库里有」—— 这张表整个建立在那句话上。"""
-        self.assertIn("**「页面上有」不等于「库里有」。这张表说的是前者。**", PORTALS)
-
+        from unittest.mock import patch
+        row = {"title": "示例岗位"}
+        data = {"recruiterTitle": "猎头顾问"}
+        with patch.object(jd_store, "_seen_stamped", return_value=(None, {"one": row}, None)), \
+                patch.object(jd_store, "load", return_value=data):
+            merged = jd_store.merge_into_seen("synthetic", apply=False)
+        self.assertEqual(merged["filled"], {"recruiterTitle": 1})
+        self.assertEqual(_cli.counterpart_of(row["recruiterTitle"]), "猎头")
+        self.assertNotIn("recruiter", row)
 
 class WritingWhoReadsItDoesNotMakeYouAReader(unittest.TestCase):
     """第三次踩同一个坑：一句「谁在读它」被数成了一个读者。"""

@@ -80,42 +80,13 @@ class TheRuleExists(unittest.TestCase):
         self.assertRegex(seg, r"依据格里要出现他资料里那条排除的原话")
         self.assertRegex(seg, r"`候选人明确排除（跨城搬迁）`")
 
-    def test_it_says_why_only_this_gate(self):
-        """七道门里为什么单挑这一道 —— 不说就成了「所有门都写详细点」的空话。"""
-        seg = flat()
-        self.assertRegex(seg, r"它是七道里唯一他能改的")
-        self.assertRegex(seg, r"学历、年限、户口、应届身份都不是他今天能动的")
-
-    def test_it_says_what_the_information_is_for(self):
-        seg = " ".join(section().split())
-        self.assertRegex(seg, r"每条各挡掉了多少个岗")
-        self.assertRegex(seg, r"要决定放宽哪一条")
-
-    def test_it_carries_the_measurement(self):
-        seg = " ".join(section().split())
-        self.assertIn("只写了「明确排除」", seg)
-        self.assertIn("不能只写「明确排除」四个字", seg)
-
-    def test_the_image_that_makes_it_stick(self):
-        """一句话说清代价，比一段论证更不容易被删。"""
-        self.assertRegex(flat(), r"最大的一个调节旋钮，是唯一看不见刻度的那个")
-
-    def test_it_has_a_fallback(self):
-        """写不出来就不该判 FAIL —— 否则这条规则只会催生编出来的理由。"""
-        seg = flat()
-        self.assertRegex(seg, r"写不出是哪一条 → \*\*那就不该判 FAIL\*\*")
-        self.assertRegex(seg, r"说不清命中了哪条排除，本身就说明证据不够")
-
-    def test_it_points_at_the_checker(self):
-        """规格要指得到**真正盯它的那一条**。
-
-        2026-08-25 改名：原来指的是 `check_exclusions_trace_to_the_profile`
-        里的一个副报告，那一版没有命令、还卡着「过半才报」的阈值。
-        规则连同处置办法搬去了 `check_an_exclusion_fail_must_name_the_rule`。
-        """
-        self.assertIn("「判了排除却没说是哪一条」", section())
-        self.assertNotIn("多半没说是哪一条", section(),
-                         "还指着那个已经拆掉的副报告")
+    def test_nested_reasons_reach_statistics(self):
+        from tests.test_reference_behavior import _cli
+        rules = ["异地搬迁", "长期出差"]
+        reasons = [_cli.exclusion_reason(f"硬门 FAIL (候选人明确排除（{r}）)") for r in rules]
+        tally, missing, other = _cli.exclusion_tally(rules, reasons + ["", "夜班"])
+        self.assertEqual(dict(tally), dict.fromkeys(rules, 1))
+        self.assertEqual((missing, other), (1, 1))
 
 
 class TheCheckerItPairsWithIsIntact(unittest.TestCase):
@@ -167,8 +138,9 @@ class TheCheckerItPairsWithIsIntact(unittest.TestCase):
 class TheSurroundingRulesAreIntact(unittest.TestCase):
     """新规则插在这一节开头 —— 底下那几条判据一条都不能被挤掉。"""
 
-    def test_the_precedent_survives(self):
-        self.assertIn("这一节原来**没有任何消费者**", section())
+    def test_unnamed_reason_is_counted_separately(self):
+        from tests.test_reference_behavior import _cli
+        self.assertEqual(_cli.exclusion_tally(["跨城"], ["", ""])[1], 2)
 
     def test_the_evidence_standard_survives(self):
         seg = section()

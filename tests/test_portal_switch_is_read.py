@@ -133,10 +133,13 @@ class LoginIsCheckedUpFrontNotOnCollision(unittest.TestCase):
         self.assertIn("先发已确认的站点", section)
         self.assertIn("其余渠道继续", section)
 
-    def test_it_records_why_silent_bad_data_is_the_real_danger(self):
-        """理由要留下来：不是「拿不到」，是「拿到错的且不报错」。"""
-        doc = self._doc()
-        self.assertIn("没有任何报错", doc)
+    def test_wrong_city_cannot_look_like_a_successful_search(self):
+        from tests import test_reference_behavior
+        import browser_results as br
+        for site, host in br.DOMAINS.items():
+            result = dict(query="设计", city="甲", state="results", url=f"https://{host}/search")
+            self.assertTrue(br.verified_search(result, site, "设计", "甲", [{}]))
+            self.assertFalse(br.verified_search(result, site, "设计", "乙", [{}]))
 
     def test_slider_notice_asks_the_user_to_act_on_the_current_page(self):
         section = self._doc().split("### 撞了就停", 1)[1].split("\n---", 1)[0]
@@ -406,4 +409,3 @@ class TheTogglesActuallyRoundTrip(unittest.TestCase):
                         f"拒绝了但没说能开关的有哪些，用户无从改对：{msg!r}")
         finally:
             ex.ROOT = saved
-
