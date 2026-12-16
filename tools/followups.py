@@ -46,6 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 #: 终结态从状态机的家里取，不另抄——抄第二份的下场见 `tracker.FINAL_STATUSES`
 #: 上面的注释（`build_dashboard` 那份就漏了 `no_response`）。
 #: `interview`/`offer` 不在此列——流程还在走，该催照催。
+import tracker
 from tracker import FINAL_STATUSES, channel_of  # noqa: E402
 
 #: 最多两次。`job-outcome.md` 第 8 条的原话：「每次投递最多跟进两次。第二次跟进
@@ -247,19 +248,99 @@ def cluster_key(company: str) -> str:
     return "" if not c or _cli.is_anonymous_employer(c) else c
 
 
+def records(path: Path, today: date, company=None, role=None):
+    """默认列未结案记录。指定公司时也允许补记已经结案的投递。"""
+    cols, rows = tracker.load(path)
+    if not {"company", "role", "status"}.issubset(cols):
+        raise tracker.Unreadable("投递记录缺公司、岗位或状态列，请核对表头")
+    result = []
+    for index, row in enumerate(rows, 1):
+        if company is None:
+            if row.get("status", "").strip().lower() in FINAL_STATUSES:
+                continue
+        elif row.get("company", "").strip().casefold() != company.strip().casefold():
+            continue
+        if role is not None and row.get("role", "").strip().casefold() != role.strip().casefold():
+            continue
+        notes = row.get("notes", "")
+        dates = re.findall(r"(?<!\d)\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?(?!\d)", notes)
+        events = [parse_date(s) for s in [row.get("date", ""), *dates]]
+        last = max((d for d in events if d and d <= today), default=None)
+        result.append({
+            **{k: row.get(k, "") for k in ("company", "role", "date", "status", "source")},
+            "index": index, "version": tracker.row_version(row),
+            "channel": channel_of(row),
+            "quiet_days": (today - last).days if last else None,
+            "n_followups": sum(d <= today for d in followup_dates(notes)),
+        })
+    return result
+
+
+def archive_summary(base: Path):
+    """只认归档标题处的状态，正文里的历史引用不能算作结案。"""
+    closed = []
+    unknown = []
+    if base.is_dir() and base.resolve() == base:
+        for directory in sorted(base.iterdir()):
+            path = directory / "job-outcome.md"
+            if directory.resolve() != directory or path.is_symlink() or not path.is_file():
+                continue
+            try:
+                with path.open(encoding="utf-8-sig") as src:
+                    header = src.read(4096).split("\n## ", 1)[0]
+            except (OSError, UnicodeError):
+                unknown.append(directory.name)
+                continue
+            values = re.findall(r"^\*\*状态[：:]\*\*[ \t]*(.*)$", header, re.M)
+            status = values[0].strip().lower() if len(values) == 1 else ""
+            if status in FINAL_STATUSES:
+                closed.append(directory.name)
+            elif status != "in_progress":
+                unknown.append(directory.name)
+    return {"closed": closed, "unknown": unknown, "suggest_setup": len(closed) >= 3}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="列出该催进度的投递。只读，不写盘。")
-    ap.add_argument("--days", type=int, default=QUIET_DAYS,
-                    help="安静多少天算该催（默认 10，与 outcome.md 的阈值一致）")
+    ap.add_argument("--days", type=int,
+                    help=f"安静多少天算该催（默认 {QUIET_DAYS}）")
     ap.add_argument("--all", action="store_true", help="连不该催的一起列，附原因")
     ap.add_argument("--today", help="覆盖今天的日期（测试用，YYYY-MM-DD）")
     ap.add_argument("--user", help=_cli.HELP_USER)
+    ap.add_argument("--archives", action="store_true", help="只读统计已结案的投递归档")
+    ap.add_argument("--records", action="store_true", help="只读查询投递记录，不建议跟进")
+    ap.add_argument("--company", help="按公司全名查询，含已结案记录")
+    ap.add_argument("--role", help="限定岗位全名")
     args = ap.parse_args(argv)
+    if args.archives and args.records:
+        ap.error("一次只能选一种查询")
+    if (args.records or args.archives) and (args.all or args.days is not None):
+        ap.error("查询不能与跟进选项同用")
+    if args.days is None:
+        args.days = QUIET_DAYS
+    if args.company is not None and (not args.records or not args.company.strip()):
+        ap.error("--company 需要 --records 和有效公司名")
+    if args.role is not None and (not args.company or not args.role.strip()):
+        ap.error("--role 需要 --company 和有效岗位名")
 
     # 不判存在就直接 read_text 会在**全新 clone 上**抛 FileNotFoundError 栈回溯
     # ——新用户敲错顺序是常态，第一次撞见的不该是 traceback。
     user = _cli.pick_user(args.user or "", root=ROOT)
     today = _cli.parse_today(args.today) or date.today()
+    if args.archives:
+        try:
+            base = ROOT / "users" / user / "documents" / "applications"
+            print(json.dumps(archive_summary(base), ensure_ascii=False))
+        except OSError as exc:
+            ap.error(str(exc))
+        return 0
+    if args.records:
+        try:
+            path = ROOT / "users" / user / "job_search_tracker.csv"
+            print(json.dumps(records(path, today, args.company, args.role), ensure_ascii=False))
+        except (tracker.Unreadable, OSError) as exc:
+            ap.error(str(exc))
+        return 0
     rows = load_rows(user)
     if not rows:
         print(f"{user} 还没有投递记录 —— 投出去之后跑 /job-outcome <公司> 记一笔")

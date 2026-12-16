@@ -47,6 +47,7 @@ salary_data.json
 # 多用户：每用户数据根与活动用户指针
 users/
 .active_user
+.active_user.lock
 # 根级激活文件兜底：.active_user 缺失/迁移未完成时，激活文件可能误落到仓库根
 # 而非 users/<用户>/templates/ 下。这条规则让它进不了版本库，但也让 git status 对它
 # 沉默——所以 tools/lint_skills.py 会直接报错指路，别只靠这一行。

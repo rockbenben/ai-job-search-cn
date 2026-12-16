@@ -165,10 +165,10 @@ class TheSetupQuestionsAllNameTheUnit(unittest.TestCase):
         self.assertIn("同样按「月薪 × 薪数」描述",
                       self._q("**问：期望薪资区间**"))
 
-    def test_the_floor_question_records_what_went_wrong(self):
+    def test_floor_records_both_monthly_and_annual_values(self):
         seg = self._q("**问：可接受的底线**")
-        self.assertRegex(seg, r"单位这句原来只有上面两问有，这一问没有")
-        self.assertRegex(seg, r"同一小节里三个数，两种单位")
+        self.assertIn("[YOUR_SALARY_FLOOR]", seg)
+        self.assertIn("月薪 × 薪数和折出来的年包", seg)
 
     def test_the_floor_is_still_private(self):
         """「不会主动亮给对方」是这一问的既有承诺，不能被顺手删掉。"""

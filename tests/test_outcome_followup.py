@@ -64,13 +64,9 @@ class OutcomeFollowupBranchSpec(unittest.TestCase):
             "spec lost the cap that stops the follow-up branch from nagging indefinitely",
         )
 
-    def test_threshold_contrast_with_gmail_sync_documented(self):
+    def test_followup_threshold_is_shared_with_gmail(self):
         text = COMMAND.read_text(encoding="utf-8")
-        self.assertIn(
-            "30 天的失联标记",
-            text,
-            "spec lost the rationale for the 10-day nudge vs /job-gmail-sync's 30-day alarm",
-        )
+        self.assertIn("/job-gmail-sync 共用 `followups.QUIET_DAYS`", text)
 
     @unittest.skipUnless(
         _HAVE_YAML,

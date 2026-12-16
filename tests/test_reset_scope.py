@@ -96,23 +96,18 @@ class ResetDeletesEverySubdirSetupCreates(unittest.TestCase):
     ——起因是原来含糊写成「`applications/` 等子目录」，实现只建了一个。
     **建的那一侧学会了，删的这一侧没有。**
 
-    判据**两边都从文档里抽**，不写死名单：抽 setup 的枚举，
-    逐个到 reset 的 `rm` 块里找。
+    从 setup_user.FOLDERS 取目录，逐个到 reset 的删除步骤里找。
     """
 
-    SETUP = ROOT / "workflows" / "job-setup.md"
-
     def _created(self) -> list:
-        t = self.SETUP.read_text(encoding="utf-8")
-        i = t.index("下**这六个子目录**")
-        seg = t[i:i + 200]
-        return [m.rstrip("/") for m in re.findall(r"`([a-z]+/)`", seg)]
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import setup_user
+        return list(setup_user.FOLDERS)
 
     def test_setup_still_enumerates_them(self):
-        """控制用例：抽得到那张名单，否则下面那条对着空气跑。"""
-        made = self._created()
-        self.assertGreaterEqual(
-            len(made), 5, f"从 job-setup 只抽到 {made} —— 枚举的写法改了？")
+        self.assertEqual(set(self._created()), {
+            "cv", "linkedin", "diplomas", "references", "postings", "applications"})
 
     def test_reset_removes_each_one(self):
         rm = RESET.read_text(encoding="utf-8")

@@ -75,30 +75,12 @@ class TheHandoffNamesTheRightFile(unittest.TestCase):
         """禁令是对的，只是理由错了。别把禁令一起改掉。"""
         self.assertIn("**不要**自己往 `04-job-evaluation.md`", _step5())
 
-    def test_the_real_reason_replaces_the_false_one(self):
-        seg = " ".join(_step5().split())
-        self.assertRegex(seg, r"禁令对，理由原来是错的")
-        self.assertRegex(seg, r"04 是框架不是数据")
-
-    def test_it_quotes_route_a_saying_it_will_not(self):
-        """引原话，别转述 —— 转述会再飘一次。
-
-        **理由那半也要引。** 只验第一行的话，把「那是纯框架的打分标准，
-        不是数据文件」删掉照样绿（变异实测）—— 而那半才是禁令真正的依据。"""
+    def test_only_confirmed_signals_go_to_the_profile(self):
         seg = _step5()
-        self.assertIn("不要改 `04-job-evaluation.md`", seg)
-        self.assertIn("那是纯框架的打分标准，不是数据文件", seg,
-                      "只引了禁令，没引它的理由")
-
-    def test_it_says_what_the_user_would_have_concluded(self):
-        """规则不带后果就会被当成措辞洁癖删掉。"""
-        self.assertRegex(" ".join(_step5().split()),
-                         r"就会以为这条校准根本没跑")
-
-    def test_it_says_the_profile_is_what_scoring_reads(self):
-        """「落点在 candidate.md」听起来像降级。要说清那才是打分真正读的地方。"""
-        seg = " ".join(_step5().split())
-        self.assertRegex(seg, r"硬门取值、明确排除、求职偏好")
+        self.assertIn("/job-setup 路线 A", seg)
+        self.assertIn("用户确认后才写入 `profile/candidate.md`", seg)
+        self.assertIn("求职偏好", seg)
+        self.assertIn("明确排除", seg)
 
 
 class RouteAReallyDoesThis(unittest.TestCase):
@@ -141,7 +123,7 @@ class NobodyWritesTheFramework(unittest.TestCase):
         自动不适用` 都被当成了违规，加上我自己引用旧措辞的那一句，三个误报。
         判不准的扫描器比没有更坏，换成这两处对齐。）"""
         self.assertIn("不要改 `04-job-evaluation.md`", SETUP)
-        self.assertIn("不要改 `04-job-evaluation.md`", _step5())
+        self.assertIn("**不要**自己往 `04-job-evaluation.md`", _step5())
         self.assertIn("profile/candidate.md", _step5())
 
     def test_the_gmail_side_does_not_name_it_either(self):

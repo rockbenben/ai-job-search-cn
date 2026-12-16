@@ -231,7 +231,7 @@ class ThereIsFinallyAProducer(unittest.TestCase):
     def test_it_says_why_the_other_six_are_not_asked(self):
         """不写这句，下一个人会「顺手」把另外六列也做成问句。"""
         seg = self._seg()
-        self.assertRegex(seg, r"只有这一个推不出来")
+        self.assertIn("另外 6 个空列不在这里问", seg)
         self.assertIn("compIndustry", seg)
 
     def test_the_original_step_survives(self):

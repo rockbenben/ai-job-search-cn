@@ -240,7 +240,7 @@ class SetupReadsTheMeasurementBeforeAsking(unittest.TestCase):
         """合成一个「好词」正是这一轮要防的事。"""
         seg = SETUP[SETUP.index("#### 第 2 组：目标岗位与关键词"):][:2400]
         self.assertRegex(seg, r"两列分开看|别合成", "没提醒两列要分开看")
-        self.assertIn("0.33", seg, "没给出那两列到底有多不一致")
+        self.assertIn("query_yield.n_home", seg)
 
     def test_it_reports_facts_and_leaves_the_call_to_him(self):
         """他知道自己那一行的词，工具不知道 —— 只报事实。"""

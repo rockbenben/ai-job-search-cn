@@ -145,9 +145,9 @@ class TheRestOfTheBranchIsUntouched(unittest.TestCase):
         """原有的规矩：该催哪几个用工具算，不要手算。"""
         self.assertIn("**该催哪几个 —— 用工具算，不要手算。**", OUTCOME)
 
-    def test_the_two_thresholds_are_still_distinguished(self):
-        """10 天催、30 天判失联 —— 两个数服务于两个时刻，别被这一步搅混。"""
-        self.assertRegex(OUTCOME, r"默认的 10 天\*\*故意\*\*早于")
+    def test_shared_quiet_days(self):
+        self.assertIn("followups.QUIET_DAYS", OUTCOME)
+        self.assertNotIn("故意**早于", OUTCOME)
 
     def test_the_max_two_followups_rule_survives(self):
         self.assertIn("少于**两次**", OUTCOME)

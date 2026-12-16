@@ -218,13 +218,15 @@ class ItIsWrittenDownWithoutANewColumn(unittest.TestCase):
         self.assertIn("### 顺手把对方的姓名记下来（`contact_person` 列）", OUT)
 
     def test_the_column_list_did_not_grow(self):
-        """现算：台账表头还是那 13 列，没被这一条顶出第 14 列。"""
+        """现算：答复期沿用备注列，不另开列。"""
         import sys
         sys.path.insert(0, str(ROOT / "tools"))
-        head = re.search(r"date,company,sector,[^\n]+", OUT)
-        self.assertTrue(head)
-        self.assertNotIn("deadline", head.group(0))
-        self.assertNotIn("offer_due", head.group(0))
+        import tracker
+        self.assertIn("tracker.HEADER", OUT)
+        self.assertIn("notes", tracker.HEADER)
+        self.assertIn("outcome_reason", tracker.HEADER)
+        self.assertNotIn("deadline", tracker.HEADER)
+        self.assertNotIn("offer_due", tracker.HEADER)
 
 
 class TheComparisonStepPointsBack(unittest.TestCase):

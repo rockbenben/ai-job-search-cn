@@ -67,10 +67,8 @@ class TheDraftStepBranchesOnWho(unittest.TestCase):
         问进度写成一段求人办事。"""
         self.assertRegex(" ".join(_draft().split()), r"那是另一条动作")
 
-    def test_it_carries_the_measured_cost(self):
-        seg = " ".join(_draft().split())
-        self.assertIn("20 个岗下线", seg)
-        self.assertRegex(seg, r"该职位已暂停招聘")
+    def test_listing_alone_cannot_end_an_application(self):
+        self.assertIn("单凭页面下线不能判定投递结果", _draft())
 
     def test_it_says_the_platform_does_not_tell_you(self):
         """这才是第一问值钱的理由 —— 不写下来它读起来像客套。"""
@@ -80,7 +78,7 @@ class TheDraftStepBranchesOnWho(unittest.TestCase):
     def test_it_closes_the_loop_on_a_closed_job(self):
         """问到了却不记，下一轮还会把它排进来。"""
         seg = " ".join(_draft().split())
-        self.assertIn("记成 `expired`", seg)
+        self.assertIn('`rejected`、`reason="closed"`', seg)
         self.assertRegex(seg, r"别再排进下一轮跟进")
 
     def test_it_does_not_duplicate_the_form_table(self):
@@ -152,9 +150,13 @@ class TheExpiryLoopIsReal(unittest.TestCase):
             self.skipTest("这份库里还没有已下线的岗")
         self.assertGreater(n, 0)
 
-    def test_expired_is_a_status_the_outcome_flow_can_write(self):
-        """起草那一步让人「记成 expired」—— 那个状态得真的写得进去。"""
-        self.assertIn("expired", OUTCOME)
+    def test_closed_is_a_supported_rejection_reason(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import tracker
+        self.assertIn("closed", tracker.REASON_LABEL)
+        self.assertIn("rejected", tracker.FINAL_STATUSES)
+        self.assertNotIn("记成 `expired`", _draft())
 
 
 if __name__ == "__main__":

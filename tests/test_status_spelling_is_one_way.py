@@ -6,18 +6,7 @@
    `offer declined`（**空格**）
 2. **`/job-outcome` 命令** —— 走 `workflows/job-outcome.md` 的规定
 
-`outcome.md` 原来**同一个文件里两种写法并存**：Step 1.3 的终结态过滤写
-`no response`（空格），二十行外的 Step 2 枚举写 `no_response`（下划线）。
-
-## 拼错了会怎样
-
-面板写 `no response`、`/job-outcome` 写 `no_response`，于是：
-
-- Step 1.3 的终结态过滤匹配不上 → **那条投递永远显示成「还开着」**
-- `tools/followups.py` 一直把它算成该催的
-- `/job-html-report` 的桶映射漏掉它 → 拒绝率失真
-
-全都是**静默**的：没有报错，只是数字一直不对。
+`/job-outcome` 与总览页写入统一用空格。Step 1 由 `followups.records` 读取，兼容存量下划线写法。
 
 ## 为什么以前没人拦
 
@@ -128,7 +117,7 @@ class OneStatusOneSpelling(unittest.TestCase):
             bad, [],
             "outcome.md 用了和 tools/tracker.py 不同的拼法：\n  " + "\n  ".join(bad)
             + "\n\n两条写入路径拼得不一样，那条投递会永远显示成「还开着」："
-            "\n  · Step 1.3 的终结态过滤匹配不上"
+            "\n  · Step 1 的终结态过滤可能与写入值不一致"
             "\n  · followups.py 一直催"
             "\n  · /job-html-report 的拒绝率漏算"
             "\n全是静默的，不会报错。")

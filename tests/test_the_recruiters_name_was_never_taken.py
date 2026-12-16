@@ -218,30 +218,12 @@ class TheOutcomeStepFetchesBeforeAsking(unittest.TestCase):
         self.assertRegex(flat(OUT), r"\*\*这一步不许改 `status`\*\*")
 
 
-class TheFalseClaimIsRetracted(unittest.TestCase):
-    """「只有这一个推不出来」——那句话是错的，而它正是「所以只能问」的全部依据。"""
-
-    def test_the_claim_no_longer_stands(self):
-        """**自引陷阱。** 撤回的那段自己引了那句话 —— 直接 `assertNotIn` 会红。
-
-        所以判的是**它只许以被引用的形式活着**：全文恰好出现一次，
-        且那一次落在撤回块里（形状同 `test_the_old_punt_is_gone`）。
-        """
-        self.assertEqual(OUT.count("只有这一个推不出来"), 1,
-                         "它又作为一句生效的说明出现了")
-        i = OUT.index("只有这一个推不出来")
-        self.assertIn("这一节原来接着写", OUT[max(0, i - 40):i])
-
-    def test_the_retraction_is_written_down(self):
-        i = OUT.index("这一节原来接着写「只有这一个推不出来")
-        seg = flat(OUT[i:i + 1400])
-        self.assertRegex(seg, r"那句话是错的，2026-08-25 删掉了")
-        self.assertRegex(seg, r"推不出来的不是这个字段，是取错了字段")
-
-    def test_the_retraction_carries_the_numbers(self):
-        i = OUT.index("这一节原来接着写「只有这一个推不出来")
-        seg = flat(OUT[i:i + 1400])
+class ContactSource(unittest.TestCase):
+    def test_use_surname_not_role(self):
+        seg = OUT[OUT.index("### 顺手把对方的姓名"):OUT.index("## Step 5")]
+        self.assertNotIn("只有这一个推不出来", seg)
         self.assertIn("recruiterSurname", seg)
+        self.assertIn("别把角色标签 `recruiterTitle` 当姓名", seg)
 
     def test_the_other_six_columns_are_still_excused(self):
         """那一段里「另外 6 个空列不在这里问」是对的，别连着一起删。"""

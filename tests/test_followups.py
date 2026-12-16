@@ -141,27 +141,26 @@ class FinalStatusesAreNeverChased(unittest.TestCase):
 class ThresholdMatchesTheWorkflow(unittest.TestCase):
 
     def test_default_is_ten_days(self):
-        # 锚在**值**上，不锚在字面量上：默认现在来自 `QUIET_DAYS`
-        # （2026-08-13 收拢成唯一定义），源码里已经没有 `default=10` 这个串了，
-        # 而它守的规矩——「默认就是 10 天」——一个字没变。
-        self.assertEqual(fu.QUIET_DAYS, 10,
-                         "默认阈值与 outcome.md 的 10 天不一致")
-        import inspect
-        self.assertIn("default=QUIET_DAYS", inspect.getsource(fu.main),
-                      "命令行默认没接到那个常量上，两边还能各走各的")
+        from unittest.mock import patch
+        self.assertEqual(fu.QUIET_DAYS, 10)
+        with patch.object(fu._cli, "pick_user", return_value="sample"), \
+                patch.object(fu, "load_rows", return_value=[{}]), \
+                patch.object(fu, "agency_map", return_value={}), \
+                patch.object(fu, "score_map", return_value={}), \
+                patch.object(fu, "assess", side_effect=StopIteration) as assess:
+            for argv, days in (([], fu.QUIET_DAYS), (["--days", "14"], 14)):
+                with self.assertRaises(StopIteration):
+                    fu.main(argv)
+                self.assertEqual(assess.call_args.args[2], days)
 
     def test_max_followups_is_two(self):
         self.assertEqual(fu.MAX_FOLLOWUPS, 2)
 
-    def test_workflow_still_says_ten_and_two(self):
-        """文档与工具必须同口径——改了一边没改另一边，就会各说各的。"""
-        t = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
-        self.assertIn("10", t)
-        # 原来这行写的是 `assertIn("two", t.lower() + "两次")` —— 在尾巴上拼一个
-        # 中文串**并不会**让 "two" 命中，所以它实际只验了英文那一款。
-        # 2026-08-20 把 job-outcome.md 翻成中文，它当场露馅。改成两款都收。
-        self.assertTrue("两次" in t or "two" in t.lower(),
-                        "job-outcome.md 里找不到「最多跟进两次」这条上限了")
+    def test_workflow_uses_shared_threshold_and_limit(self):
+        text = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
+        self.assertIn("followups.QUIET_DAYS", text)
+        self.assertEqual(fu.QUIET_DAYS, 10)
+        self.assertIn("每次投递最多跟进两次", text)
 
 
 class TheDueListHasNoDanglingSeparator(unittest.TestCase):

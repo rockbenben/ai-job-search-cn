@@ -38,7 +38,7 @@ import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402  原子写在这儿（写台账不能先截断文件）
 
-#: 标准列序。与 `workflows/job-outcome.md` 里建表时用的那一行一致——
+#: 新建投递记录的标准列序。
 #: 新建台账时按它写表头，已有台账**一律沿用文件自己的列序**，不强行改。
 HEADER = ["date", "company", "sector", "role", "role_type", "channel", "status",
           "contact_person", "fit_rating", "notes", "cv_file", "cover_letter_file",
@@ -336,6 +336,46 @@ def note(day: str, status: str) -> str:
 #: 是**改一处忘一处**：同一个失败，撤销那条路上的说法哪天变了，用户会以为
 #: 自己撞上了另一件事。
 ROW_GONE = "投递记录里找不到这一行了——刷新一下页面再试"
+
+
+@_cli.locked(lambda path, *a, **kw: path)
+def record_outcome(path: Path, index: int, version: str, *, day: str,
+                   detail: str, status: str | None = None, contact: str = "",
+                   reason: str | None = None) -> str:
+    """按 --records 返回的编号和版本补记一笔。仅用于已确认的现有投递。"""
+    from datetime import date
+
+    day = date.fromisoformat(day).isoformat()
+    detail = detail.strip()
+    if not detail:
+        raise ValueError("请说明这次投递的进展")
+    if status is not None:
+        status = {"no_response": "no response", "offer_declined": "offer declined"}.get(status, status)
+        if status not in FINAL_STATUSES and status not in (NEXT.keys() - {""}):
+            raise ValueError("无法识别投递状态")
+    cols, rows = load(path)
+    if not 1 <= index <= len(rows) or row_version(rows[index - 1]) != version:
+        raise _cli.StaleWrite("投递记录已有变化，请重新核对目标行")
+    row = rows[index - 1]
+    if status is not None:
+        row["status"] = status
+    if reason is not None:
+        if status != "rejected" or reason not in REASON_LABEL:
+            raise ValueError("请核对投递状态和拒绝原因")
+        row["outcome_reason"] = reason
+    elif status is not None and status != "rejected" and row.get("outcome_reason"):
+        row["outcome_reason"] = ""
+    if contact.strip() and not row.get("contact_person", "").strip():
+        row["contact_person"] = contact.strip()
+    entry = f"{day} {detail}"
+    notes = row.get("notes", "")
+    if entry not in notes.split("; "):
+        row["notes"] = "; ".join(filter(None, (notes, entry)))
+    updated = row_version(row)
+    if updated != version:
+        cols.extend(k for k in row if k not in cols)
+        save(path, cols, rows)
+    return updated
 
 
 def row_version(row: dict, *, include_empty: bool = False) -> str:

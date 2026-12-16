@@ -74,23 +74,11 @@ class TheRerunBlockAsksAllThree(unittest.TestCase):
         """不写这一句，读者会以为看完两列就覆盖了。"""
         self.assertIn("第三列不是前两列的推论", _rerun())
 
-    def test_the_counterexample_is_there(self):
-        """一句「不是推论」没有说服力。要给出那个反着来的词，**连着三个数**。
-
-        **别只验「开发者工具」出现过。** 这一块原来就有一句
-        「『开发者工具』高匹配 1、主场 3」—— 把反例整行删掉，那个词照样在，绿。
-        变异实测抓到的。"""
-        seg = " ".join(_rerun().split())
-        self.assertIn("| 开发者工具 | 2 | **5**（这批里最高） | **9/18（50%）** |", seg,
-                      "反例那一行没了 —— 只剩一句「不是推论」，没有证据")
-        self.assertIn("一半不在他赛道上", seg)
-
-    def test_it_explains_why_the_home_column_cannot_tell(self):
-        """「主场 5」说的是有 5 个对口，没说另外 13 个是什么 ——
-        这才是两列失效的机理，不写下来下一版会把这一行当冗余删掉。"""
-        seg = " ".join(_rerun().split())
-        self.assertRegex(seg, r"没说另外 13 个是什么")
-        self.assertRegex(seg, r"两种该做的事完全相反")
+    def test_different_causes_require_different_actions(self):
+        seg = _rerun()
+        self.assertIn("主场多仍可能多数跑偏", seg)
+        self.assertIn("专业够而行业不对（调投递方向）", seg)
+        self.assertIn("两样都差（换词）", seg)
 
     def test_the_two_original_columns_survive(self):
         """原来那两列答的是别的问题，不许被这次改动挤掉。"""

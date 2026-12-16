@@ -224,11 +224,9 @@ class TheFileIsOnTheRegister(unittest.TestCase):
         d = ROOT / "profile.example"
         self.assertTrue((d / "hr-answers.md").is_file())
 
-    def test_setup_still_copies_the_whole_folder(self):
-        """`/job-setup` 是整目录拷 —— 靠的就是这一条，新用户才拿得到它。"""
-        setup = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        self.assertRegex(flat(setup),
-                         r"先\*\*把 `profile\.example/` 里每个文件都拷成 `profile/`")
+    def test_setup_includes_hr_answers(self):
+        import setup_user
+        self.assertIn("hr-answers", setup_user.PROFILES)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

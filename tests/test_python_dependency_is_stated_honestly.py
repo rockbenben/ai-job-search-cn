@@ -1,34 +1,5 @@
-"""哪些命令要用 Python，依赖表里得说全。
+"""核对工作流实际调用与 SETUP.md 的 Python 用途表，保留无 Python 的建档路径。"""
 
-## 表里说「只有总览页要」，实际有一串命令在调 Python
-
-`README.md` 与 `SETUP.md` 的依赖表原来都把 Python 归成「要看总览页就装」。
-实测 `workflows/` 里 `python tools/…` 的调用：
-
-| 命令 | 调的是什么 | 缺了会怎样 |
-|---|---|---|
-| `/job-rank` | `prescreen.py`、`jd_store.py` | 不做预筛淘汰（队列排不空）、每轮重抓 JD |
-| `/job-scrape` | `jd_store.py` | 抓到的 JD 正文不入库，下轮重抓 |
-| `/job-outcome` | `followups.py` | 「该催哪几个」只能手算——而该文件明写「**用工具算，不要手算**」，并列了三种静默错法 |
-| `/job-upskill` | `gap_split.py` | 专业能力/业务域四格分不出来 |
-| `/job-dashboard` | `serve.py` | 整条命令跑不了 |
-| `/job-setup` | `query_yield.py`、`gap_split.py` | `--section search` 复跑「改搜索词」那节没有词级战绩可看，改词只能凭感觉 |
-
-**而且没有任何工作流写过 no-Python 的降级路径**（`AGENTS.md` 只说了「没有 Python
-时跳过自检」，那讲的是 `doctor.py`）。用户照 README 跳过 Python，走到 `/job-rank`
-Step 1.7 时会撞上一句「跑 `python tools/prescreen.py`」。
-
-这条不是要求把 Python 变成必装——`/job-apply` 一行 Python 都不调；`/job-setup`
-也只在 `--section search` 复跑「改搜索词」那一节时用 Python 读每个词抓过的真实
-战绩（`query_yield.py`）与跑偏情况（`gap_split.py`），没有它这一节照问，词只能
-用户自己想（`workflows/job-setup.md`：「再让他从零想关键词是浪费」）。是要求
-**表里别少说**：少说的代价是用户在流程中途才发现，而那时他已经投入了。
-
-## 判据
-
-README 在 Python 用途摘要旁链接到 SETUP 的完整清单。测试逐项比较工作流里的
-Python 调用者与清单中的命令，避免说明文案或表头改写时误报。
-"""
 
 import re
 import unittest
@@ -89,16 +60,7 @@ class ThePythonRowNamesEveryCommandThatUsesIt(unittest.TestCase):
             + f"\n实际在调的：{sorted(cmds)}")
 
     def test_python_stays_optional_for_the_core_two(self):
-        """反向：`/job-apply` 一个 Python 工具都不调；`/job-setup` 只在
-        `--section search` 复跑那节读词级战绩，第一次填资料没有它也走得完。
-        再多一环，「强烈建议」就得改口「必装」。
-
-        这条以前拿裸的 `setup` / `apply` 去比 `job-` 开头的命令名——那个集合里
-        永远没有这两个字，等于没判任何东西。换成真名才照见现实：`/job-setup`
-        确实调了 `query_yield.py` 与 `gap_split.py`（`workflows/job-setup.md`
-        「重跑这一节时（`--section search`），先看实测产出再问」），所以这里
-        锁的是**它调用的集合**，不是「它不碰 Python」。集合变了就重新核口径。
-        """
+        """建档及搜索诊断都有无 Python 路径。"""
         cmds = commands_needing_python()
         with self.subTest(cmd="job-apply"):
             self.assertNotIn(
@@ -113,10 +75,9 @@ class ThePythonRowNamesEveryCommandThatUsesIt(unittest.TestCase):
         with self.subTest(cmd="job-setup"):
             self.assertEqual(
                 calls("job-setup"),
-                {"python tools/query_yield.py", "python tools/gap_split.py"},
-                "`/job-setup` 用到的 Python 工具不止「改搜索词」复跑那两个了——"
-                "第一次填资料若也开始离不开 Python，两份文档就不能再把它写在"
-                "「强烈建议」那一档，得改成必装")
+                {"python tools/query_yield.py", "python tools/gap_split.py",
+                 "python tools/setup_user.py"},
+                "建档的可选工具有变化，请核对 SETUP.md 和无 Python 时的路径")
         with self.subTest(cmd="job-apply calls"):
             self.assertEqual(
                 calls("job-apply"), set(),

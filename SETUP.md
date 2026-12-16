@@ -100,14 +100,14 @@ npm install -g @anthropic-ai/claude-code
 | 命令 | Python 提供的功能 | 没装时 |
 |---|---|---|
 | `/job-dashboard` | 本机总览页、状态按钮和投后统计 | 查看 Markdown 材料，用 `/job-outcome <公司>` 记录结果 |
-| `/job-setup --section search` | 改搜索词前统计历史产出和跑偏情况 | 按已有资料重新讨论搜索词 |
+| `/job-setup`、`/job-setup --section search` | 新建用户、清点材料，改搜索词前统计历史产出和跑偏情况 | 手动建档和清点，按已有资料重新讨论搜索词 |
 | `/job-scrape`、`/job-rank` | 保存职位正文、评分前预筛和去重 | 由助手评估，后续可能需要重抓正文 |
 | `/job-auto` | 写回搜索词表现 | 本轮继续，搜索词的自动统计不更新 |
 | `/job-upskill` | 汇总专业能力与行业经验差距 | 根据已有岗位评估整理差距 |
 | `/job-resume --applied` | 找出每笔投递对应的职位描述 | 按投递记录核对本地职位快照，能对应上的岗位照常分析 |
 | `/job-add-template` | 检查模板撞名 | 由助手检查现有模板名称 |
 | `/job-refresh` | 保存刷新记录 | 当次刷新继续，历史刷新记录不自动更新 |
-| `/job-outcome` | 计算用户主动查询的跟进情况 | 用户自己判断是否跟进 |
+| `/job-outcome` | 查找投递记录，计算用户主动查询的跟进情况 | 手动核对记录，用户自己判断是否跟进 |
 | `/job-rank`、`/job-outcome`、`/job-gmail-sync`、`/job-interview`、`/job-user`、`/job-cv`、`/job-reset` | 完成后刷新总览数据 | 已生成材料仍可查看，总览数据不自动刷新 |
 
 检查：
@@ -616,6 +616,7 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/resume_refresh.py
   python tools/score.py
   python tools/serve.py
+  python tools/setup_user.py
   python tools/stale_materials.py
   python tools/template_usage.py
   python tools/trim_opening.py

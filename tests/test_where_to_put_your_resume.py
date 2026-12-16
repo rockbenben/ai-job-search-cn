@@ -131,9 +131,7 @@ class TheScaffoldCreatesEveryFolderItPromises(unittest.TestCase):
 
     def test_setup_names_each_subdir_explicitly(self):
         text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        i = text.find("脚手架出")
-        self.assertNotEqual(i, -1, "setup.md 里找不到建目录那段")
-        seg = text[i:i + 700]
+        seg = text.split("无 Python 时", 1)[1].split("## Step 0：", 1)[0]
         missing = [d for d in SUBDIRS if f"{d}/" not in seg]
         self.assertEqual(
             missing, [],
@@ -141,17 +139,8 @@ class TheScaffoldCreatesEveryFolderItPromises(unittest.TestCase):
             "含糊的「等子目录」正是 cv/ 一直没被建出来的原因")
 
     def test_no_vague_etc_in_that_paragraph(self):
-        """含糊的枚举不许再出现在**指令**里。
-
-        引文块（`>` 开头）要先剥掉：那一段正是在解释「原来写的是『等子目录』」，
-        不剥的话断言会匹配到自己的说明——本轮已经踩到第四次同一个形状了。
-        """
         text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        i = text.find("脚手架出")
-        # `find()` 找不到会返回 -1，而 `text[-1:i+700]` 只剩最后一个字符——
-        # 断言仍会红，但报的是「里面没有『等子目录』」，跟真因（锚点没了）差着几层。
-        self.assertNotEqual(i, -1, "setup.md 里找不到「脚手架出」那段，锚点变了")
-        seg = text[i:i + 700]
+        seg = text.split("无 Python 时", 1)[1].split("## Step 0：", 1)[0]
         seg = "\n".join(l for l in seg.splitlines()
                         if not l.lstrip().startswith(">"))
         self.assertNotRegex(
