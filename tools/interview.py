@@ -79,15 +79,23 @@ def save_prep(base, folder, number, text):
 
 def render_round(data):
     stage = field(data["stage"], line=True)
-    if re.search(r"[·•]|第\s*\d+\s*轮", stage) or followups.parse_date(stage):
+    if re.search(r"[·•]|第\s*[\d一二三四五六七八九十]+\s*[轮关]", stage) or followups.parse_date(stage):
         raise ValueError("阶段不能包含轮次或分隔符")
     scene = field(data["scene"], line=True)
     if not isinstance(data["qa"], list) or not data["qa"]:
         raise ValueError("至少需要一组问答")
     parts = [f"- 场景：{scene}"]
     for i, pair in enumerate(data["qa"], 1):
-        parts.extend([f"### Q{i} {field(pair['q'], line=True)}",
-                      f"**答**：{field(pair['a'])}", f"**反馈**：{field(pair['feedback'])}"])
+        parts.extend([f"### Q{i} {field(pair['q'], line=True)}", f"**答**：{field(pair['a'])}"])
+        feedback = field(pair["feedback"])
+        if "star" in pair:
+            star = pair["star"]
+            if not isinstance(star, dict) or set(star) != set("STAR"):
+                raise ValueError("案例需分别提供情境、任务、行动、结果")
+            details = "；".join(label + "：" + field(star[k], line=True)
+                                for k, label in zip("STAR", ("情境", "任务", "行动", "结果")))
+            feedback += "\n" + details
+        parts.append(f"**反馈**：{feedback}")
     return stage, parts
 
 

@@ -100,7 +100,11 @@ def problems_in(text: str) -> list:
     """
     out = []
     for keyword, checker in SECTIONS:
+        if len(re.findall(r"^##[ \t]+" + re.escape(keyword), text, re.M)) > 1:
+            out.append((keyword, "同一渠道有多段正文，请核对后保留最终版本"))
         raw = _raw_section(text, keyword)
+        if re.search(r"\[(?:YOUR|TARGET|COMPANY|CANDIDATE|JOB)_[A-Z0-9_]+\]", raw):
+            out.append((keyword, "正文仍有未替换的模板字段"))
         body = _ap._named_section(text, keyword)
         if _dense(raw) >= 30 and _dense(body) < _dense(raw) * _VACUOUS_RATIO:
             out.append((keyword,

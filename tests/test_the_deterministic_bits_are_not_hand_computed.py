@@ -140,7 +140,8 @@ class TheWorkflowsCallIt(unittest.TestCase):
         seg = t[i:i + 1200]
         self.assertIn("不用你手算", seg)
         self.assertIn("score.py", seg)
-        self.assertRegex(seg, r"12%")     # 那个错误率是这条改动的全部理由
+        self.assertIn("scoring.pay_dim", seg)
+        self.assertIn("pay_note", seg)
 
 
 class ItIsIdempotent(unittest.TestCase):

@@ -213,6 +213,27 @@ def adjust_of(breakdown) -> dict:
     return out
 
 
+def profile_weights(text):
+    """读取模板中的四项百分数。无自定义时沿用原来的默认计算。"""
+    clean = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    sections = re.findall(r"^##[ \t]+评分权重[ \t]*\n(.*?)(?=^##[ \t]|\Z)", clean, re.M | re.S)
+    if not sections:
+        return None, ""
+    weights = {}
+    if len(sections) == 1:
+        for key in DIM_WEIGHTS:
+            matches = re.findall(r"^[ \t]*[-*]?[ \t]*" + key +
+                                 r"[：:][ \t]*(\d{1,3}(?:\.\d+)?)[ \t]*%?[ \t]*$",
+                                 sections[0].replace("**", ""), re.M)
+            if len(matches) == 1:
+                weights[key] = float(matches[0])
+    if len(weights) != len(DIM_WEIGHTS) or abs(sum(weights.values()) - 100) > 1e-8:
+        return None, "评分权重缺项、重复或合计不为 100，已按默认比例计算"
+    if all(weights[k] == v * 100 for k, v in DIM_WEIGHTS.items()):
+        return None, ""
+    return weights, "按你设定的权重 " + "/".join(f"{n:g}" for n in weights.values()) + " 计算"
+
+
 def composite(dims: dict, adjust=None, *, weights=None) -> int:
     """四维加权和 + 四维之外的加减分（取值见 `adjust_of`）。
 
@@ -221,8 +242,16 @@ def composite(dims: dict, adjust=None, *, weights=None) -> int:
     """
     extra = sum(v for v in adjust.values()
                 if isinstance(v, (int, float))) if isinstance(adjust, dict) else 0
+    if weights is not None:
+        import math
+        if (not isinstance(weights, dict) or set(weights) != set(DIM_WEIGHTS)
+                or any(type(w) not in (int, float) or not math.isfinite(w) or w < 0
+                       for w in weights.values())):
+            raise ValueError("各项权重必须齐全，且为非负有限数")
     active = {k: w for k, w in (DIM_WEIGHTS if weights is None else weights).items()
               if not (k == "薪资与职级" and dims.get(k) is None)}
+    if not sum(active.values()):
+        raise ValueError("参与评分的项目至少要有一个正权重")
     return round(sum(dims[k] * w for k, w in active.items()) / sum(active.values()) + extra)
 
 
@@ -235,14 +264,14 @@ def snap_coarse(v: int) -> int:
     return max([c for c in COARSE_LEVELS if c <= v] or [COARSE_LEVELS[0]])
 
 
-def calculated_score(entry: dict, breakdown: dict, floor, expect, *, coarse: bool):
+def calculated_score(entry: dict, breakdown: dict, floor, expect, *, coarse: bool, weights=None):
     """算出评分明细、综合分和档次。缺少人工判断的分数交回调用方。"""
     dims = {k: breakdown.get(k) for k in DIM_WEIGHTS}
     dims["薪资与职级"] = pay_dim(entry, floor, expect)
     if coarse:
         for key in ("强度与公司性质", "发展与风险"):
             dims[key] = snap_coarse(dims[key])
-    score = composite(dims, adjust_of(breakdown))
+    score = composite(dims, adjust_of(breakdown), weights=weights)
     return dims, score, verdict_of(score, dims["技能与经验"])
 
 

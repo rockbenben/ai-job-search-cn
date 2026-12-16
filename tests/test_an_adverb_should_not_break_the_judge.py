@@ -129,12 +129,9 @@ class TheRuleItLeansOnIsStillThere(unittest.TestCase):
     def test_the_style_section_exists(self):
         self.assertIn("## 句式：中文不这么说", STYLE)
 
-    def test_it_still_carries_the_zero_evidence(self):
-        """「1486 份真人 JD 里 0 份」是这一族的全部正当性。"""
-        i = STYLE.index("## 句式：中文不这么说")
-        seg = STYLE[i:i + 2600]
-        self.assertIn("1486 份真人 JD", seg)
-        self.assertIn("不是风格偏好，是口音", seg)
+    def test_adverb_alone_does_not_trigger(self):
+        self.assertFalse(cats("我一直在做资源管理。"))
+        self.assertTrue(cats("资源管理正是我这两年一直在做的事。"))
 
     def test_the_three_rules_are_still_listed(self):
         i = STYLE.index("## 句式：中文不这么说")

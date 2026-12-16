@@ -35,7 +35,11 @@ def verified_search(evidence, site, query, city, rows):
     try:
         url = urlsplit(str(evidence.get("url") or ""))
         host = url.hostname or ""
+        if url.username is not None or url.port == 0:
+            return False
     except ValueError:
+        return False
+    if site not in DOMAINS or not isinstance(query, str) or not isinstance(city, str):
         return False
     domain = DOMAINS[site]
     params = parse_qs(url.query, keep_blank_values=True)

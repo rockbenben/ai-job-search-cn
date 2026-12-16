@@ -54,6 +54,7 @@ jobs:
       - run: python tools/lint_skills.py
       - name: Check workflow automation and references
         run: python tools/lint_agent_docs.py --wiring
+      - run: python tools/lint_reference_docs.py
 
   security-guards:
     name: Security guards (permissions, gitignore, manifests)

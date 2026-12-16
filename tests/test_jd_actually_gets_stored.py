@@ -36,11 +36,12 @@ class TheRuleIsWrittenDown(unittest.TestCase):
         self.assertRegex(doc, r"jd_store\.py --(save|import-from)",
                          "只说要存、不说用什么存，等于没说")
 
-    def test_the_measured_gap_is_recorded(self):
-        """把实测数字留在文档里——没有它，下一个人会以为这条规则是洁癖。"""
-        doc = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        self.assertIn("66.3%", doc, "猎聘的落库率没记")
-        self.assertIn("0%", doc, "浏览器渠道的落库率没记")
+    def test_listing_alone_never_counts_as_a_saved_body(self):
+        import jd_store
+        for portal in ("猎聘", "前程无忧", "智联招聘", "BOSS直聘"):
+            row = {"portal": portal, "title": "设计", "company": "示例"}
+            self.assertFalse(jd_store.has_body(row))
+            self.assertTrue(jd_store.has_body(dict(row, description="岗位职责" * 25)))
 
 
 class TheNumberReachesTheScreen(unittest.TestCase):

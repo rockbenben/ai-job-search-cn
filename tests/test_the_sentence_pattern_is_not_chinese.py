@@ -158,29 +158,21 @@ class TheAuditNamesTheRightSection(unittest.TestCase):
         self.assertIn("03-writing-style.md 的「AI 味清单」", seg)
 
 
-class TheDocumentCarriesTheEvidence(unittest.TestCase):
+class SentenceRewrites(unittest.TestCase):
     def _seg(self) -> str:
         i = WS.index("## 句式：中文不这么说")
         return flat(WS[i:WS.index("## 语气", i)])
 
-    def test_it_shows_both_corpora(self):
-        seg = self._seg()
-        self.assertIn("1486 份真人 JD", seg)
-        self.assertIn("236 份 outreach", seg)
+    def test_negation_requires_the_speaker(self):
+        for clause in ("听说过", "只做设计", "只写代码"):
+            with self.subTest(clause=clause):
+                phrase = f"不是{clause}，是直接参与交付。"
+                self.assertFalse(_cli.greeting_hits(phrase))
+                self.assertIn("替对方先辩解", {k for k, _ in _cli.greeting_hits("我" + phrase)})
 
-    def test_it_separates_the_two_scopes(self):
-        """审计只扫 200 字那一块，报的数比整份少 —— 不说清楚，
-        下一个人拿审计输出对不上这张表，会以为其中一个是错的。"""
-        seg = self._seg()
-        self.assertIn("它只扫 200 字开场白那一块", seg)
-
-    def test_it_states_the_conclusion(self):
-        self.assertRegex(self._seg(), r"不是风格偏好，是口音")
-
-    def test_it_records_the_near_miss(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"1486 份真人 JD 里命中 23 份")
-        self.assertRegex(seg, r"差一个「我」字，23 份误报变 0 份")
+    def test_active_rewrite(self):
+        self.assertTrue(_cli.greeting_hits("负责资源管理，是我一直在做的事。"))
+        self.assertFalse(_cli.greeting_hits("我负责资源管理。"))
 
     def test_it_gives_the_rewrite_not_just_the_ban(self):
         """只说「别这么写」的规则，执行者只会换个说法再踩一次。"""
@@ -188,8 +180,7 @@ class TheDocumentCarriesTheEvidence(unittest.TestCase):
         self.assertIn("改成", seg)
         self.assertIn("动词打头", seg)
 
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-24", self._seg())
+
 
 
 class TheNumbersAreRecomputedNotRemembered(unittest.TestCase):

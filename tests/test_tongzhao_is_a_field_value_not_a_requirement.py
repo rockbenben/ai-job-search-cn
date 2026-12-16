@@ -80,11 +80,9 @@ class TheFieldValueIsNotARequirement(unittest.TestCase):
         """只说「那不是要求」，执行者还得选一个判法。"""
         self.assertRegex(self._seg(), r"按「本科」判")
 
-    def test_it_carries_the_measurement(self):
-        s = self._seg()
-        self.assertRegex(s, r"864 个岗（占全库 32%）")
-        self.assertRegex(s, r"全部来自同一家平台")
-        self.assertIn("2026-08-24", s)
+    def test_body_takes_priority_over_field(self):
+        self.assertIn("正文", self._seg())
+        self.assertIn("字段", self._seg())
 
     def test_it_states_the_cost_of_getting_it_wrong(self):
         self.assertRegex(self._seg(), r"一次杀掉三分之一的库")

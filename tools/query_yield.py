@@ -116,7 +116,22 @@ def is_runnable(q: str) -> bool:
     高匹配率低得值得看见），但**不能进可执行块**——`-q "账号求职期望(AI产品经理)"`
     粘到 CLI 里只会报错，而用户不一定会先读一遍就照抄。
     """
-    return not q.startswith(("账号求职期望", "期望:", "期望："))
+    return (isinstance(q, str) and bool(q.strip())
+            and not re.search(r'[\x00-\x1f"`]|\[[A-Z][A-Z_0-9]*\]', q)
+            and not q.strip().startswith(("账号求职期望", "期望:", "期望：")))
+
+
+def search_plan(words, city, disabled):
+    """只构造参数，不访问网络。已关闭渠道不出现在兜底查询里。"""
+    from browser_results import DOMAINS
+    if not is_runnable(city) or not isinstance(words, list) or not words:
+        raise ValueError("请填写城市和搜索词列表")
+    if not all(is_runnable(q) for q in words):
+        raise ValueError("搜索词为空、含占位符或不是可执行的关键词")
+    sites = [s for s in PORTALS if s not in disabled]
+    return [dict(query=q, city=city.strip(), jobage=14, sites=sites,
+                 fallback=[f'site:{DOMAINS[s]} "{q}" {city.strip()}' for s in sites if s in DOMAINS])
+            for q in dict.fromkeys(" ".join(word.split()) for word in words)]
 
 
 def collect(seen: dict) -> tuple[dict, int, int]:
@@ -665,6 +680,7 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help="真的写回 search-queries.md")
     ap.add_argument("--user", help=_cli.HELP_USER)
     ap.add_argument("--today", default="", help="写进标题的日期（默认从库里最新 first_seen 取）")
+    ap.add_argument("--plan", action="store_true", help="从标准输入读取城市和词表，生成搜索参数")
     args = ap.parse_args(argv)
     # **在任何一条早退之前就验。** 这几个工具都有「只报不写」的那条路，
     # 验证挪到写盘那一步的话，敲错日期的人会先拿到一份看着正常的输出
@@ -672,6 +688,17 @@ def main(argv=None) -> int:
     _today = _cli.parse_today(args.today)
 
     user = _cli.pick_user(args.user or "", root=ROOT)
+    if args.plan:
+        import portal_budget
+        if args.apply:
+            ap.error("生成搜索参数时不能写回统计")
+        try:
+            data = json.load(sys.stdin)
+            plan = search_plan(data["queries"], data["city"], portal_budget.switched_off(user, root=ROOT))
+        except (KeyError, ValueError, TypeError) as exc:
+            ap.error(f"请核对输入中的 city 与 queries：{exc}")
+        print(json.dumps(plan, ensure_ascii=False))
+        return 0
     store = ROOT / "users" / user / "job_scraper" / "seen_jobs.json"
     if not store.is_file():
         raise SystemExit(_cli.no_store(store))

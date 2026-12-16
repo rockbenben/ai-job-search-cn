@@ -5,26 +5,13 @@
 
 ## 数据流：单一数据源
 
-`profile/candidate.md`、`resume/main.typ` 均为**活动用户**目录下的个人数据
-（`users/<活动用户>/profile/candidate.md`、`users/<活动用户>/resume/main.typ`；
-路径解析见 `AGENTS.md`「活动用户与多用户」）；`resume/template.typ` 是仓库共享模板，
-不属于活动用户目录。
-
-```
-profile（profile/candidate.md）
-        ↓ 一次生成
-   主简历 resume/main.typ  ←→ 在线简历（猎聘等，内容同源）
-        ↓ /job-cv 时按岗微调
-   定制版 → 编译 → 校验 → PDF
-```
+活动用户的 `profile/candidate.md` 提供事实，`resume/main.typ` 提供主简历。共享模板只供建档和登记，按岗定制走 `/job-cv`，模板选择遵循 `job-apply.md` 第 5 步。
 
 ## 定制的边界（硬性）
 
 - **允许**：调整「个人优势」段的排序与措辞；调整经历要点中哪几条前置。
 - **禁止**：重排章节结构、增删经历、修改任何数字或日期。
 
-**理由**：国内 HR 常同时查看在线简历与 PDF。两份说法不一致，
-比说得不够好更具破坏性。
 
 ## 简历结构
 
@@ -133,9 +120,6 @@ profile（profile/candidate.md）
   同理，这一档的「教育背景」要写得比社招厚（专业课、GPA/排名、奖学金、
   竞赛、毕业时间），社招那份只留学校专业学历时间四项就够。
 
-  > 本文件下面「页数」那一节已经点到应届生（「一段实习 + 课程项目……压不满 2 页
-  > 就写 1 页」）—— **知道有这类用户，却只在长度上照顾了，顺序上没有。**
-  > 一条规则只写在一个维度上，另一个维度照样会错。
 
 **怎么定**：`/job-setup` 读过用户的资料，知道他是什么行业、**在职业的哪一段**。顺序在那时定下来、
 写进 `profile/candidate.md`，此后所有 `/job-cv` 一律照用。**框架不提供行业清单，
@@ -163,36 +147,16 @@ profile（profile/candidate.md）
 
 ## 模板用法
 
-模板（`resume/template.typ`）导出三个函数：`resume`、`section`、`entry`。
+默认模板用法见 `resume/example.typ` 与 `resume/template.typ`。定制版必须自包含，不写 `#import`。自定义模板以各自的 `TEMPLATE.md` 为准。
 
-> ⚠️ **下面这段示例是在说明共享模板的调用方式，不是定制版该长的样子。**
-> 定制版必须**自包含**（把骨架的定义原样复制到产物顶部，见 5b），
-> **不写 `#import`**——`documents/applications/<公司>_<岗位>/` 下没有
-> `template.typ`，照抄这一行会直接编译失败。
-> 另外自定义模板**未必**叫 `resume()`/`section()`/`entry()`，
-> 函数名以它自己的 `TEMPLATE.md` 为准。
+下面仅演示共享模板的接口，供编译测试使用。
 
 ```typst
 #import "template.typ": resume, section, entry
-
-#show: resume.with(
-  姓名: "姓名",
-  联系: ("城市", "手机", "test@example.com"),
-)
-
-#section("个人优势")
-- 第一条
-- 第二条
-
+#show: resume.with(姓名: "姓名", 联系: ("城市", "手机", "test@example.com"))
 #section("工作经历")
-#entry(
-  职位: "职位名", 时间: "2023/03 - 至今", 单位: "公司名 · 城市",
-  要点: ("要点一。", "要点二。"),
-)
+#entry(职位: "职位", 时间: "2023/03 - 至今", 单位: "公司", 要点: ("交付成果。",))
 ```
-
-`entry` 内部用 `block(breakable: false)` 包裹，**天然防止标题与内容分页**
-（旧排版方案下需要手工插入分页控制指令才能做到同样效果）。
 
 ## 照片（可选）
 
@@ -204,25 +168,8 @@ profile（profile/candidate.md）
 
 ## 已知陷阱
 
-- **`@` 的转义规则分两种情形，不要混淆**：
-  - 在 **raw markup 正文**里裸写 `@`（例如段落文字里直接敲 `test@example.com`）
-    会被当作 Typst 的引用语法解析，报 `label ... does not exist in the document`，
-    正文中的 `@` 需要转义或改写。
-  - 但在**字符串字面量**里（如 `resume` 的 `联系` 元组、`entry` 的字符串参数）的
-    `@` **不需要也不能转义**，直接写 `"test@example.com"` 即可；写成
-    `"test\@example.com"` 编译虽然仍会成功，但反斜杠会被当作字面字符一起塞进
-    渲染结果 —— PDF 文本层会变成 `test\@example.com`，ATS/`pdftotext`
-    提取邮箱字段时会失配。详见 `resume/README.md`「已知陷阱」。
-- **项目符号写成 Typst 原生列表（`- 文字`），不要手写 `· 文字`。**
-  模板用 `set list(marker: [·])` 把行首符号渲染成中文简历常见的 `·`，
-  所以**看起来是 `·`、写的时候是 `-`**。`entry` 的 `要点` 参数内部也走 `list(..要点)`。
-  > 差别在**续行**：原生列表的第二行会自动悬挂缩进，手写「`· 文字`」不会——
-  > 换行后的文字和 `·` 顶格，扫读时会被误当成新的一条。一条要点只要超过一行，
-  > 这个区别就看得出来。（本条原来写的是相反的说法——「`·` 开头的行是普通文本，
-  > 刻意避免 Typst 列表」——那是模板改用原生 list 之前的事，**改了实现没改文档**。）
+Typst 使用原生列表，不手写项目符号。核对链接、邮箱转义、跨页条目与字体，长段落换页后仍要能识别对应经历。
 
 ## 编译与校验
 
-由 `/job-cv` 执行 `job-apply.md` 第 5 步。校验包含：**不超过**页数上限（不是「恰好」，见上面「页数」一节）、无孤行、
-`pdftotext -layout -enc UTF-8` 提取的文本层中文无乱码、
-联系方式为可选中文字、阅读顺序正确、JD 关键词覆盖。
+由 `/job-cv` 执行 `job-apply.md` 第 5 步。用 `tools/verify_pdf.py` 的 `--max-pages` 指定上限，`--cjk` 检查中文，`--contains` 逐项核对联系方式。默认模板用 `--compare-typ` 对比主简历与定制源文件。仍要人工核对事实归属、阅读顺序、孤行、溢出和岗位相关性。

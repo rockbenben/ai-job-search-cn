@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -54,6 +55,21 @@ def rank_errors(entry, detail=None):
     errors = []
     if "deprioritized" in entry:
         errors.append("已评分岗位还留有待评时的降权标记")
+    for field in ("硬性条件", "硬门"):
+        if field not in breakdown:
+            continue
+        decisions = breakdown[field]
+        if not isinstance(decisions, dict):
+            errors.append("硬性条件应按名称填写判定")
+            continue
+        for name, result in decisions.items():
+            if not isinstance(name, str) or not (_cli.gate_of(name) or name in ("地点", "工作地点")):
+                errors.append(f"请核对硬性条件名称：{name}")
+            if result not in ("PASS", "FLAG", "FLAG，非 FAIL", "FAIL", "未知", "不适用", "待确认",
+                              "不过", "不过关", "不减分", "需留意", "需处理"):
+                errors.append(f"请核对「{name}」的判定")
+            if result in ("FAIL", "不过", "不过关") and entry.get("rank_score") is not None:
+                errors.append("不满足硬性条件的岗位不能同时有综合分")
     if scoring.is_scoreless(entry):
         return errors
     if entry.get("eduLevel") in ("硕士", "博士"):
@@ -75,7 +91,7 @@ def rank_errors(entry, detail=None):
     return errors
 
 
-def prepare_rank(current, submitted, floor, expect):
+def prepare_rank(current, submitted, floor, expect, weights=None):
     """只合并评分字段，保留平台字段与用户最新状态。"""
     if current.get("status") not in ("new", "ranked") or current.get("evaluated"):
         raise ValueError("岗位状态已改变或已有深评，请重新读取")
@@ -123,7 +139,7 @@ def prepare_rank(current, submitted, floor, expect):
             raise ValueError("这里只写回粗筛，深评从评估文件写回")
         if floor is None or expect is None:
             raise ValueError("求职资料中的年包底线或期望区间无法读取")
-        dims, score, verdict = scoring.calculated_score(job, breakdown, floor, expect, coarse=True)
+        dims, score, verdict = scoring.calculated_score(job, breakdown, floor, expect, coarse=True, weights=weights)
         breakdown.update(dims)
         note = scoring.pay_note(job, floor, expect)
         if note:
@@ -180,6 +196,9 @@ def main(argv=None):
     path = base / "job_scraper/seen_jobs.json"
     seen = _cli.seen_of(_cli.read_json(args.input or path))
     candidate = (base / "profile/candidate.md").read_text(encoding="utf-8")
+    weights, note = scoring.profile_weights(candidate)
+    if note:
+        print(note, file=sys.stderr)
     errors = []
     updates = {}
     if args.input:
@@ -199,7 +218,11 @@ def main(argv=None):
                 errors.append(f"{key}：岗位已移走或已标为不投、下线，请重新读取")
                 continue
             try:
-                entry = prepare_rank(current, entry, floor, expect)
+                entry = prepare_rank(current, entry, floor, expect, weights=weights)
+                if note:
+                    entry["rank_breakdown"]["权重说明"] = note
+                else:
+                    entry["rank_breakdown"].pop("权重说明", None)
             except ValueError as exc:
                 errors.append(f"{key}：{exc}")
                 continue

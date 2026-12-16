@@ -124,12 +124,29 @@ def cjk_ratio(text):
     return len(_CJK.findall(body)) / len(body) if body else 0.0
 
 
+def check_sources(original, draft):
+    """检查默认 Typst 模板中可直接识别的事实，允许重排要点。"""
+    if re.search(r"\[YOUR_[A-Z0-9_]+\]", draft):
+        raise VerificationError("简历仍有未填写的模板字段")
+    for pattern, label in ((r'#section\s*\(\s*"[^"]+"', "章节"),
+                           (r'#entry\s*\(|(?:姓名|头衔|职位|时间|单位)\s*:\s*(?:"[^"]*"|\[.*\])', "经历"),
+                           (r'\d+(?:[.,]\d+)*%?', "数字或日期")):
+        before, after = (re.findall(pattern, s) for s in (original, draft))
+        if label == "数字或日期":
+            before.sort()
+            after.sort()
+        if before != after:
+            raise VerificationError(f"定制简历的{label}发生变化，请核对")
+
+
 def verify_pdf(pdf_path, expected_pages=None, min_chars=1, required_text=(),
-               expect_cjk=False):
+               expect_cjk=False, max_pages=None):
     pdf_path = Path(pdf_path)
     if not pdf_path.is_file():
         raise VerificationError(f"找不到这个 PDF：{pdf_path}")
 
+    if max_pages is not None and not 1 <= count_pages(pdf_path) <= max_pages:
+        raise VerificationError("页数超出允许范围")
     if expected_pages is not None:
         actual_pages = count_pages(pdf_path)
         if actual_pages != expected_pages:
@@ -183,7 +200,11 @@ def build_parser():
         description="检查生成的 PDF：页数对不对，招聘系统能不能把里面的字抽出来。"
     )
     parser.add_argument("pdf", type=Path, help="要检查的 PDF 文件")
-    parser.add_argument("--pages", type=int, help="页数必须正好是这个数")
+    pages = parser.add_mutually_exclusive_group()
+    pages.add_argument("--pages", type=int, help="页数必须正好是这个数")
+    pages.add_argument("--max-pages", type=int, help="页数上限，允许少于上限")
+    parser.add_argument("--compare-typ", nargs=2, type=Path, metavar=("BASE", "DRAFT"),
+                        help="对比主简历与定制版的章节、履历和数字")
     parser.add_argument(
         "--min-chars",
         type=int,
@@ -207,9 +228,11 @@ def build_parser():
 def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
+        if args.compare_typ:
+            check_sources(*(p.read_text(encoding="utf-8-sig") for p in args.compare_typ))
         verify_pdf(args.pdf, args.pages, args.min_chars, args.contains,
-                   expect_cjk=args.cjk)
-    except VerificationError as exc:
+                   expect_cjk=args.cjk, max_pages=args.max_pages)
+    except (VerificationError, OSError, UnicodeError) as exc:
         print(f"没通过：{args.pdf}：{exc}", file=sys.stderr)
         return 1
     print(f"检查通过：{args.pdf}")

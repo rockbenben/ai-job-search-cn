@@ -620,6 +620,8 @@ python tools/archive.py --revive --apply   # 整个拉回热库（不加 --apply
 
 批次条目保留原 `url` 和 `title`，填 `"status": "ranked"`、`"rank_date": "YYYY-MM-DD"`、`rank_verdict`、`rank_score` 和 `rank_breakdown`。有明确截止日期才传条目级 `"deadline": "YYYY-MM-DD"`，别写 `null` 占位。
 
+`rank_breakdown.权重说明` 由工具填写，记录自定义权重或退回默认值的原因，默认配置无需填写。
+
 - 正常粗筛传 `"rank_verdict": "粗筛：待计算"`、`"rank_score": null`。明细示例（另按实际补齐硬性条件和证据）：
 
 ```json

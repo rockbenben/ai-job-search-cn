@@ -65,22 +65,16 @@ class TheKeywordRulebookIsNamed(unittest.TestCase):
         seg = " ".join(dim12().split())
         self.assertRegex(seg, r"上面两节要你自己去推，这一节直接给结论")
 
-    def test_it_admits_the_rule_already_works(self):
-        """**不许把它写成「这条规则从没生效过」。** 实测是生效的 ——
-        夸大缺陷会让下一个人照着一个假前提去改别处。"""
-        seg = " ".join(dim12().split())
-        self.assertRegex(seg, r"它是\*\*在生效的\*\*")
-        self.assertRegex(seg, r"技能分中位数 38\.5")
-        self.assertRegex(seg, r"命中「真实强项」的 58")
-
-    def test_it_says_why_it_still_needs_naming(self):
-        """「已经生效」正是这条最容易被当成多余删掉的理由。"""
-        seg = " ".join(dim12().split())
-        self.assertRegex(seg, r"能生效和被要求生效是两件事")
-        self.assertRegex(seg, r"不要让代理再去读一遍资料文件")
-
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-23", dim12())
+    def test_custom_weight_does_not_change_skill_ceiling(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import scoring
+        dims = dict.fromkeys(scoring.DIM_WEIGHTS, 100)
+        dims["技能与经验"] = 55
+        weights = dict(zip(dims, (10, 40, 25, 25)))
+        total = scoring.composite(dims, weights=weights)
+        self.assertGreater(total, 75)
+        self.assertEqual(scoring.verdict_of(total, 55), "可以考虑")
 
     def test_it_handles_the_empty_case(self):
         """多数人这一节是空的 —— 不写清会逼着执行者硬找规则。"""

@@ -135,6 +135,10 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
     store, plan_stamp = _cli.load_json_stamped(p)
     seen = _cli.seen_of(store)          # 老库形态在这里也要容忍
     floor, expect = _bounds(user)
+    profile = ROOT / "users" / user / "profile/candidate.md"
+    weights, note = scoring.profile_weights(profile.read_text(encoding="utf-8-sig") if profile.is_file() else "")
+    if note:
+        print(note, file=sys.stderr)
     if floor is None or expect is None:
         return [], {"读不出底线或期望区间": 1}
     # **有 `evaluation.md` 的一律不碰。** `来源` 那一栏说的是「这个分怎么来的」，
@@ -176,15 +180,16 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
             skip["要判断的三维不全"] += 1
             continue
         dims = dict(judged, **{"薪资与职级": b.get("薪资与职级")})
-        new, score, verdict = scoring.calculated_score(v, b, floor, expect, coarse=not deep)
+        new, score, verdict = scoring.calculated_score(v, b, floor, expect, coarse=not deep, weights=weights)
         pay = new["薪资与职级"]
         pre = "粗筛：" if _cli.is_triage(v.get("rank_verdict")) else ""
         if (new == dims and score == v.get("rank_score")
-                and pre + verdict == (v.get("rank_verdict") or "")):
+                and pre + verdict == (v.get("rank_verdict") or "")
+                and note == (b.get("权重说明") or "")):
             continue
         row = {"key": key, "entry": v, "dims": new, "score": score,
                "verdict": pre + verdict, "doc": None, "text": None,
-               "store_stamp": plan_stamp,
+               "store_stamp": plan_stamp, "weight_note": note,
                "old": (dict(dims), v["rank_score"], v.get("rank_verdict"))}
         if deep and not (doc and doc.is_file()):
             # **深评没找到评估文件就不写。**
@@ -237,6 +242,10 @@ def apply(user: str, rows: list, today: str) -> None:
             b = v["rank_breakdown"]
             old_dims, old_score, old_v = r["old"]
             b.update(r["dims"])
+            if r.get("weight_note"):
+                b["权重说明"] = r["weight_note"]
+            else:
+                b.pop("权重说明", None)
             why = scoring.rewrite_pay_said(b.get("依据") or "",
                                            r["dims"]["薪资与职级"])
             moved = "、".join(f"{k} {old_dims[k]}→{r['dims'][k]}"
@@ -274,7 +283,10 @@ def main(argv=None) -> int:
     # （实测 2026-09-01：`applied_jds --today 不是日期` 退出码 0）。
     _today = _cli.parse_today(a.today)
     user = _cli.pick_user(a.user or "", root=ROOT)
-    rows, skip = plan(user, deep=a.deep)
+    try:
+        rows, skip = plan(user, deep=a.deep)
+    except ValueError as exc:
+        ap_.error(str(exc))
     if skip.get("读不出底线或期望区间"):
         print("`candidate.md` 的「可接受底线」「期望区间」读不出年包数 —— "
               "一条都没改。补一行「（年包 N 万）」再跑")

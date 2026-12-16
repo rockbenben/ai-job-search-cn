@@ -593,7 +593,7 @@ CDP-Proxy 的 curl 与风险提示；**不要**往这条工作流的触发壳或
 - 任何一家 CLI 跑挂了的渠道
 - 一个 CLI 运行时都没有的时候（Step 1a 没过）
 
-每条网络搜索的拼法：**框架 `search-queries.md` 里那套 `site:` 域名模板**（结构）＋ **`profile/search-queries.md` 里用户真实的关键词**（内容）。
+按 `workflows/reference/search-queries.md` 将 `{"city":"城市","queries":["关键词"]}` 从标准输入交给 `python tools/query_yield.py --plan`，只在需要兜底时使用返回的 `site:` 查询。
 
 ### Step 2：取详情、解析
 

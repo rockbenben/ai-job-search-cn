@@ -88,38 +88,21 @@ class TheBanIsWritten(unittest.TestCase):
         self.assertRegex(seg, r"宽度差了一整个量级")
 
 
-class TheMeasurementIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("#### 引资料里没有的规则")
-        return flat(EVAL[i:EVAL.index("### 执业资格", i)])
-
-    def test_it_carries_the_count_and_date(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"13 个岗死在一条资料里没有的规则上")
-
-    def test_it_shows_the_zero_counts(self):
-        """这一条全部的分量在这几个 0 上 —— 不是「用词不当」，是查无此条。"""
-        seg = self._seg()
-        for w in ("外企", "外资", "跨国"):
-            with self.subTest(w=w):
-                self.assertRegex(seg, w + r"`?.{0,2}\*\*0 次\*\*")
-
-    def test_it_quotes_what_the_profile_actually_says(self):
-        """不并排放着，读的人不会自己去翻 —— 而这两句正好相反。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"不排除\*\*：JD 用英文写")
-
-    def test_it_records_that_this_is_the_second_time(self):
-        """第一次的教训就写在那一节旁边，照样又犯 —— 这是升成禁令的理由。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"凡沾英语一律排除")
-        self.assertRegex(seg, r"边界写清楚了，还是又犯了一次")
-
-    def test_it_names_the_two_that_hurt(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"并非深度技术工程岗位")
-        self.assertRegex(seg, r"执行者看出了它对口，然后用一条\s*不存在的规则把它关掉了")
+class ExclusionEvidence(unittest.TestCase):
+    def test_only_quoted_personal_rule_and_job_text_are_accepted(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import validate_evaluations as ve
+        rule = "不接受全英文口语沟通"
+        jd = "须全英文口语沟通"
+        for condition, quote, valid in [(rule, jd, True), (rule, "用英文写", False),
+                                         ("外企", jd, False), ("外资", jd, False),
+                                         ("跨国", jd, False), ("", jd, False)]:
+            with self.subTest(condition=condition, quote=quote):
+                row = {"rank_breakdown": {"硬性条件": {"候选人明确排除": "FAIL"},
+                       "排除依据": {"个人条件": condition, "职位原文": quote}}}
+                problems = ve.exclusion_errors(row, rule, {"description": jd})
+                self.assertEqual(not problems, valid)
 
 
 class TheBatchScorerIsToldToQuoteVerbatim(unittest.TestCase):

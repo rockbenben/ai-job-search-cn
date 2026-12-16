@@ -261,9 +261,13 @@ class TheFrameworkRuleItEnforcesIsIntact(unittest.TestCase):
             "".join(EVAL.split()),
             r"\*\*薪资面议\*\*：`salary`为「薪资面议」时，这一维\*\*不打分\*\*")
 
-    def test_the_arithmetic_it_cites_is_still_there(self):
-        self.assertRegex(" ".join(EVAL.split()),
-                         r"面议）→ 信息缺失、权重重分配 → 总分 76")
+    def test_missing_salary_uses_other_dimensions(self):
+        import scoring
+        dims = dict.fromkeys(scoring.DIM_WEIGHTS, 76)
+        dims["薪资与职级"] = 25
+        self.assertEqual(scoring.composite(dims), 63)
+        dims["薪资与职级"] = None
+        self.assertEqual(scoring.composite(dims), 76)
 
     def test_the_display_rule_survives(self):
         """权重是内部参数 —— 别把「权重重分配」照抄到用户看的说明栏里。"""

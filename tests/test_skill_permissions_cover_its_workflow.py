@@ -375,19 +375,20 @@ class SkillPermissionsCoverItsWorkflow(unittest.TestCase):
         先读那段再动手，别见标签就贴。
         """
         bad = []
-        bare_seen = 0
+
         for wf in sorted((ROOT / "workflows").rglob("*.md")):
             text = wf.read_text(encoding="utf-8")
-            bare_seen += sum(1 for label, _ in _entries.fence_blocks(text) if not label)
+
             for cmd in sorted(set(_hidden_runner_commands(text))):
                 bad.append(f"workflows/{wf.name}: 未贴标签的围栏里藏着 `{cmd}`"
                            " —— 它是要跑的命令就给围栏贴 bash，不是就移出围栏")
         self.assertGreaterEqual(
             len(list((ROOT / "workflows").rglob("*.md"))), 20,
             "workflows/ 扫空了，这条守卫在空集上恒绿")
-        self.assertGreaterEqual(
-            bare_seen, 30,
-            f"全仓库只扫到 {bare_seen} 段裸围栏 —— 配对大概是坏了（实测 2026-09-29 是 57）")
+        # 用已知输入检查解析器，仓库里裸围栏的数量可以降到零。
+        cmd = "python tools/score.py --apply"
+        self.assertTrue(_hidden_runner_commands(f"```\n{cmd}\n```"))
+        self.assertFalse(_hidden_runner_commands(f"```bash\n{cmd}\n```"))
         self.assertEqual(bad, [], "\n  " + "\n  ".join(bad))
 
     def test_the_unlabelled_fence_guard_can_fire(self):

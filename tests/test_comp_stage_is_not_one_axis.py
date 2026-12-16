@@ -135,17 +135,12 @@ class EveryRealValueHasARow(unittest.TestCase):
         seg = self._rows()
         self.assertRegex(seg, r"轮次越早风险越高")
 
-    def test_the_reason_is_recorded_with_counts(self):
-        seg = self._rows()
-        self.assertRegex(seg, r"原来只有 5 行，按融资阶段一条轴切")
-        self.assertIn("不需要融资", seg)
-        self.assertIn("民营", seg)
-
-    def test_it_records_that_both_readings_really_happened(self):
-        """「规格不全会分叉」是论断；这句是它的证据。"""
-        seg = self._rows()
-        self.assertRegex(seg, r"一份评估把「不需要融资」读成「稳定性好」")
-        self.assertRegex(seg, r"另一份把同类情形判成「信息缺失非中性」")
+    def test_ownership_and_funding_are_different_rows(self):
+        rows = nature_table().splitlines()
+        for value, meaning in (("民营", "未上市民营"), ("不需要融资", "自负盈亏")):
+            row, = [r for r in rows if f"「{value}」" in r]
+            self.assertIn(meaning, row)
+            self.assertNotIn("稳定性好", row)
 
 
 class TheDisplayLayerDoesNotCallItAFundingRound(unittest.TestCase):

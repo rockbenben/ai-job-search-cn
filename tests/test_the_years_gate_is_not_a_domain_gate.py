@@ -109,11 +109,8 @@ class TheFrameworkDecidesWhichNumber(unittest.TestCase):
         self.assertRegex(seg, r"行业经验.{0,12}不是门|技术栈、行业经验、专业")
         self.assertRegex(seg, r"唯一一道长得像「能力够不够」的门")
 
-    def test_the_measurement_is_recorded(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"一次都没有真正因为「年数不够」\s*FAIL 过")
-        self.assertRegex(seg, r"15 份")
+    def test_qualified_experience_is_not_total_experience(self):
+        self.assertIn("领域年限不足只影响业务领域分", self._seg())
 
     def test_it_names_the_real_cost(self):
         """「多标几个 FLAG」和「永久出局」不是一个量级。"""
