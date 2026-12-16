@@ -105,6 +105,7 @@ npm install -g @anthropic-ai/claude-code
 | `/job-auto` | 写回搜索词表现 | 本轮继续，搜索词的自动统计不更新 |
 | `/job-upskill` | 统计技能覆盖和需求分，汇总专业能力与行业经验差距 | 依据岗位原文核对任务 |
 | `/job-offer` | 年包换算、涨幅和多份报价比较 | 核对已知年包及条件 |
+| `/job-resume`、`/job-add-portal` | 审核简历并保存报告、生成搜索技能 | 手动核对并在聊天中报告，参考猎聘范例接入 |
 | `/job-resume --applied` | 找出每笔投递对应的职位描述 | 按投递记录核对本地职位快照，能对应上的岗位照常分析 |
 | `/job-add-template` | 检查模板撞名 | 由助手检查现有模板名称 |
 | `/job-refresh` | 保存刷新记录 | 当次刷新继续，历史刷新记录不自动更新 |
@@ -615,8 +616,10 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/jd_store.py
   python tools/outreach_header.py
   python tools/portal_budget.py
+  python tools/portal_skill.py
   python tools/prescreen.py
   python tools/query_yield.py
+  python tools/resume_audit.py
   python tools/resume_refresh.py
   python tools/score.py
   python tools/serve.py

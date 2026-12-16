@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util"
+import { search } from "./commands/search.ts"
+import { detail } from "./commands/detail.ts"
+
+function positive(value: string) {
+  const n = Number(value)
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(n)) throw Error("参数应为正整数")
+  return n
+}
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      query: { type: "string", short: "q" }, location: { type: "string", short: "l" },
+      jobage: { type: "string" }, page: { type: "string", default: "1" },
+      limit: { type: "string" }, format: { type: "string", default: "json" },
+      help: { type: "boolean", short: "h" }
+    }
+  })
+  if (values.help) {
+    console.log("search -q 关键词 [-l 城市] [--jobage 天数] [--page 页码] [--limit 数量] | detail 编号或链接 [--format json|plain|table]")
+    return
+  }
+  const [command, id] = positionals
+  const format = values.format!
+  if (!["json", "table", "plain"].includes(format)) throw Error("未知输出格式")
+  if (command === "detail" && positionals.length === 2 && id.trim()) {
+    const job = await detail(id)
+    if (format === "json") console.log(JSON.stringify(job))
+    else if (format === "table") console.table(job)
+    else console.log(job?.description ?? "")
+    return
+  }
+  if (command !== "search" || id !== undefined || !values.query?.trim()) throw Error("请提供查询词或详情编号")
+  const page = positive(values.page!)
+  const limit = values.limit === undefined ? undefined : positive(values.limit)
+  const jobage = values.jobage === undefined ? undefined : positive(values.jobage)
+  const rows = await search({ query: values.query, location: values.location, page, jobage })
+  const results = rows.slice(0, limit).map(row => ({
+    ...row, id: row.id ?? null, title: row.title ?? null, company: row.company ?? null,
+    location: row.location ?? null, date: row.date ?? null, url: row.url ?? null
+  }))
+  if (format === "json") console.log(JSON.stringify({ meta: { count: results.length, page }, results }))
+  else if (format === "table") console.table(results)
+  else for (const r of results) console.log([r.title, r.company, r.location, r.date, r.url].join("\t"))
+}
+
+main().catch(error => {
+  console.error(JSON.stringify({ error: String(error.message || error), code: error.code || "CLI_ERROR" }))
+  process.exitCode = 1
+})

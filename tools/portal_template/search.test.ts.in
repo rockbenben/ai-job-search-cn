@@ -1,0 +1,34 @@
+import { expect, test } from "bun:test"
+import { runCLI, parseJSON } from "./helpers.ts"
+
+test("缺少查询词时仅向标准错误写入 JSON", async () => {
+  const r = await runCLI(["search"])
+  expect(r.exitCode).toBe(1)
+  expect(r.stdout).toBe("")
+  expect(JSON.parse(r.stderr)).toMatchObject({ error: expect.any(String), code: expect.any(String) })
+})
+
+test("搜索、字段和详情", async () => {
+  const r = await runCLI(["search", "-q", TEST_QUERY, "--limit", "5"])
+  const { meta, results } = parseJSON<any>(r)
+  expect(meta.count).toBe(results.length)
+  expect(meta.page).toBe(1)
+  expect(results.length).toBeGreaterThan(0)
+  expect(results.length).toBeLessThanOrEqual(5)
+  for (const job of results) {
+    for (const key of ["id", "title", "company", "location", "date", "url"]) {
+      expect(job).toHaveProperty(key)
+    }
+    for (const key of ["id", "title", "company", "url"]) {
+      expect(String(job[key] ?? "").trim()).not.toBe("")
+    }
+    const url = new URL(job.url)
+    expect(["https:", "http:"]).toContain(url.protocol)
+    expect(url.hostname === DOMAIN || url.hostname.endsWith("." + DOMAIN)).toBe(true)
+    if (job.date !== null) expect(Number.isNaN(Date.parse(job.date))).toBe(false)
+  }
+  const d = await runCLI(["detail", String(results[0].id), "--format", "plain"])
+  expect(d.exitCode).toBe(0)
+  expect(d.stdout.trim()).not.toBe("")
+  expect(d.stdout).not.toMatch(/<\/?[a-z][^>]*>/i)
+})

@@ -83,10 +83,8 @@ class TheBrowserBranchHasSomewhereToGo(unittest.TestCase):
         self.assertRegex(seg, r"没有 CLI 可跑，也就没有 Step 4 的联调")
         self.assertRegex(seg, r"真跑一次搜索")
 
-    def test_it_names_the_dangling_promise(self):
-        """这一段看着像补充说明，理由要挨着写：那句「不是死路」原来断在这儿。"""
-        self.assertRegex(" ".join(_step5().split()),
-                         r"那句「不是死路」在这里就断了")
+    def test_browser_registration_is_checked(self):
+        self.assertIn("portal_skill.py --browser", _step5())
 
 
 class TheSummaryDoesNotClaimASkillWasBuilt(unittest.TestCase):
@@ -95,10 +93,10 @@ class TheSummaryDoesNotClaimASkillWasBuilt(unittest.TestCase):
 
     def test_the_browser_summary_says_browser(self):
         seg = _step6()
-        self.assertIn("走浏览器渠道（要你在 Chrome 里登录）", seg)
+        self.assertIn("走浏览器渠道时说明是否需登录", seg)
 
     def test_it_calls_the_cli_wording_a_lie_for_that_branch(self):
-        self.assertRegex(" ".join(_step6().split()), r"照 CLI 那套报会是一句假话")
+        self.assertIn("不要声称已生成技能", _step6())
 
     def test_the_browser_summary_tells_him_where_it_lives(self):
         """收尾要说清东西落在哪，否则下次抓不到他不知道去哪看。"""

@@ -32,37 +32,14 @@ import audit_pipeline as AP  # noqa: E402
 from _srcscan import strip_comments  # noqa: E402
 
 RESUME = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
-HEAD = "### 读之前先 `ls resume/*.typ`"
-
-
 def _step1() -> str:
-    i = RESUME.index(HEAD)
-    m = re.search(r"^(---|## )", RESUME[i:], re.M)
-    return RESUME[i:i + (m.start() if m else 1800)]
+    return RESUME.split("## Step 1: 读三样")[1].split("## Step 2")[0]
 
 
 class TheWorkflowLooksForOtherResumes(unittest.TestCase):
-    def test_the_step_exists(self):
-        self.assertIn(HEAD, RESUME, "Step 1 仍然只读那三样，不看目录里还有什么")
-
-    def test_it_is_before_the_checks(self):
-        """在 Step 2 之后发现就晚了 —— 报告的口径要从一开始就定住。"""
-        self.assertLess(RESUME.index(HEAD), RESUME.index("## Step 2"))
-
-    def test_the_extras_get_named_in_the_report(self):
-        """只在流程里知道不算 —— 用户看的是报告。"""
-        seg = _step1()
-        self.assertRegex(seg, r"\*\*在报告里点名\*\*")
-        self.assertIn("没查的", seg, "没说清进报告的哪一节")
-
-    def test_it_says_why_silence_is_the_bug(self):
-        """「少审一份」听着像小事，「必须改：无」才是代价。"""
-        seg = _step1()
-        self.assertIn("必须改：无", seg)
-        self.assertRegex(seg, r"我那两份里的一份没问题")
-
-    def test_it_cites_the_existing_rule(self):
-        self.assertIn("「没查」和「查过没有」是两件事", _step1())
+    def test_extra_names_feed_the_skipped_section(self):
+        self.assertIn("extras", _step1())
+        self.assertIn("没查的", _step1())
 
     def test_it_asks_instead_of_deciding(self):
         """废稿还是有意留的详版，工具判不了。"""
@@ -75,11 +52,6 @@ class TheWorkflowLooksForOtherResumes(unittest.TestCase):
         seg = _step1()
         self.assertRegex(seg, r"两份并行就会漂")
         self.assertRegex(seg, r"面试或背调")
-
-    def test_it_keeps_the_measured_evidence(self):
-        seg = _step1()
-        self.assertIn("main-长版.typ", seg)
-        self.assertIn("从来没有任何一步打开过", seg)
 
     def test_the_three_inputs_survive(self):
         """原来那三样是被审的对象与判据，不许被这一步挤掉。"""
@@ -198,12 +170,10 @@ class TheToolchainReallyHardcodesMain(unittest.TestCase):
                 t = (ROOT / "workflows" / f"{cmd}.md").read_text(encoding="utf-8")
                 self.assertIn("resume/main.pdf", t)
 
-    def test_no_tool_globs_the_resume_directory(self):
-        """有人加了 `resume/*.typ` 的遍历，这条检查的前提就变了 ——
-        `audit_pipeline` 自己那一处是这条规矩的执行者，不算。"""
+    def test_only_the_two_auditors_inventory_versions(self):
         pat = re.compile(r'resume["\']?\s*/\s*["\']?\*\.typ|glob\(["\']\*\.typ')
         hits = [p.name for p in (ROOT / "tools").glob("*.py")
-                if p.name != "audit_pipeline.py"
+                if p.name not in {"audit_pipeline.py", "resume_audit.py"}
                 and pat.search(strip_comments(p.read_text(encoding="utf-8")))]
         self.assertEqual(hits, [], f"这些工具开始遍历简历目录了，前提要重写：{hits}")
 

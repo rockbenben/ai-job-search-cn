@@ -107,7 +107,7 @@ INTERNAL = {
     "job-dashboard": {"--user": "斜杠形式里它是位置参数（`/job-dashboard <名字>`，"
                                 "索引已列）；`--user` 只是转给 serve.py 的写法"},
     "job-notion-sync": {"--min-score": "阈值调参，默认值来自评估框架"},
-    "job-add-portal": {"--query": "接入新渠道时的探测参数，属开发流程"},
+
 }
 
 

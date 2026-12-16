@@ -1,0 +1,21 @@
+export type Query = {query: string, page: number, location?: string, jobage?: number}
+export type Job = {id?: string | number | null, title?: string | null, company?: string | null,
+  location?: string | null, date?: string | null, url?: string | null}
+
+export async function fetchText(url: URL) {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; JobSearch)" },
+      redirect: "error", signal: AbortSignal.timeout(20000) })
+    if (response.ok) return response.text()
+    await response.body?.cancel()
+    if (response.status === 404) return null
+    if (attempt >= 6 || (response.status !== 429 && response.status < 500)) {
+      throw Error("HTTP " + response.status)
+    }
+    const retry = response.headers.get("retry-after")
+    const wait = retry && !/^\d+$/.test(retry) ? Date.parse(retry) - Date.now() : Number(retry) * 1000
+    const delay = Math.max(wait || 0, 1000 * 2 ** attempt + Math.random() * 500)
+    if (delay > 120000) throw Error("平台要求稍后再试")
+    await new Promise(resolve => setTimeout(resolve, delay))
+  }
+}

@@ -72,7 +72,10 @@ def _pair(b: dict):
 
 def review_sources(user: str) -> list[dict]:
     """从投递记录出发，保留手工记录和缺正文的岗位，路径相对于用户目录。"""
-    udir = ROOT / "users" / user
+    return sources_for_directory(ROOT / "users" / user)
+
+
+def sources_for_directory(udir: Path) -> list[dict]:
     rows = load_tracker(udir / "job_search_tracker.csv", submitted_only=True)
     if not rows:
         return []

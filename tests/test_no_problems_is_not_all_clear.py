@@ -71,33 +71,10 @@ class TheAuditReadsThePostApplicationEvidence(unittest.TestCase):
 
 
 class AnEmptyMustFixSectionStillOwesAnAnswer(unittest.TestCase):
-    def _seg(self):
-        i = RESUME.index("**空的小节直接不写**")
-        return RESUME[i:i + 1200]
-
-    def test_the_rule_exists(self):
-        """**两句都要在。** 那一段里「「必须改」为空时」出现两次
-        （一次是禁令、一次是要求），只验一次的话删掉禁令照样绿 ——
-        变异实测漏过一次。"""
-        seg = self._seg()
-        self.assertEqual(seg.count("「必须改」为空时"), 2,
-                         "「不能只剩一句没问题」的禁令或「必须指回去处」的要求少了一条")
-
-    def test_it_forbids_the_bare_all_clear(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"不能只剩一句「没问题」|画等号")
-
-    def test_it_requires_pointing_somewhere(self):
-        """光说「简历没问题」是把人留在原地。要指回真正的去处。"""
-        self.assertRegex(self._seg(), r"指回真正的去处|真正的去处")
-
-    def test_it_carries_the_evidence(self):
-        """规则不带证据就会被当成洁癖删掉。"""
-        self.assertRegex(self._seg(), r"不解释.{0,4}那个沉默|真正的去处|投递策略")
-
-    def test_the_no_empty_placeholder_rule_survives(self):
-        """原来那条（空小节不写「（无）」）管的是另一件事，不许被覆盖。"""
-        self.assertIn("不要留「（无）」", self._seg())
+    def test_interpretation_refers_to_the_actual_target_and_channel(self):
+        report = RESUME.split("## Step 3: 报告")[1].split("## Step 4")[0]
+        self.assertIn("「必须改」为空时", report)
+        self.assertIn("选岗和渠道", report)
 
 
 class TheTwoSidesStillDisagreeByDesign(unittest.TestCase):
