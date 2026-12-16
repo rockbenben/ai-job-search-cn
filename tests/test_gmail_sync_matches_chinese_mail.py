@@ -27,6 +27,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+import sys
+sys.path.insert(0, str(ROOT / "tools"))
+import gmail_sync  # noqa: E402
+
 DOC = ROOT / "workflows" / "job-gmail-sync.md"
 
 #: 本仓库已接入的招聘平台域名。
@@ -72,7 +76,8 @@ class ItRecognisesChineseMail(unittest.TestCase):
                     "平台清单变了就把 PORTAL_DOMAINS 一起改。")
 
     def test_sender_group_includes_domestic_portals(self):
-        missing = [d for d in PORTAL_DOMAINS if f"from:{d}" not in self.text]
+        query = gmail_sync.plan([{"company": "甲", "status": "applied"}])["query"]
+        missing = [d for d in PORTAL_DOMAINS if f"from:{d}" not in query]
         self.assertEqual(
             missing, [],
             f"发件域名 OR 组里缺这几个国内平台：{missing}"
@@ -129,12 +134,13 @@ class TheLabelHelpsFindMailInsteadOfExcludingIt(unittest.TestCase):
         return "\n".join(l for l in self.step3.splitlines()
                          if not l.lstrip().startswith(">"))
 
+    def query(self):
+        return gmail_sync.plan([{"company": "甲", "status": "applied"}], labels=["面试"])["query"]
+
     def test_the_query_separates_constraints_from_signals(self):
-        b = self._body()
-        self.assertIn("空格就是 AND", b, "没说清 Gmail 里空格的含义")
-        for word in ("约束", "信号"):
-            with self.subTest(word=word):
-                self.assertIn(word, b, f"没把「{word}」这一类说出来")
+        self.assertTrue(self.query().startswith("newer_than:30d in:inbox ("))
+        self.assertTrue(self.query().endswith(")"))
+
 
     def _line_with(self, needle: str) -> str:
         """含某个串的**那一行**（不含 `>` 引用）。
@@ -149,12 +155,7 @@ class TheLabelHelpsFindMailInsteadOfExcludingIt(unittest.TestCase):
         return ""
 
     def test_the_label_goes_into_the_or_group(self):
-        line = self._line_with("label:<id>")
-        self.assertTrue(line, "找不到写 `label:<id>` 的那一行")
-        self.assertIn(
-            "OR", line,
-            f"`label:<id>` 那一行没说它是 OR 组里的一项，照字面拼就是 AND，"
-            f"整轮结果被限死在那个标签内：{line.strip()!r}")
+        self.assertIn('("甲" OR label:"面试" OR from:', self.query())
 
     def test_the_label_keywords_cover_chinese(self):
         """这份文档的用户是中文求职者，他的标签八成是中文的。

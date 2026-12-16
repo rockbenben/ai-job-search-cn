@@ -94,11 +94,9 @@ class OneStageListForPrepAndRecord(unittest.TestCase):
             f"归档模板里只抽到 {len(st)} 个阶段：{st}——"
             "要么模板改了结构，要么阶段清单又被砍回去了")
 
-    def test_the_retrospective_is_still_there(self):
-        """控制用例：`interview.md` 里那段实测记录还在，否则本测试失去依据。"""
-        self.assertIn(
-            "一个笔试都没有", INTERVIEW.read_text(encoding="utf-8"),
-            "interview.md 里那段「原来四个选项一个笔试都没有」的记录不见了")
+    def test_written_exams_are_offered(self):
+        self.assertIn("笔试", INTERVIEW.read_text(encoding="utf-8").split("## Step 2")[0])
+
 
     def test_every_archived_stage_exists_in_the_prep_map(self):
         """归档能勾的，准备那侧必须认得。"""

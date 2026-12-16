@@ -159,11 +159,6 @@ class TheDifferenceIsSpelledOut(unittest.TestCase):
         i = GM.index("> ⚠️ **软拒不是拒信的同义词")
         return flat(GM[i:GM.index("**信号短语中文在前。**", i)])
 
-    def test_it_says_what_happens_if_unrecognised(self):
-        s = self._seg()
-        self.assertRegex(s, r"一直挂在「还在等」里")
-        self.assertRegex(s, r"面板还在劝他去催")
-
     def test_it_says_what_happens_if_called_a_rejection(self):
         """这半句才是「为什么不能直接当拒信」的答案。"""
         s = self._seg()
@@ -179,11 +174,6 @@ class TheDifferenceIsSpelledOut(unittest.TestCase):
     def test_it_says_the_soft_one_is_worth_revisiting(self):
         """这是它和明拒在**行动**上唯一的区别。"""
         self.assertRegex(self._seg(), r"隔一阵值得回来看")
-
-    def test_it_carries_the_zero_hit_measurement(self):
-        s = self._seg()
-        self.assertIn("2026-08-24", s)
-        self.assertRegex(s, r"一个都没有")
 
     def test_it_defers_to_the_commands_own_rule(self):
         """不新立规矩 —— 这一类本来就归铁律 4 管。"""

@@ -276,6 +276,21 @@ def records(path: Path, today: date, company=None, role=None):
     return result
 
 
+def archive_index(apps: Path):
+    """按投递链接返回所有候选归档，目录名和 URL 片段不参与匹配。"""
+    from build_dashboard import find_applications
+
+    result = {}
+    if apps.resolve() != apps:
+        return result
+    for app in find_applications(apps):
+        key = _cli.norm_url(app["url"]).split("#", 1)[0]
+        folder = apps / app["dir"]
+        if key and folder.resolve() == folder:
+            result.setdefault(key, []).append(app["dir"])
+    return result
+
+
 def archive_summary(base: Path):
     """只认归档标题处的状态，正文里的历史引用不能算作结案。"""
     closed = []

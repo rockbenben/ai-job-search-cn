@@ -4,7 +4,7 @@ description: >
   面试准备：这家会问什么、你怎么答
   不给参数时：列出约了面试、拿到 offer、或刚投出去的岗，问你准备哪个
   触发词：准备面试、这家会问什么、模拟面试、mock interview
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/export_web_data.py:*)
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/interview.py:*), Bash(python tools/export_web_data.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

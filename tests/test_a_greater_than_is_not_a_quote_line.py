@@ -201,14 +201,18 @@ class EveryPrescribedTemplateParses(unittest.TestCase):
         self.assertEqual(got["wangshen"], "<正文>")
 
     def test_the_interview_log_template_parses(self):
-        t = fenced("workflows/job-interview.md", "## 第 N 轮 · YYYY-MM-DD")
+        import json
+        import interview
+        data = json.loads(fenced("workflows/job-interview.md", '{"stage":'))
         with tempfile.TemporaryDirectory() as d:
-            p = pathlib.Path(d) / "interview_log.md"
-            p.write_text(t, encoding="utf-8")
-            got = bd.parse_interview_log(p)
-        self.assertEqual(len(got), 1)
-        self.assertTrue(got[0]["qa"], "问答一条都没读出来")
-        self.assertTrue(got[0]["scene"].strip())
+            base = pathlib.Path(d).resolve()
+            folder = base / "documents/applications/test"
+            folder.mkdir(parents=True)
+            self.assertEqual(interview.append_round(base, "test", data), 1)
+            got, = bd.parse_interview_log(folder / "interview_log.md")
+        self.assertEqual(got["round"], "1")
+        for key in ("stage", "scene", "qa"):
+            self.assertEqual(got[key], data[key])
 
     def test_a_real_interview_heading_fills_all_three_fields(self):
         """模板里 `第 N 轮 · YYYY-MM-DD` 是占位符，轮次与日期留空是**规定的**
@@ -232,7 +236,7 @@ class EveryPrescribedTemplateParses(unittest.TestCase):
                  "## 职位评估：[公司] - [岗位]"),
                 ("workflows/reference/06-outreach-templates.md",
                  "# <公司> - <岗位> 投递话术"),
-                ("workflows/job-interview.md", "## 第 N 轮 · YYYY-MM-DD")):
+                ("workflows/job-interview.md", '{"stage":')):
             with self.subTest(path=path):
                 self.assertIn(anchor,
                               (ROOT / path).read_text(encoding="utf-8"))

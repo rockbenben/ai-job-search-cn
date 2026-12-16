@@ -109,6 +109,7 @@ npm install -g @anthropic-ai/claude-code
 | `/job-add-template` | 检查模板撞名 | 由助手检查现有模板名称 |
 | `/job-refresh` | 保存刷新记录 | 当次刷新继续，历史刷新记录不自动更新 |
 | `/job-outcome` | 查找投递记录，计算用户主动查询的跟进情况 | 手动核对记录，用户自己判断是否跟进 |
+| `/job-gmail-sync`、`/job-interview` | 邮件筛选及进度记录、面试归档定位与模拟问答记录 | 手动核对材料，暂停自动写回 |
 | `/job-rank`、`/job-outcome`、`/job-gmail-sync`、`/job-interview`、`/job-user`、`/job-cv`、`/job-reset` | 完成后刷新总览数据 | 已生成材料仍可查看，总览数据不自动刷新 |
 
 检查：
@@ -608,7 +609,9 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/fetch_details.py
   python tools/followups.py
   python tools/gap_split.py
+  python tools/gmail_sync.py
   python tools/ingest.py
+  python tools/interview.py
   python tools/jd_store.py
   python tools/outreach_header.py
   python tools/portal_budget.py

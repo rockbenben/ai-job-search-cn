@@ -121,9 +121,9 @@ class TheOtherSideOfTheHandoffIsIntact(unittest.TestCase):
         self.assertIn("### 信号打架，要你自己判断（没提改动，用 `/job-outcome` 记）",
                       GMAIL)
 
-    def test_gmail_still_never_writes_without_approval(self):
-        """整条交接建立在「它从不自己写盘」上。"""
-        self.assertIn("从不自己写盘", GMAIL)
+    def test_gmail_conflicts_require_manual_resolution(self):
+        self.assertIn("`conflict` 交 /job-outcome", GMAIL)
+        self.assertIn("`confirm` 等用户明确批准", GMAIL)
 
 
 class TheNormalPathIsUntouched(unittest.TestCase):

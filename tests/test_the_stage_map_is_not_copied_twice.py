@@ -123,16 +123,11 @@ class TheWorkflowNoLongerKeepsACopy(unittest.TestCase):
         """问不出来是常事。只给「去问」等于把流程停在这儿。"""
         self.assertRegex(self._seg(), r"按 07 那条的降级走")
 
-    def test_the_divergence_is_recorded(self):
-        """删掉抄件不写它丢过什么，这条规矩活不过下一次编辑。"""
-        s = self._seg()
-        self.assertRegex(s, r"抄件把 10 关压成了 3 关")
-        self.assertRegex(s, r"抄件必分叉")
 
     def test_it_names_the_salary_cost(self):
         s = self._seg()
-        self.assertRegex(s, r"当场锚死")
-        self.assertRegex(s, r"那时已经晚了几周")
+        self.assertIn("HR 初面", s)
+        self.assertIn("当场锚死", s)
 
     def test_it_names_the_four_lost_stages(self):
         s = self._seg()

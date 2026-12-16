@@ -4,7 +4,7 @@ description: >
   从 Gmail 认出面试邀请和拒信：证据确凿的直接回写（可撤销），含糊的列出来等你确认
   不给参数时：按上次同步到哪儿接着往后扫（第一次跑有默认回溯窗口）
   触发词：同步邮件、查我的 Gmail、面试邀请邮件、拒信、gmail sync
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/export_web_data.py:*)
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/gmail_sync.py:*), Bash(python tools/export_web_data.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

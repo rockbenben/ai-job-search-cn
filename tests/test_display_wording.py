@@ -755,7 +755,7 @@ class TerminalOutputIsNotMarkdown(unittest.TestCase):
     #: 「星号会原样上屏」报了出来。
     #:
     #: **按函数放行，不按文件**：同一个工具的 `main()` 里那些 print 照查。
-    MARKDOWN_WRITERS = {("applied_jds.py", "render")}
+    MARKDOWN_WRITERS = {("applied_jds.py", "render"), ("interview.py", "render_round")}
 
     @classmethod
     def _markdown_writer_ids(cls, fname: str, tree) -> set:

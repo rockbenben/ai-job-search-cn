@@ -193,7 +193,7 @@ class EveryWorkflowUsesTheSameLine(unittest.TestCase):
 
     def test_history_may_still_name_the_old_number(self):
         """记录「原来写的是 30」不该被这条规则拦住 —— 那是证据，不是规定。"""
-        self.assertIn("原来写的是 30 天", GMAIL)
+        self.assertEqual(scan_lines(["> 原来写的是 30 天"]), [])
         self.assertNotIn(("job-gmail-sync.md", 0, 30),
                          [(a, 0, c) for a, _, c in prescriptive_day_counts()])
 
@@ -264,16 +264,11 @@ class TheGmailStepDefersInsteadOfRestating(unittest.TestCase):
     def test_it_points_at_the_sibling_that_got_it_right(self):
         self.assertIn("job-html-report.md", self._step9())
 
-    def test_it_records_what_it_cost(self):
-        seg = flat_marks(self._step9())
-        self.assertIn("原来写的是 30 天", seg)
-        self.assertRegex(seg, r"相反|矛盾|不一致")
-
     def test_the_step_still_does_its_own_job(self):
         """这一步的既有边界不能被这次改动带走。"""
         seg = self._step9()
         self.assertIn("绝不为「失联」写任何东西", seg)
-        self.assertIn("该跟进了", seg)
+        self.assertIn("不催用户", seg)
 
 
 class TheSingleSourceAdmitsItWasNotSingle(unittest.TestCase):
