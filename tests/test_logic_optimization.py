@@ -17,6 +17,69 @@ from validate_evaluations import exclusion_errors
 
 
 class LogicOptimizationTests(unittest.TestCase):
+    def test_manual_batches_filter_before_limiting_and_keep_ties_stable(self):
+        base = dict(id="a", verdict="粗筛：值得投", score=80)
+        jobs = [dict(base, id="first", score=90), base, dict(base, id="b"),
+                dict(base, id="c", score=None), dict(base, id="d", score=0)]
+        for field in ("dupOf", "expired", "skipped", "applied", "materials", "evaluated", "evaluationSaved"):
+            jobs.insert(0, dict(base, id=field, score=100, **{field: True}))
+        for verdict in ("已评分", "值得投（附条件）", "跳过", "不建议", "可以考虑"):
+            jobs.insert(0, dict(base, verdict=verdict, score=100, id=verdict))
+        jobs.insert(0, dict(base, id="hidden", score=100, prefTags=["agency"]))
+        for top in (None, 2):
+            rows = auto_progress.batch_plan(jobs, "strong", {"agency": False}, top=top, deferred=["first"])
+            self.assertEqual([r["id"] for r in rows], ["a", "b", "d", "c"][:top])
+
+    def test_stale_is_explicit_and_never_undoes_user_decisions(self):
+        job = dict(id="x", verdict="不建议", restale="翻档", materials={"greeting": "旧"})
+        self.assertEqual(auto_progress.batch_plan([job], "all"), [])
+        self.assertEqual(auto_progress.batch_plan([job], "stale")[0]["action"], "rerun")
+        for field in ("skipped", "expired", "dupOf", "applied"):
+            self.assertFalse(auto_progress.batch_plan([dict(job, **{field: True})], "stale"))
+        self.assertFalse(auto_progress.batch_plan([dict(job, restale=None)], "stale"))
+
+    def test_batch_cli_reads_current_preferences_and_checks_owner(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp, patch.object(auto_progress, "ROOT", Path(tmp)):
+            store = Path(tmp) / "users/u/job_scraper"
+            folder = store / "dashboard"
+            folder.mkdir(parents=True)
+            data = dict(activeUser="u", jobs=[dict(id="a", verdict="值得投", prefTags=["agency"]),
+                                              dict(id="b", verdict="值得投")])
+            path = folder / "data.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            (store / "prefs.json").write_text('{"agency": false}', encoding="utf-8")
+            args = ["--user", "u", "--batch", "all", "--top", "1"]
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(auto_progress.main(args), 0)
+            self.assertEqual(json.loads(output.getvalue())[0]["id"], "b")
+            path.write_text(json.dumps(dict(data, activeUser="v")), encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                auto_progress.main(args)
+
+    def test_skill_components_are_combined_before_the_cap(self):
+        self.assertEqual(scoring.skill_score(88, 25, 0), 63)
+        self.assertEqual(scoring.skill_score(100, 39, 4), 65)
+        self.assertEqual(scoring.skill_score(100, 40, 6), 84)
+        self.assertEqual(scoring.skill_score(100, 100, 1), 100)
+        for args in ((101, 0, 0), (0, None, 1), (20, 40, -1), (20, 40, True)):
+            with self.assertRaises(ValueError):
+                scoring.skill_score(*args)
+
+    def test_summary_orders_close_scores_and_separates_expired_or_scoreless(self):
+        def row(score, skill, deadline=None):
+            return dict(rank_score=score, rank_verdict="粗筛：值得投", deadline=deadline,
+                        rank_breakdown={"技能与经验": skill})
+        result = validation.rank_summary(dict(a=row(80, 60), b=row(75, 70, "2026-01-08"),
+                                              c=row(74, 90), d=row(79, 70, "2026-01-01"),
+                                              e=row(None, None), f=row(100, 100, "2025-12-31")),
+                                         validation.date(2026, 1, 1))
+        self.assertEqual([r["id"] for r in result["scored"]], ["d", "b", "a", "c"])
+        self.assertEqual([r["urgent"] for r in result["scored"]], [True, True, False, False])
+        self.assertEqual([r["id"] for r in result["excluded"]], ["e", "f"])
+        self.assertTrue(result["excluded"][1]["expired"])
+
     def test_unknown_pay_redistributes_weights_and_keeps_adjustment(self):
         dims = {"技能与经验": 60, "薪资与职级": None,
                 "强度与公司性质": 50, "发展与风险": 70}
@@ -236,12 +299,19 @@ class LogicOptimizationTests(unittest.TestCase):
                         self.assertEqual(path.read_bytes(), before)
                 jd_store.save("u", {"url": stored["url"], "title": stored["title"],
                                     "description": "负责产品需求调研与版本规划。" * 8})
+                submitted.update(rank_score=None, rank_verdict="粗筛：待计算")
+                submitted["rank_breakdown"].update(专业能力=60, 业务领域=60, 加分项命中数=0, 技能与经验=99)
+                source.write_text(json.dumps({"a": submitted}), encoding="utf-8")
+                self.assertEqual(validation.main(args[:-1] + ["--summary"]), 0)
+                self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(validation.main(args), 0)
             result = json.loads(path.read_text(encoding="utf-8"))["seen"]["a"]
         self.assertEqual(result["salary"], stored["salary"])
         self.assertNotIn("deprioritized", result)
         self.assertEqual(result["rank_breakdown"]["强度与公司性质"], 50)
         self.assertEqual(result["rank_breakdown"]["发展与风险"], 70)
+        self.assertEqual(result["rank_breakdown"]["技能与经验"], 60)
+        self.assertEqual(result["rank_breakdown"]["四维"], "专业能力60×0.6+业务域60×0.4")
         self.assertEqual(result["rank_score"], 59)
         self.assertEqual(result["rank_verdict"], "粗筛：可以考虑")
 

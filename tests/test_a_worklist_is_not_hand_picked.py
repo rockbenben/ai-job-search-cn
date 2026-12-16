@@ -143,8 +143,8 @@ class TheWorklistRespectsWhatTheUserDecided(unittest.TestCase):
 
 
 class TheMaterialsQuestionIsAnsweredByTheSnapshot(unittest.TestCase):
-    def test_apply_still_owns_the_seven_conditions(self):
-        self.assertIn('j["materials"] is falsy', APPLY, "七条判据里那一条没了")
+    def test_apply_uses_the_exported_plan(self):
+        self.assertIn("materialPlans", APPLY)
         self.assertIn("不要照着 `seen_jobs.json`", APPLY,
                       "「别自己再筛一遍」这条没了，auto 那边的指针就悬空了")
 

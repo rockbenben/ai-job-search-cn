@@ -81,7 +81,7 @@ class TheRuleHasSomewhereToRun(unittest.TestCase):
 
     def test_the_landing_field_is_really_in_the_output_spec(self):
         """落点得真的在落盘规范里 —— 否则换个地方悬空而已。"""
-        i = RANK.index("落盘形状（**注意与 Step 2 回传格式的差别**）")
+        i = RANK.index('"rank_breakdown": {')
         self.assertIn('"依据"', RANK[i:i + 700])
 
     def test_it_changes_no_number(self):

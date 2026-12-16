@@ -4,18 +4,15 @@ import json
 from pathlib import Path
 
 import _cli
-from build_dashboard import is_parked, outreach_fields
-from export_web_data import is_strong
+from build_dashboard import outreach_fields
+from export_web_data import BATCH_MODES, batch_plan, is_strong, material_candidates
 from query_yield import norm
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def progress(jobs, target=None, prefs=None, *, deferred=()):
-    prefs = prefs or {}
-    eligible = [j for j in jobs if not is_parked(j) and not j.get("applied")
-                and is_strong(j.get("verdict") or "")
-                and not any(prefs.get(tag) is False for tag in j.get("prefTags") or [])]
+    eligible = [j for j in material_candidates(jobs, prefs) if is_strong(j.get("verdict") or "")]
     ready = 0
     pending = []
     postponed = []
@@ -119,9 +116,16 @@ def main(argv=None):
                         help="本次运行确认暂时做不了的岗位 ID，可重复")
     parser.add_argument("--round-id", action="append", default=[],
                         help="核对本次搜索的轮次 ID，按运行顺序传入最近两轮")
+    parser.add_argument("--batch", choices=BATCH_MODES,
+                        help="按档列出需要准备、补写或重跑的岗位")
+    parser.add_argument("--top", type=int, help="仅处理得分最高的前几个岗位")
     parser.add_argument("--user", default="", help=_cli.HELP_USER)
     args = parser.parse_args(argv)
     user = _cli.pick_user(args.user, root=ROOT)
+    if args.top is not None and (not args.batch or args.top <= 0):
+        parser.error("--top 需要 --batch 和正整数")
+    if args.batch and (args.target is not None or args.round_id):
+        parser.error("请分开执行批量选岗和自动流程进度检查")
     if args.target is not None and args.target <= 0:
         parser.error("请提供大于零的 --target 目标数量")
     if args.round_id and (args.target is not None or args.deferred_id):
@@ -142,7 +146,13 @@ def main(argv=None):
         if data.get("activeUser") != user:
             raise SystemExit("总览用户不一致，请运行 python tools/export_web_data.py 后重试")
         prefs = {row["key"]: row["enabled"] for row in data.get("prefs") or []}
-        result = progress(data["jobs"], args.target, prefs, deferred=args.deferred_id)
+        if args.batch:
+            path = _cli.store_dir(user, ROOT) / "prefs.json"
+            if path.is_file():
+                prefs = _cli.read_json(path)
+            result = batch_plan(data["jobs"], args.batch, prefs, top=args.top, deferred=args.deferred_id)
+        else:
+            result = progress(data["jobs"], args.target, prefs, deferred=args.deferred_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

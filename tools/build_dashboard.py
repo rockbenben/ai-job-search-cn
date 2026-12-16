@@ -1125,6 +1125,7 @@ def parse_outreach(text: str) -> dict:
         email_sec)
     return {
         "url": url_m.group(1) if url_m else "",
+        "hasReferral": bool(_section(text, "内推请托").strip()),
         "greeting": _strip_wordcount(_section(text, "打招呼开场白")),
         "email_subject": subj_m.group(1).strip() if subj_m else "",
         # **邮件正文和开场白一样要剥元数据。** 原来只剥了「**正文：**」那个标签，

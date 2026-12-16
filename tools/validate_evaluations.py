@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 import _cli
@@ -89,8 +90,17 @@ def prepare_rank(current, submitted, floor, expect):
     job = dict(current, status="ranked")
     job.update({name: submitted[name] for name in RANK_FIELDS})
     job["rank_breakdown"] = breakdown = dict(breakdown)
-    if submitted.get("deadline"):
+    if submitted.get("deadline") is not None:
         job["deadline"] = submitted["deadline"]
+    for field in ("rank_date", "deadline"):
+        value = job.get(field)
+        if field == "deadline" and value is None:
+            continue
+        try:
+            if date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        except (ValueError, TypeError):
+            raise ValueError(f"{field} 须为有效日期 YYYY-MM-DD") from None
     job.pop("deprioritized", None)
     verdict = str(job["rank_verdict"] or "")
     if verdict.startswith(("硬门", "不满足")):
@@ -98,6 +108,12 @@ def prepare_rank(current, submitted, floor, expect):
     elif job["rank_score"] is None and _cli.strip_triage(verdict) == "跳过":
         pass  # 预筛结案没有综合分
     else:
+        if "加分项命中数" in breakdown or verdict == "粗筛：待计算":
+            if "加分项命中数" not in breakdown:
+                raise ValueError("请填写加分项命中数，没有命中时填 0")
+            professional, domain = breakdown.get("专业能力"), breakdown.get("业务领域")
+            breakdown["技能与经验"] = scoring.skill_score(professional, domain, breakdown["加分项命中数"])
+            breakdown["四维"] = f"专业能力{professional}×0.6+业务域{domain}×0.4"
         judged = (breakdown.get(name) for name in scoring.DIM_WEIGHTS if name != "薪资与职级")
         if not verdict or verdict.startswith("已下线"):
             raise ValueError("提交记录缺少粗筛结论或不是评分结果")
@@ -118,9 +134,37 @@ def prepare_rank(current, submitted, floor, expect):
     return job
 
 
+def rank_summary(entries, today):
+    """以每组最高分为基准，避免相邻分差链式扩展。未计分或过期的岗位单列。"""
+    rows, excluded = [], []
+    for key, entry in entries.items():
+        deadline = entry.get("deadline")
+        days = (date.fromisoformat(deadline) - today).days if deadline else None
+        row = dict(id=key, score=entry["rank_score"], verdict=entry["rank_verdict"],
+                   deadline=deadline, urgent=days is not None and 0 <= days <= 7)
+        if days is not None and days < 0:
+            row["expired"] = True
+        if row.get("expired") or scoring.is_scoreless(entry):
+            excluded.append(row)
+        else:
+            row["skill"] = entry["rank_breakdown"]["技能与经验"]
+            rows.append(row)
+    rows.sort(key=lambda row: -row["score"])
+    ordered = []
+    start = 0
+    while start < len(rows):
+        end = start + 1
+        while end < len(rows) and rows[start]["score"] - rows[end]["score"] <= 5:
+            end += 1
+        ordered.extend(sorted(rows[start:end], key=lambda row: (-row["skill"], row["deadline"] or "9999-12-31")))
+        start = end
+    return {"scored": ordered, "excluded": excluded}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, help="待写入的本批 JSON，按 seen 或平铺结构保存")
+    parser.add_argument("--summary", action="store_true", help="按本批评分输出排序和截止日期提示")
     parser.add_argument("--keys", nargs="+", help="本批写入的岗位 ID")
     parser.add_argument("--user", default="", help=_cli.HELP_USER)
     parser.add_argument("--apply", action="store_true", help="规范化并写回本批粗筛结果，须同时指定 --input")
@@ -128,6 +172,8 @@ def main(argv=None):
     user = _cli.pick_user(args.user, root=ROOT)
     if not args.keys:
         parser.error("请用 --keys 指定本批岗位 ID")
+    if args.summary and args.input is None:
+        parser.error("--summary 需要 --input")
     if args.apply and args.input is None:
         parser.error("--apply 需要 --input")
     base = ROOT / "users" / user
@@ -136,7 +182,7 @@ def main(argv=None):
     candidate = (base / "profile/candidate.md").read_text(encoding="utf-8")
     errors = []
     updates = {}
-    if args.apply:
+    if args.input:
         store, stamp = _cli.load_json_stamped(path)
         live = _cli.seen_of(store)
         decisions = _cli.load_user_state(path, strict=True)
@@ -147,7 +193,7 @@ def main(argv=None):
         if not isinstance(entry, dict):
             errors.append(f"{key}：岗位不存在")
             continue
-        if args.apply:
+        if args.input:
             current = live.get(key)
             if not isinstance(current, dict) or _cli.decided_status(current, decisions.get(key)) not in ("new", "ranked"):
                 errors.append(f"{key}：岗位已移走或已标为不投、下线，请重新读取")
@@ -167,6 +213,9 @@ def main(argv=None):
     if args.apply:
         live.update(updates)
         _cli.atomic_write(path, json.dumps(store, ensure_ascii=False, indent=1), expect=stamp)
+    if args.summary:
+        print(json.dumps(rank_summary(updates, date.today()), ensure_ascii=False))
+    elif args.apply:
         print(f"已校验并写回 {len(updates)} 个岗位")
     else:
         print("本批评分校验通过")

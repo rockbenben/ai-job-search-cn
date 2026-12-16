@@ -131,11 +131,19 @@ class TheDeadlineNowHasASlot(unittest.TestCase):
         self.assertIn("已经过期的把这个岗标成 `expired`", RANK)
         self.assertIn("技能分也相同才看截止日期", RANK)
 
-    def test_the_incident_is_on_record(self):
-        i = RANK.index("## Step 4：写回状态")
-        seg = RANK[i:i + 3000]
-        self.assertIn("0 次", seg)
-        self.assertIn("1847", seg, "没记下当时的分母")
+    def test_returned_deadline_is_saved_only_when_present(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from validate_evaluations import prepare_rank
+        job = dict(status="new", url="example", title="开发")
+        record = dict(job, status="ranked", rank_score=None, rank_verdict="粗筛：跳过",
+                      rank_date="2026-02-01", rank_breakdown={})
+        self.assertNotIn("deadline", prepare_rank(job, record, None, None))
+        record["deadline"] = "2026-02-28"
+        self.assertEqual(prepare_rank(job, record, None, None)["deadline"], "2026-02-28")
+        record["deadline"] = "2026-02-29"
+        with self.assertRaises(ValueError):
+            prepare_rank(job, record, None, None)
 
 
 if __name__ == "__main__":

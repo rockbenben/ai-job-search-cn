@@ -1,41 +1,5 @@
-# -*- coding: utf-8 -*-
-"""内推请托 2026-08-24 上线，而此前出的材料一份都补不上 —— `materials` 排除了它们。
+"""存量材料只补缺失小节，审计与批量选岗应采用相同的适用范围。"""
 
-`/job-apply` 选岗那七条里有 `j["materials"] is falsy`（已经有材料的不重做）。
-那条本意没错，可它是**按整份材料**判的：一节新规则上线之后，存量材料里没有
-那一节，而 `materials` 为真就再也选不中 —— 那一节对存量**永远补不上**。
-
-## 这和十二天前那次是同一起事故
-
-同一段里就记着 2026-08-12 的那次：照搬「已深评的不重评」当排除条件，把
-「有评估、没话术」的 62 个岗永久锁死，而**「那条件的本意是『别重复花钱评』，
-不是『永远别给话术』」**。把「评」换成「出材料」、「话术」换成「后加的那一节」，
-一个字都不用改。
-
-## 眼下就有一个
-
-内推请托（第 1.6c）。判据是机器算得出来的：`isHeadhunter` 为假 + 公司名不是
-「某……公司」这类脱敏写法。它是这批岗**唯一一条不靠海投的到达方式**，
-而它只对具名直招成立。（这里原来写的是「06 说它是国内回复率最高的到达方式」——
-06 没这么说，它对「哪条路回复率高」的当前答案是**没数据**：一条内推记录都没有。）
-
-实测活动用户 2026-08-25：
-
-    符合判据、已出材料的岗            98 个
-    其中有内推请托的                   1 个（规则上线当天那一份）
-    缺的那批里最新一份                 2026-08-19（比规则早五天）
-
-那 97 份多数还没投 —— 缺的不是一段可有可无的话，是那个岗**唯一那条能绕开
-简历筛的路**。
-
-## 两半，缺一半都不成立
-
-    数得出来   审计新加一条，报存量、报到哪天为止、并说清样本小
-    补得上     `materials` 那条改成分流：缺一节它该有的 → 只补那一节
-
-只做前一半就是**指一条够不着的路**（这个仓库刚为同一件事付过一次学费）；
-只做后一半没人知道有 91 份要补。
-"""
 import pathlib
 import re
 import sys
@@ -47,6 +11,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from _live import user_or_skip  # noqa: E402
 import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
+from auto_progress import batch_plan
+from build_dashboard import parse_outreach
 
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 TPL = (ROOT / "workflows" / "reference"
@@ -60,132 +26,49 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = APPLY.index("- **`materials` 那条同样是分流，不是排除")
-    return flat(APPLY[i:APPLY.index("- 闸门表对这一档本来要问", i)])
+class BackfillPlan(unittest.TestCase):
+    def setUp(self):
+        self.job = dict(id="one", company="示例", viaHeadhunter=False,
+                        verdict="粗筛：可以考虑", evaluated=True, materials={"greeting": "已有"})
 
+    def sections(self, **fields):
+        plan = batch_plan([dict(self.job, **fields)], "maybe")
+        if not plan:
+            return []
+        self.assertEqual(plan[0]["action"], "supplement")
+        return plan[0]["sections"]
 
-class TheExclusionBecameASplit(unittest.TestCase):
-    def test_the_rule_exists(self):
-        self.assertIn("- **`materials` 那条同样是分流，不是排除 —— 只是分的东西不一样。**",
-                      APPLY)
+    def test_only_missing_sections_are_returned(self):
+        self.assertEqual(self.sections(), ["内推请托", "投前必问", "建议"])
+        self.assertEqual(self.sections(hasReferral=True, advice="同上"), ["投前必问"])
+        self.assertEqual(self.sections(hasReferral=True, askBefore=["出差？"], advice="同上"), [])
+        self.assertEqual(batch_plan([self.job], "strong"), [])
+        self.assertEqual(batch_plan([dict(self.job, verdict="值得投")], "all")[0]["sections"],
+                         ["内推请托", "建议"])
+        self.assertIn("没查过不能补「无」", APPLY)
+        self.assertIn("信息够了升「值得投」", APPLY)
+        self.assertIn("只补 `sections`", APPLY)
+        self.assertIn("另按节报告补写数", APPLY)
 
-    def test_it_sits_with_the_other_split(self):
-        """它是上一条的孪生 —— 隔开了就读不出这层关系。"""
-        a = APPLY.index("**`evaluated` 那条在这个模式下不作排除**")
-        b = APPLY.index("- **`materials` 那条同样是分流")
-        self.assertLess(a, b)
-        self.assertLess(b - a, 1400)
+    def test_referral_only_for_named_direct_hires(self):
+        for fields in (dict(company=""), dict(anonymousEmployer=True),
+                       dict(viaHeadhunter=None), dict(viaHeadhunter=True)):
+            with self.subTest(fields=fields):
+                self.assertNotIn("内推请托", self.sections(**fields))
 
-    def test_it_names_the_twin_incident(self):
-        s = seg()
-        self.assertRegex(s, r"这和上一条是同一次事故，只晚了十二天")
-        self.assertRegex(s, r"把「评」换成「出材料」、\s*「话术」换成「后加的那一节」")
+    def test_referral_needs_a_nonempty_section(self):
+        heading = "## 内推请托（场景触发）\n"
+        self.assertFalse(parse_outreach(heading + "## 邮件\n内推请托")["hasReferral"])
+        self.assertTrue(parse_outreach(heading + "你好")["hasReferral"])
 
-    def test_the_twin_incident_is_still_recorded(self):
-        """引的那句话没了，这一条就成了自说自话。"""
-        self.assertRegex(flat(APPLY),
-                         r"那条件的本意是「别重复花钱评」，不是「永远别给话术」")
-
-    def test_it_keeps_the_original_intent(self):
-        """**有材料的岗仍然不重做材料。** 这一条只开一条缝。"""
-        self.assertRegex(seg(), r"有材料的岗\*\*不重做材料\*\*（那条本意没错）")
-
-    def test_the_seven_conditions_are_untouched(self):
-        """那七条是选岗的正本，一条都不许删。"""
-        for c in ('j["dupOf"] is None', 'j["materials"] is falsy',
-                  'j["applied"] is falsy', 'j["expired"] is falsy'):
-            with self.subTest(c=c):
-                self.assertIn(c, APPLY)
-
-    def test_the_judge_is_the_existing_one(self):
-        """在这儿另立一套「具名直招」的判法，两处迟早分叉 —— 指过去就行。"""
-        self.assertRegex(seg(), r"内推请托（第 1\.6c 步）\s*\|\s*具名 \+ 直招")
-
-    def test_that_judge_exists(self):
-        self.assertIn("### 1.6c 要不要内推请托", APPLY)
-
-    def test_the_list_is_a_table_not_a_prose_count(self):
-        """**判据不许再写成「只有 X 这一条」。**
-
-        上一版就是那么写的（「判据只有 1.6c 这一条」），而「投前必问」
-        2026-08-22 就进了输出格式 —— 比内推请托还早两天，却一直没被这个口子
-        接住，因为散文里数死了「只有一条」。加新小节的人要往表里加一行，
-        而不是去改一句数数的话。
-
-        实测代价（2026-08-30）：151 份「可以考虑」的深评里 103 份缺那一节，
-        其中 49 份还没投、补还来得及。
-        """
-        s = seg()
-        self.assertNotRegex(s, r"判据只有\s*[^\n]{0,12}这一条",
-                            "又把判据写成「只有 X 这一条」了 —— 第三节上线时它还会漏")
-        self.assertIn("该有而可能没有的，现在是两节", s)
-        for head in ("| 这一节 |", "内推请托（第 1.6c 步）", "投前必问"):
-            with self.subTest(head=head):
-                self.assertIn(head, s)
-
-    def test_the_second_section_is_the_maybe_tier_questions(self):
-        """第二节：判词是「可以考虑」就该有「投前必问」。
-
-        那一档的定义就是「先问清楚再决定投不投」——没有那份清单，
-        它和「值得投」在面板上没有区别，而那正是他把 26 个这一档的岗
-        直接发出去的原因。
-        """
-        s = seg()
-        self.assertRegex(s, r"投前必问[^|]*\|\s*判词是「可以考虑」")
-        self.assertIn("补的是 `evaluation.md` 不是 `outreach.md`", s)
-
-    def test_it_says_what_to_do_when_the_section_cannot_be_written(self):
-        """写不出来 = 它不属于这一档，那要连判词一起改 —— 那就不再是「只补一节」。"""
-        s = seg()
-        self.assertIn("写不出来就说明它不属于这一档", s)
-
-    def test_the_audit_names_the_ones_still_worth_fixing(self):
-        """两半，缺一半都不成立：补得上，也要数得出来、点得出名。"""
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        seg2 = src[src.index("def check_maybe_tier_has_questions("):]
-        seg2 = seg2[:seg2.index("def check_edu_field_cannot_close(")]
-        self.assertIn("sendable_state", seg2,
-                      "没分「还能补的」那一格 —— 印一个总数读的人做不了任何事")
-        self.assertIn("/job-apply", seg2,
-                      "没说该敲什么（`AGENTS.md`「每一处引导都要写出该敲的命令」）")
-
-    def test_it_only_fills_the_missing_section(self):
-        s = seg()
-        self.assertRegex(s, r"\*\*只补那一节\*\*，不重跑深评、不重出简历、\s*不动已有的开场白")
-
-    def test_it_refuses_to_polish_what_is_already_there(self):
-        """借这个口子重写存量，正是 `materials` 这条要挡的。"""
-        s = seg()
-        self.assertRegex(s, r"\*\*只补「这个岗该有而没有」的，不做别的。\*\*")
-        self.assertRegex(s, r"每跑一次批量都重写一遍存量")
-
-    def test_it_reports_the_backfill_separately(self):
-        """混进「新出材料 N 个」，用户就不知道这一趟到底新做了几个。"""
-        self.assertRegex(seg(), r"另补了 N 个岗的内推请托")
-        self.assertRegex(seg(), r"别混进「新出材料 N 个」那个数里")
-
-    def test_it_carries_the_measurement(self):
-        s = seg()
-        self.assertIn("内推请托", s)
-        self.assertIn("只补那一节", s)
-
-    def test_it_says_why_that_section_matters(self):
-        """这一节为什么值得补 —— 钉的是**理由在不在**，不是某一句原话。
-
-        原来这条断言写的是 `国内回复率最高的到达方式`，而那句话**没有任何数据
-        支撑**（06 对「哪条路回复率高」的当前答案是「没数据」，一条内推记录都没有）。
-        于是这条守卫做的事是**要求那句假事实留在正文里**——判据钉着错的东西，
-        比没有判据更糟，因为它让下一个想纠正的人撞上红。
-        现在钉的是这个形状：说清内推是这些岗唯一不靠海投的一条路。
-        """
-        s = seg()
-        self.assertTrue(
-            re.search(r"不靠海投|回报最高", s),
-            "分流那一段没再说清内推为什么值得补一节")
-        self.assertNotIn(
-            "国内回复率最高的到达方式", s,
-            "又把那条没量过的统计写回来了 —— 06 的答案是「没数据」")
+    def test_existing_evaluation_is_reused(self):
+        for mode in ("maybe", "all"):
+            entry = dict(self.job, materials=None)
+            self.assertEqual(batch_plan([entry], mode)[0]["action"], "outreach")
+            entry.update(evaluated=False, evaluationSaved=True)
+            self.assertEqual(batch_plan([entry], mode)[0]["action"], "outreach")
+            entry.update(evaluationSaved=False)
+            self.assertEqual(batch_plan([entry], mode)[0]["action"], "evaluate")
 
     def test_that_claim_is_in_the_template(self):
         self.assertRegex(flat(TPL), r"渠道 5 的对面是\*\*一个在职员工\*\*")
@@ -265,7 +148,7 @@ class TheAuditCountsTheBacklog(unittest.TestCase):
 
     def test_that_command_really_does_that_now(self):
         """指一条够不着的路是这个仓库刚付过学费的那一类。"""
-        self.assertIn("- **`materials` 那条同样是分流，不是排除", APPLY)
+        self.assertIn("materialPlans", APPLY)
         self.assertIn("`/job-apply 全部`", APPLY)
 
     def test_it_does_not_nudge_him_to_find_people(self):
@@ -428,9 +311,8 @@ class TheTableDoesNotRestateTheRule(unittest.TestCase):
         self.assertNotIn("条件已在结论里", self._cell(),
                          "又把 04 的规矩复述窄了 —— 按它量，44 份里只有 7 份补得了")
 
-    def test_the_reason_there_is_no_script_is_written_down(self):
-        self.assertIn("仍然没有机械修法", self.APPLY)
-        self.assertIn("37 份", self.APPLY)
+    def test_judgment_stays_with_the_reader(self):
+        self.assertIn("「没东西可写」要读结论后判断", self.APPLY)
 
 
 if __name__ == "__main__":

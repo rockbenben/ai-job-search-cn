@@ -306,6 +306,16 @@ def rewrite_pay_said(basis: str, pay: int) -> str:
     return SAID.sub(repl, basis)
 
 
+def skill_score(professional, domain, hits):
+    """04 §1.3。加分后再封顶，十分位只可能是偶数。"""
+    if any(type(n) is not int or not 0 <= n <= 100 for n in (professional, domain)):
+        raise ValueError("专业能力与业务领域须为 0 到 100 之间的整数")
+    if type(hits) is not int or hits < 0:
+        raise ValueError("加分项命中数须为非负整数")
+    base = round((3 * professional + 2 * domain) / 5)
+    return min(65 if domain < 40 else 100, base + 2 * min(hits, 4))
+
+
 def is_triage(breakdown: dict) -> bool:
     """这条是粗筛/预筛（可以机械重算），还是深评（正本在 evaluation.md）。
 

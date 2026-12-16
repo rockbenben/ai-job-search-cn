@@ -198,16 +198,12 @@ class SharedConstantsAgreeAcrossWorkflows(unittest.TestCase):
         self.assertEqual(dead, [],
                          f"这些抽取式一个文件都没匹配到，等于空转：{dead}")
 
-    def test_the_ceiling_is_restated_where_it_is_executed(self):
-        """框架定规则，执行侧要复述——否则读的人得跳文件才知道怎么算。
-
-        这一条与上面那条是一对：允许复述（可读性），但复述必须一致（正确性）。
-        """
+    def test_the_ceiling_matches_the_scoring_engine(self):
+        import scoring
         docs = texts()
-        # 框架自己也必须抽得出来。原来只钉执行侧两份：把 04 的天花板表改成
-        # **不咬合**的错值（85/64/45 这类），抽取式解析失败返回 None，框架从
-        # 比较里静默消失——分叉不可见，全绿。抽不出 = 表被改坏了，本身就该红。
-        for name in ("job-rank.md", "job-upskill.md", "reference/04-job-evaluation.md"):
+        self.assertEqual(_cap_bands(docs["reference/04-job-evaluation.md"]),
+                         tuple(n for n, _ in scoring.VERDICT_CEILINGS))
+        for name in ("job-upskill.md", "reference/04-job-evaluation.md"):
             with self.subTest(doc=name):
                 self.assertIsNotNone(
                     _cap_bands(docs[name]),

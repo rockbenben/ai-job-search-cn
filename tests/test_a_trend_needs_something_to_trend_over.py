@@ -412,8 +412,8 @@ class TheBackfillTableAndTheAuditAgree(unittest.TestCase):
         """正本是那张表 —— 表里属于 `evaluation.md` 的行就是这几节。"""
         apply_md = (ROOT / "workflows" / "job-apply.md").read_text(
             encoding="utf-8")
-        i = apply_md.index("该有而可能没有的，现在是两节")
-        table = apply_md[i:apply_md.index("「投前必问」和「建议」", i)]
+        i = apply_md.index("| 这一节 | 什么岗该有 | 补法 |")
+        table = apply_md[i:apply_md.index("\n\n", i)]
         # 表里第一列写的就是「名（住在哪）」——`建议（`evaluation.md` 里）`。
         named = {c.split("（")[0].strip()
                  for ln in table.splitlines() if ln.strip().startswith("|")

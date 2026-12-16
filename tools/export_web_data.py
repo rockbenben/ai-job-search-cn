@@ -445,6 +445,65 @@ def is_sellable(verdict: str) -> bool:
     return bare_verdict(verdict) in SELLABLE_VERDICTS
 
 
+def material_candidates(jobs, prefs):
+    for job in jobs:
+        if is_parked(job) or job.get("applied"):
+            continue
+        if not any((prefs or {}).get(tag) is False for tag in job.get("prefTags") or []):
+            yield job
+
+
+BATCH_MODES = ("strong", "maybe", "all", "stale")
+
+
+def needs_initial_evaluation(job):
+    return (not job.get("evaluated") and not job.get("evaluationSaved")
+            and not job.get("materials") and is_strong(job.get("verdict") or ""))
+
+
+def batch_plan(jobs, mode, prefs=None, *, top=None, deferred=()):
+    """手动批量备料，先排除不需要工作的岗位，再按分数限量。"""
+    skipped = set(deferred)
+    plan = []
+    for job in material_candidates(jobs, prefs):
+        if job["id"] in skipped:
+            continue
+        verdict = bare_verdict(job.get("verdict") or "")
+        saved = job.get("evaluated") or job.get("evaluationSaved")
+        materials = job.get("materials")
+        sections = []
+        if mode == "stale":
+            if not job.get("restale"):
+                continue
+            action = "rerun"
+        elif mode == "strong":
+            if not needs_initial_evaluation(job):
+                continue
+            action = "evaluate"
+        elif mode in ("maybe", "all"):
+            if not is_sellable(verdict) or (mode == "maybe" and verdict != "可以考虑"):
+                continue
+            if not materials:
+                action = "outreach" if saved else "evaluate"
+            else:
+                if (job.get("viaHeadhunter") is False and job.get("company")
+                        and not job.get("anonymousEmployer") and not job.get("hasReferral")):
+                    sections.append("内推请托")
+                if verdict == "可以考虑" and not job.get("askBefore"):
+                    sections.append("投前必问")
+                if not job.get("advice"):
+                    sections.append("建议")
+                if not sections:
+                    continue
+                action = "supplement"
+        else:
+            raise ValueError(mode)
+        plan.append(dict(id=job["id"], score=job.get("score"), verdict=verdict,
+                         action=action, sections=sections))
+    plan.sort(key=lambda row: (row["score"] is None, -(row["score"] or 0)))
+    return plan[:top]
+
+
 def _parked_sent(jobs: list) -> tuple:
     """`(投过、却落在搁置区的岗数, 那句说法)`；一个都没有就 `(0, "")`。
 
@@ -4133,6 +4192,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             # 而邮件正文与网申自评是要**整段复制去投**的东西，截一刀就等于交一份
             # 断掉的材料——而且断在哪里用户看不出来。宁可 data.json 大一点。
             o = app.get("outreach") or {}
+            job["hasReferral"] = bool(o.get("hasReferral"))
             job["outreachFields"] = outreach_fields(
                 o.get("head") or "", job["channel"], job["viaHeadhunter"])
             # **四段都过 `plain()`。** `AGENTS.md`「给用户看的措辞」那条：
@@ -4803,6 +4863,8 @@ def main(argv=None, *, show_next_step=True) -> int:
     # 「该重跑一遍」的标要在 payload 之前打 —— 它往 `jobs` 里塞字段，
     # 而下面那个字典就地引用了同一个列表。
     _n_restale = mark_restale(user, jobs)
+    preferences = pref_rows(user, seen, _onsite)
+    enabled = {row["key"]: row["enabled"] for row in preferences}
 
     payload = {
         "isRealData": True,
@@ -4920,7 +4982,8 @@ def main(argv=None, *, show_next_step=True) -> int:
         # 而且两份哪天不一致，面板和「下一步」就会各说各的。
         "portals": _portals,
         # 「这几类岗要不要看」。只管显示，不改判词——见 PREF_FACTS 的说明。
-        "prefs": pref_rows(user, seen, _onsite),
+        "prefs": preferences,
+        "materialPlans": {mode: batch_plan(jobs, mode, enabled) for mode in BATCH_MODES},
         # 每格带上「这一步在做什么 + 该敲什么」。
         #
         # 原来五格只有数字和名字。而「各部分分别该做什么」这件事，页面上唯一说过的

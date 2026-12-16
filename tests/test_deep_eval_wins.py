@@ -85,6 +85,18 @@ def _export(with_eval=True):
 
 
 class DeepEvalOverridesTriage(unittest.TestCase):
+    def test_batch_plans_use_resolved_scores_and_existing_outreach(self):
+        data = _export()
+        plans = data["materialPlans"]
+        self.assertEqual(plans["strong"], [])
+        self.assertEqual(plans["maybe"], [])
+        self.assertEqual(len(plans["all"]), 1)
+        row = plans["all"][0]
+        self.assertEqual(row["id"], data["jobs"][0]["id"])
+        self.assertEqual((row["score"], row["verdict"]), (62, "值得投"))
+        self.assertEqual(row["action"], "supplement")
+        self.assertIn("建议", row["sections"])
+
     def test_export_prefers_evaluation_score(self):
         j = _export()["jobs"][0]
         self.assertEqual(j["score"], 62,

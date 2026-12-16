@@ -274,47 +274,15 @@ class SetupDoesNotTeachTheRedundantStep(unittest.TestCase):
 
 
 class BatchDoesNotSpendOnDeadPostings(unittest.TestCase):
-    """选岗清单里必须有 `expired`——下线岗做完材料也投不出去。
-
-    2026-08-12 实测 `/job-apply --top 50`：72 个候选里 5 个已下线，两个还排在最前
-    （81 分、66 分）。判词那一行拦不住：下线岗的判词可能正是「粗筛：值得投」，
-    也可能是「已评分」这种既不含「跳过」也不含「不建议」的串。
-
-    ## 这份说明原来自己也把数写错了
-
-    第一版开头写的是「选岗**六条**」，而代码块里一直是 **7 条**——
-    `job-apply.md` 正文同样写着「六条」，而同一份文件另外两处写的是「七条」。
-    **同一个数在一份文件里出现三次、两处对不上**（2026-08-21 通读时发现）。
-
-    所以下面那条判据**自己去数**，不在这里再写一个数：
-    数字只要被人手抄第二遍，早晚会分叉。
-    """
-
-    #: 中文数字，够用到十。
-    CN = "零一二三四五六七八九十"
-
-    def test_expired_is_one_of_the_selection_conditions(self):
-        t = wf("job-apply")
-        self.assertIn('j["expired"] is falsy', t,
-                      "选岗条件没排除已下线的岗——最贵的深评会花在投不出去的岗上")
-
-    def test_the_stated_count_matches_the_list(self):
-        """引出那个代码块的那句话里写的条数，必须等于块里真列出来的条数。
-
-        **只查这一句**，不扫全文：同一段里「其余五条（…）」说的是七条里的
-        一个子集，合法。判据扫宽一点就会把它误报成分叉。
-        """
-        t = wf("job-apply")
-        i = t.index("条件就这几个字段")
-        intro = t[i:t.index("```", i)]
-        block = t[t.index("```", i):t.index("```", t.index("```", i) + 3)]
-        n = len([l for l in block.splitlines() if l.strip().startswith("j[")])
-        self.assertGreaterEqual(
-            n, 5, f"选岗条件的代码块只抽到 {n} 行，判据在对着空气跑")
-        self.assertIn(
-            f"（{self.CN[n]}条", intro,
-            f"代码块里实际列了 {n} 条，引出它的那句话却不是「{self.CN[n]}条」："
-            f"{intro.strip()[:70]}")
+    def test_expired_is_excluded_in_every_mode(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from export_web_data import BATCH_MODES, batch_plan
+        for mode in BATCH_MODES:
+            job = dict(id="one", verdict="可以考虑" if mode == "maybe" else "值得投", restale="翻档")
+            with self.subTest(mode=mode):
+                self.assertTrue(batch_plan([job], mode))
+                self.assertFalse(batch_plan([dict(job, expired=True)], mode))
 
 
 class GmailSyncAppliesCertainEvidenceAndStagesTheRest(unittest.TestCase):

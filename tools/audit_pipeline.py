@@ -4847,35 +4847,8 @@ def check_a_negative_claim_needs_the_jd(seen, details) -> list:
 def check_sellable_without_materials(seen, details) -> list:
     """判词是「强匹配 / 值得投」，没被任何一条排掉，却一份材料都没有。
 
-    ## 为什么这条要有
-
-    `/job-auto` 的出材料那一步是**无条件**跑的，选岗按 `job-apply.md` 第 0 步
-    那七条。照理跑完就不该有漏网的。但那七条读的是**跑那一刻的快照** ——
-    分数在这之后再变一次，就没有人回头看了。
-
-    实测（2026-08-26）：一个岗当轮先评 58 分「可以考虑」，材料那一步照规矩
-    跳过了它；随后把强度/发展落到粗筛四档（框架规定这两维只许取 30/50/70/85），
-    综合分重算成 **60**，跨进「值得投」—— 而出材料那一步早已跑完。
-    是本人问「为什么还有资料未准备的」才发现，**框架里此前没有任何一处拦着它**：
-    自检的十几条检查没有一条问「可投的都有材料吗」。
-
-    ## 判据必须从快照按那七条选，不许自己从 `seen_jobs.json` 再筛一遍
-
-    这条检查的第一版就是自己筛的 —— 于是当场误报了一个 74 分的岗：
-    它是**重复挂牌**（`dupOf`），材料在主贴那边。而 `dupOf` 是导出时算的
-    （公司 + JD 正文哈希 + 手写的「同岗重复挂牌.md」），`seen_jobs.json` 里根本没有。
-
-    `job-apply.md` 第 0 步早就写着「**选岗优先读面板那份快照
-    `users/<活动用户>/job_scraper/dashboard/data.json`，不要照着 `seen_jobs.json`
-    自己再筛一遍**」，而我在写这条检查时犯的正是它拦的那个错。
-    同一段还记着 08-25 的一次实测代价：执行者拿公司名前缀去匹配材料目录名，
-    两次报出「有 16 个 / 4 个可投的岗没材料」，真值是 **0**。
-
-    ## 修法
-
-    跑 `/job-apply`（不带参数就是「可以投」那一档全部出材料）。
-    这条报的是**结果**不是原因：分数为什么变、要不要重评，看那个岗的
-    `rank_breakdown.依据`。
+    评分变动后，重新检查当前快照。与批量选岗共用筛选逻辑，
+    包括只有快照才有的 dupOf，避免把重复挂牌误报为缺材料。
     """
     import export_web_data as _ex
     snap = _cli.dashboard_dir(_USER[0] if _USER else _cli.pick_user(root=ROOT), ROOT) / "data.json"
@@ -4888,12 +4861,9 @@ def check_sellable_without_materials(seen, details) -> list:
     user = _cli.pick_user(_SELECTED_USER.get(), root=ROOT)
     if (d.get("activeUser") or "") != user:
         return []          # 快照是别人的，判不了
-    bad = [j for j in (d.get("jobs") or [])
-           if not j.get("dupOf") and not j.get("evaluated")
-           and not j.get("materials") and not j.get("applied")
-           and not j.get("skipped") and not j.get("expired")
-           and not _ex.is_out_verdict(j.get("verdict") or "")
-           and _ex.is_strong(j.get("verdict") or "")]
+    prefs = {row["key"]: row["enabled"] for row in d.get("prefs") or []}
+    bad = [j for j in _ex.material_candidates(d.get("jobs") or [], prefs)
+           if _ex.needs_initial_evaluation(j)]
     if not bad:
         return []
     rows = "、".join(f"{(j.get('company') or '')[:16]}（{j.get('score')} 分）"
