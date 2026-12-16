@@ -97,34 +97,24 @@ class TheGroupingExists(unittest.TestCase):
 class ItChangesHowTheRatesAreRead(unittest.TestCase):
     """**这才是它存在的理由。** 只多画一张图等于什么也没修。"""
 
-    def test_it_says_the_grouping_is_not_just_another_group(self):
-        self.assertRegex(seg(), r"这一档不是「又一个分组」，它决定上面那两个率该怎么读")
+    def test_direct_and_overall_are_separate(self):
+        import build_dashboard as bd
+        jobs = {"d": {"url": "https://x/1", "isHeadhunter": False},
+                "a": {"url": "https://x/2", "isHeadhunter": True}}
+        rows = [{"source": "https://x/1"}] * (bd.NO_REPLY_ALARM - 1)
+        rows.extend([{"source": "https://x/2"}, {}])
+        result = bd.report_groups(rows, jobs)
+        self.assertEqual(len(result["overall"]), len(rows))
+        self.assertEqual(len(result["direct"]), bd.NO_REPLY_ALARM - 1)
+        self.assertFalse(result["show_direct_rates"])
+        rows.append({"source": "https://x/1"})
+        self.assertTrue(bd.report_groups(rows, jobs)["show_direct_rates"])
 
-    def test_it_quotes_the_lesson_the_panel_already_paid_for(self):
-        s = seg()
-        self.assertRegex(s, r"那批的沉默是渠道的事，怪不到简历头上")
-        self.assertRegex(s, r"照着错的诊断动刀")
+    def test_report_explains_the_two_rates_and_small_samples(self):
+        for phrase in ("漏斗转化率", "拒绝率", "整体 / 直招", "show_direct_rates",
+                       "还不够下结论", "不要印一个率", "不能仅凭沉默判断简历质量"):
+            self.assertIn(phrase, seg())
 
-
-    def test_it_records_that_the_report_never_mentioned_it(self):
-        s = seg()
-        self.assertIn("猎头代招", s)
-        self.assertIn("企业直招", s)
-
-    def test_it_demands_the_rates_be_recomputed_on_direct_only(self):
-        """并排摆出来，而不是把整体那个数换掉 —— 整体数也是真的。"""
-        s = seg()
-        self.assertRegex(s, r"要在企业直招那一组上再算一遍")
-        self.assertRegex(s, r"并排\s*摆出来（整体 / 直招）")
-
-    def test_it_keeps_the_overall_number(self):
-        self.assertRegex(seg(), r"整体那个数留着")
-
-    def test_a_small_direct_group_gets_no_rate(self):
-        """三倍法则：直招不够 20 个时，一个率印出来就是拿运气当结论。"""
-        s = seg()
-        self.assertRegex(s, r"`< 20`")
-        self.assertRegex(s, r"不要印一个率")
 
     def test_the_threshold_it_cites_exists(self):
         import build_dashboard as bd
@@ -166,10 +156,11 @@ class TheNeighbouringRulesSurvive(unittest.TestCase):
     """这一条是插进 Step 2 中间的。前后两条判据一个字不许动。"""
 
     def test_the_industry_rule_survives(self):
-        self.assertRegex(flat(REP), r"`sector` 实际上永远是空的")
+        self.assertIn("compIndustry", REP)
+        self.assertIn("未标注行业", REP)
 
     def test_the_channel_rule_survives(self):
-        self.assertRegex(flat(REP), r"这里原来写的是「网申 / 内推 / 其它」")
+        self.assertIn("tracker.channel_of", REP)
 
     def test_the_too_early_rule_survives(self):
         """「还没到该回的时候就别印 0%」比这一条更早，别被挤掉。"""

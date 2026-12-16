@@ -70,7 +70,7 @@ TAIL_SECTION = "## 工具特化"
 
 #: 依据层指针的标记（`docs/why/` 下的落点）。这些引用必须住在尾部截断区**之前**，
 #: 否则截断之后规则还在而依据没了。按字面标记扫，不重复列落点名单
-#: （名单在 `tests/test_demoted_sections_have_a_reader.py` 的 `DEMOTED`）。
+#: （名单在 `tests/test_demoted_sections_have_a_reader.py` 的 `SECTIONS`）。
 WHY_POINTER_MARK = "docs/why/"
 
 #: 这些目录不参与 Codex 的入口链累计（第三方壳与个人数据不是仓库规则）。
@@ -214,9 +214,7 @@ class CoreAgentsFitsTheTightestGate(unittest.TestCase):
             f"     能力表里 PDF 那行的「（cp936）」被删。前一句是搬到 `docs/why/` 时\n"
             f"     **特意留在原处**的常驻规则，后一句让「`-enc UTF-8` 不是可选的」\n"
             f"     从一条可核的指令退化成偏好。**压缩搬的是叙述，不是措辞。**\n"
-            f"  3. 在原处留一句「见 X」的指针，并把 `tests/"
-            f"test_demoted_sections_have_a_reader.py` 里 `POINTER_FLOOR` 的条数一并改掉"
-            f"（那条按**条数**验指针，指针少一处就红）；\n"
+            f"  3. 在相关章节保留引用，更新 test_demoted_sections_have_a_reader.py 的 SECTIONS。\n"
             f"  4. 搬走的字节数 ≥ 加进来的字节数，否则这条照旧红。\n"
             f"四条都做完还是超 → 回来找用户裁定，别自己改 `LIMIT`/`AGY_GATE`。")
 

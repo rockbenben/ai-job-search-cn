@@ -172,8 +172,11 @@ class TheTagAndTheHeatMapKnowIt(unittest.TestCase):
 
     def test_the_heat_map_shows_the_type(self):
         """热力图的类型示例里原来没有它 —— 示例决定执行者会写什么。"""
-        i = UP.index("| 优先级 | 缺口 | 类型 | 依据 |")
-        self.assertIn("资格证书", UP[i:i + 500])
+        step = UP.split("## Step 5：", 1)[1].split("\n## ", 1)[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")]
+                for line in step.splitlines() if line.startswith("|")]
+        column = rows[0].index("类型")
+        self.assertIn("资格证书", [row[column] for row in rows[2:]])
 
     def test_the_grouping_rule_survives(self):
         self.assertIn("涉及资格证就单起「资质与证照」一组", UP)

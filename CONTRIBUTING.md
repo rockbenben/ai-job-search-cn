@@ -10,7 +10,7 @@
 **在加东西 / 在写东西**
 
 - [新增一个招聘平台（portal）](#新增一个招聘平台portal) —— 用 `/job-add-portal`，以及照哪份范例抄。
-- [改技能壳](#改技能壳claudeskillsskillmd) —— 壳归 Claude、正文归所有工具；`allowed-tools` 手写，不会自己跟上。
+- [改技能壳](#改技能壳claudeskillsskillmd) —— 命令生成、咨询入口同步及权限检查。
 - [「不点名工具」管到哪为止](#工作流正文里不点名工具这条管到哪为止) —— 哪些名字必须换成能力名，哪些不用。
 - [代码风格](#代码风格) —— 零依赖优先、TDD、职位描述是不可信输入。
 
@@ -46,53 +46,14 @@
 
 ## 改技能壳（`.claude/skills/*/SKILL.md`）
 
-技能壳是薄的：`description` 管什么时候自动触发，`allowed-tools` 管跑起来时手里有
-哪些工具，正文一句「读取并严格执行 `workflows/<名>.md`」把活交出去。
+在 `workflows/INDEX.md` 维护命令说明，在 `tools/_entries.py` 维护触发条件和权限派生。
+唯一手写的咨询入口是 `.claude/skills/job-application-assistant/SKILL.md`。
+修改后运行 `python tools/gen_entries.py`，提交生成的各族入口和权限文件。CI 用 `--check` 对照。
 
-**壳归 Claude，正文归所有工具。** `.claude/` 底下不该有任何正文——别的 AI 工具按
-`workflows/INDEX.md` 直接读 `workflows/<名>.md`，读到 `.claude/…` 路径就走不下去了。
-所以工作流正文里**不许出现 `.claude/` 路径，也不许自称「本技能 / this skill」**
-（`tools/lint_skills.py` 扫这两类）。实测栽过：`job-scrape.md` 里那句「框架自己的
-`search-queries.md` **在本技能目录下**」，在正文搬出技能之后指向了一个不存在的位置。
-
-**改工作流时顺手看一眼壳。** `allowed-tools` 是手写的，工作流里新加一条要在 shell
-里跑的命令，它不会自动跟上——而它跟不上的后果是那一步每次都要用户手批，或者干脆
-跑不了。2026-08-18 实测两处：`job-scrape` 的工作流要跑四个 `python tools/*.py`、
-`job-upskill` 要跑 `gap_split.py`，两份壳里一条 `Bash(python …)` 都没有。
-`job-upskill` 那条最难看——它的工作流写着「用工具分，别手数」，然后把唯一那个工具
-挡在了权限外面。
-
-三条写法上的约定：
-
-- **前缀形式**：`Bash(python tools/gap_split.py:*)`，不是 `Bash(python tools/gap_split.py *)`。
-  后者是精确匹配，只匹配字面量以 ` *` 结尾的那一条命令，永远匹配不上
-  （`tests/test_bash_permissions_use_the_prefix_form.py`）。
-- **限定到入口，不开宽授权**：写具体那个脚本，别写 `Bash(python tools/:*)`。
-  现成的例子是 portal CLI 那两条——都限定到 `cli.ts` 这一个入口。
-  这一条以前**任何地方都没执行**（只有这一句话），2026-09-29 起由
-  `tools/security_guards.py` 执行：权限文件里的每一条都要能从生成器的清单推出来，
-  推不出来就红（`tests/test_the_generator_and_the_guard_agree.py` 带着变异对照，
-  喂它一条 `Bash(python tools/:*)` 确认会红）。
-- **纯咨询壳不申请执行权限**：`job-application-assistant` 只是众多壳里的一个，而每个
-  壳的权限都由**它自己那份工作流正文实际会跑的命令**派生。这份壳的正文只给建议，真要
-  投递时把人交给 `/job-apply`（那是另一个壳，typst 那几条写在它自己那份工作流的权限里）。
-  给咨询壳开 typst 权限既没必要，也会让人以为这个壳自己会编译 PDF。
-
-查「写全了没有」的是 `tests/test_skill_permissions_cover_its_workflow.py`（上面那条
-「顺手看一眼壳」）：从工作流的 ` ```bash ` 块里取命令，对着壳上的规则逐条查。
-它**只认代码块**——正文里「Claude Code 本身走 `npm install -g` 安装」是在说别人
-怎么装，不是让执行者跑 `npm`。三条写法约定里，第一条由
-`tests/test_bash_permissions_use_the_prefix_form.py` 管；第二条两侧都有人盯——
-权限文件那一侧是 `tools/security_guards.py`，壳那一侧是 `_entries._rule_for`
-的「映射不出规则就不派生」（宽形状它根本推不出来）。第三条仍靠 review。
-
-> 注意这与 `.claude/settings.json` 是两件事：那份清单是**预批**（免去每次询问），
-> 由 `tools/security_guards.py` 按**生成器的清单**逐条查出处（`derivable_entries()`：
-> `gen_entries.SETTINGS_ALLOW` + 各生成壳的 Bash 规则 + `_entries.PORTAL_BASH`），
-> **放宽必须显式可审**——要加一条，先让 `tools/gen_entries.py` 推得出来它。
-> 原来这里是本文件手抄的四条，与生成器各写一遍同一个决定。
-> 壳上的 `allowed-tools` 决定的是「够不够得着」，不是「要不要问你」——
-> 给壳补一条权限不等于给它免了询问。
+- 工作流正文保持工具中立，`tools/lint_skills.py` 检查 `.claude/` 路径和「本技能 / this skill」。
+- 新增执行命令时放入 bash 代码块，`tests/test_skill_permissions_cover_its_workflow.py` 据此核对 `allowed-tools`。
+- **限定到入口，不开宽授权**。例如 `Bash(python tools/gap_split.py:*)`。咨询入口无需执行权限。
+- `.claude/settings.json` 管免确认授权。需要新增时检查 `tools/gen_entries.py` 的 `SETTINGS_ALLOW` 和 `tools/security_guards.py`。
 
 ## 工作流正文里「不点名工具」这条管到哪为止
 

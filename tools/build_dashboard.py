@@ -477,6 +477,31 @@ def season_note(months, today, stage: str | None = None,
 #: 「我这批明显低于正常」才刚说得出口；更早报警是在拿运气当结论。
 NO_REPLY_ALARM = 20
 
+
+def report_groups(rows, entries):
+    """为投后报表补全显示字段，保留原始投递行及顺序，不改动输入。"""
+    by_url = {}
+    for entry in entries.values():
+        if isinstance(entry, dict) and isinstance(entry.get("url"), str) and entry["url"].strip():
+            by_url.setdefault(_cli.norm_url(entry["url"]), []).append(entry)
+    overall, direct = [], []
+    for row in rows:
+        source = (row.get("source") or "").strip()
+        matches = by_url.get(_cli.norm_url(source), []) if source else []
+        if len(matches) > 1:
+            matches = [e for e in matches if row.get("role") and e.get("title") == row["role"]]
+        job = matches[0] if len(matches) == 1 else {}
+        fallback = job.get("compIndustry")
+        industry = (row.get("sector") or "").strip() or (fallback.strip() if isinstance(fallback, str) else "")
+        agency = _cli.via_headhunter(job)
+        item = dict(row, sector=industry or "未标注行业", channel=tracker.channel_of(row),
+                    via_headhunter=agency)
+        overall.append(item)
+        if agency is False:
+            direct.append(item)
+    return {"overall": overall, "direct": direct, "show_direct_rates": len(direct) >= NO_REPLY_ALARM}
+
+
 #: 「去催一下」那半句 —— **一句话，一个出处，且里面不许再有第二个天数。**
 #:
 #: 它原来是六份硬写的字面串（本文件 5 处 + `doctor.py` 1 处），

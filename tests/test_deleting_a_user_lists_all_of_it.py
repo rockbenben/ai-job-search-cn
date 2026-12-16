@@ -77,11 +77,8 @@ class TheListingCoversEverythingUnderTheUser(unittest.TestCase):
         self.assertIn("删掉之后无法恢复", seg)
         self.assertIn("gitignore", seg, "没说清连版本库里也没有")
 
-    def test_the_omission_is_written_down(self):
-        """这几行看着像凑数，理由不挨着写就会被下一版「精简」掉。"""
-        seg = " ".join(_listing().split())
-        self.assertRegex(seg, r"它指过去的命令，不列它指过去要清的东西")
-        self.assertRegex(seg, r"连简历审核报告和学习计划一起没了")
+    def test_the_consent_summary_names_both_losses(self):
+        self.assertRegex(_listing(), r"简历审核报告和学习计划")
 
 
 class TheCountsComeFromTheTool(unittest.TestCase):
@@ -179,7 +176,8 @@ class TheOtherSideOfTheCrossReferenceIsIntact(unittest.TestCase):
 
     def test_deleting_the_only_user_is_still_supported(self):
         """单用户是绝大多数人的情形 —— 这条不许被这次改动带掉。"""
-        self.assertRegex(" ".join(USER.split()), r"「唯一的用户」这条必须支持")
+        step = USER.split("### 第三步", 1)[1]
+        self.assertRegex(step, r"唯一的用户.*\.active_user.*清空")
 
 
 if __name__ == "__main__":

@@ -59,9 +59,8 @@ class CommandPathIdiomTests(unittest.TestCase):
     )
 
     def iter_docs(self):
-        """两族都扫。`.agents/` 才是非 Claude 工具真正读进去的那一族，
-        手写路由壳 `job-application-assistant` 不走生成器（CLAUDE.md：
-        「改了它必须两族同步 —— 没人替你兜」），只扫 `.claude/` 等于把它放掉。
+        """遍历全部工具。`.agents/` 才是非 Claude 工具真正读进去的那一族，
+        咨询入口由生成器从手写原文同步，各族均需遵守相同的路径规则。
 
         `.claude/commands/` 2026-10-09 从这里删掉：命令 stub 早已整体删除，
         仓库里其它地方提到它都是「必须为空」的反向引用（lint_skills、

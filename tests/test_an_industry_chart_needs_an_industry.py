@@ -65,36 +65,33 @@ class TheFallbackExists(unittest.TestCase):
         """台账和职位库之间只有 `source` 这一条线。"""
         self.assertIn("`source` 链接去 `seen_jobs.json`", flat(step2_industry()))
 
-    def test_it_says_read_time_not_write_back(self):
-        """这一半漏掉的话，下一版会去改 `set_status` —— 那条注释正拦着这个。"""
-        seg = flat(step2_industry())
-        self.assertIn("读时推导，不写回台账", seg)
-        self.assertIn("不落盘", seg)
+    def test_inference_preserves_input_and_unmatched_rows(self):
+        import build_dashboard as bd
+        self.assertIn("build_dashboard.report_groups(", DOC)
+        rows = [{"source": "http://x/1"}, {"source": "https://x/1", "sector": "手填"}, {}]
+        jobs = {"one": {"url": "https://x/1", "compIndustry": "教育"}}
+        result = bd.report_groups(rows, jobs)["overall"]
+        self.assertEqual([r["sector"] for r in result], ["教育", "手填", "未标注行业"])
+        self.assertNotIn("sector", rows[0])
+        self.assertEqual(bd.report_groups(rows, {})["overall"][1]["sector"], "手填")
+        self.assertEqual(bd.report_groups([], jobs)["overall"], [])
 
-    def test_it_names_the_decision_it_must_not_break(self):
-        seg = flat(step2_industry())
-        self.assertIn("set_status", seg)
-        self.assertRegex(seg, r"大概是这个行业")
+    def test_ambiguous_links_do_not_leak_industry_or_recruiter(self):
+        import build_dashboard as bd
+        jobs = {k: {"url": "https://x/1", "title": k, "compIndustry": k,
+                    "isHeadhunter": False} for k in ("甲", "乙")}
+        rows = [{"source": "https://x/1", "role": k} for k in ("乙", "丙")]
+        result = bd.report_groups(rows, jobs)
+        self.assertEqual([r["sector"] for r in result["overall"]], ["乙", "未标注行业"])
+        self.assertEqual([r["role"] for r in result["direct"]], ["乙"])
+        self.assertIsNone(result["overall"][1]["via_headhunter"])
 
-    def test_the_unmatched_bucket_is_kept(self):
-        """丢掉补不出来的那些，这一组的合计就小于投递总数。"""
+    def test_report_uses_one_read_only_source(self):
         seg = flat(step2_industry())
+        self.assertIn("不写回台账", seg)
         self.assertIn("未标注行业", seg)
-        self.assertRegex(seg, r"合计小于投递总数")
-
-    def test_it_cites_the_precedent_for_showing_the_gap(self):
-        self.assertIn("gate_fail_tally", flat(step2_industry()))
-
-    def test_it_carries_the_measurement(self):
-        seg = flat(step2_industry())
-        self.assertIn("compIndustry", seg)
-        self.assertIn("sector", seg)
-
-    def test_it_says_what_breaks_without_it(self):
-        """不写清代价，下一版会觉得「不就是一列空的」。"""
-        seg = flat(step2_industry())
-        self.assertRegex(seg, r"条形图、行业下拉、表格里那一列会\*\*同时\*\*变成一片空白")
-        self.assertRegex(seg, r"「哪类岗回复率高」就是本命令标题里的那半句")
+        for display in ("条形图", "行业下拉", "表格"):
+            self.assertIn(display, DOC.split("## Step 2：")[1].split("## Step 3：")[0])
 
 
 class TheSourceItNeedsIsActuallyRead(unittest.TestCase):

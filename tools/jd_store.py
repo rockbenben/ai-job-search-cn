@@ -368,7 +368,7 @@ def import_dir(user: str, src: Path, apply: bool) -> dict:
     """
     if not src.is_dir():
         raise SystemExit(f"目录不存在：{src}")
-    ok, skipped, nobody, retained = 0, 0, 0, 0
+    ok, skipped, nobody, retained, untitled = 0, 0, 0, 0, 0
     for p in sorted(src.iterdir()):
         if p.suffix == ".err" or not p.is_file():
             continue
@@ -377,17 +377,22 @@ def import_dir(user: str, src: Path, apply: bool) -> dict:
         except (json.JSONDecodeError, UnicodeDecodeError):
             skipped += 1
             continue
-        if not isinstance(d, dict) or not d.get("url"):
+        if not isinstance(d, dict) or not isinstance(d.get("url"), str) or not d["url"].strip():
             skipped += 1
             continue
         if not has_body(d):
             nobody += 1          # 没正文的不收——收了会让 /job-rank 以为抓过了
             continue
+        # An empty title produces a different stable_id from the listed job.
+        if not isinstance(d.get("title"), str) or not d["title"].strip():
+            untitled += 1
+            continue
         if apply and save(user, d) is None:
             retained += 1
             continue
         ok += 1
-    return {"imported": ok, "skipped": skipped, "no_body": nobody, "retained": retained}
+    return {"imported": ok, "skipped": skipped, "no_body": nobody,
+            "retained": retained, "untitled": untitled}
 
 
 def status(user: str) -> dict:
@@ -405,7 +410,7 @@ def status(user: str) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="职位详情库：抓过的 JD 存下来，不重抓")
     ap.add_argument("--import-from", metavar="目录",
-                    help="把这个目录里已抓好的详情 JSON 收进库")
+                    help="导入含原始职位链接、标题和正文的详情 JSON")
     ap.add_argument("--save", metavar="职位链接",
                     help="把一份 JD 正文存进库，正文从标准输入读。"
                          "标题与结构化字段从 seen_jobs.json 那条取——"
@@ -458,6 +463,8 @@ def main(argv=None) -> int:
 
     if args.import_from:
         r = import_dir(user, Path(args.import_from), args.apply)
+        if r["untitled"]:
+            print(f"跳过 {r['untitled']} 份缺少有效职位标题的详情。请用职位列表中的原标题补齐 title。")
         if r["retained"]:
             print(f"保留先前保存的正文 {r['retained']} 份。")
         print(f"收录：{r['imported']} 份"

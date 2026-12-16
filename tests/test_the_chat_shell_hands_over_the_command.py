@@ -96,7 +96,7 @@ class ItHandsOverTheCommand(unittest.TestCase):
     删除、两族壳逐字相同（Task 5）之后，这份手写壳也原样进了 `.agents/skills/`，
     于是同一句话被 Qoder / Codex / agy / Qwen / MiMo 读到 —— 而**至少 Codex 一家会把
     开头的斜杠当成自己的内置指令**（它二进制里印着 `Unrecognized command`）。
-    `doctor.COMMAND_SYNTAX` 那层渲染救不了它：这份壳不经过生成器，正文里的字面量
+    `doctor.COMMAND_SYNTAX` 那层渲染救不了它：同步时不改写命令形式，正文里的字面量
     就是最终形态。所以要求是两条：命令要指名，**斜杠给不给要交给读到它的工具判断**
     （`AGENTS.md`「命令形式按当前工具给，只给一种」）。
 
@@ -117,7 +117,7 @@ class ItHandsOverTheCommand(unittest.TestCase):
         self.assertRegex(b, r"按.*适配")
         self.assertRegex(b, r"Codex 给 `\$job-apply", "必须说清哪种形式对应哪个宿主")
         self.assertRegex(b, r"不经过渲染层",
-                         "要点明这份壳为什么得自己判断：它是手写的，不过生成器")
+                         "要点明这份壳为什么得自己判断：各工具同步相同原文")
 
     def test_it_names_the_tailoring_one_too(self):
         """定制简历是另一条命令 —— 只给 `job-apply` 会把人卡在那儿。"""

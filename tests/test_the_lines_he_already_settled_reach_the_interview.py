@@ -234,21 +234,17 @@ class TheFileIsOnTheRegister(unittest.TestCase):
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算：那九条真的填满了，而且那些问题真的和 07 重叠。"""
 
-    def test_no_workflow_owned_it_before(self):
-        """**修好之后仍然只有 `job-interview.md` 这一条命令读它。**
-
-        哪天第二个命令也开始读它，两处对「怎么用」的说法就该合并 ——
-        这条会红，那正是该合并的时候。
-
-        **范围是命令，不是 `reference/`。** 原来扫的是 `rglob`，把参考资料
-        一起算了进去，于是 2026-08-25 往 `05-cv-templates.md` 里加一句
-        「这一条也管聊天框那份答案」当场变红 —— 那是一句**交叉引用**，
-        不是第二个消费者，它没有带来第二份「怎么用」。判据跟着自己的措辞收窄：
-        命令在 `workflows/*.md`，参考资料在 `workflows/reference/`。
-        """
-        hits = [f.name for f in sorted((ROOT / "workflows").glob("*.md"))
-                if "hr-answers" in f.read_text(encoding="utf-8", errors="replace")]
-        self.assertEqual(hits, ["job-interview.md"], f"还有这几条命令也引了：{hits}")
+    def test_only_interview_consumes_answers(self):
+        hits = []
+        for f in sorted((ROOT / "workflows").glob("*.md")):
+            text = f.read_text(encoding="utf-8")
+            if f.name == "job-reset.md":
+                # Disclosing an untouched file does not consume its contents.
+                before, rest = text.split("不在本次重置范围内", 1)
+                text = before + rest.split("### 范围里含 `documents`", 1)[1]
+            if "hr-answers" in text:
+                hits.append(f.name)
+        self.assertEqual(hits, ["job-interview.md"])
 
     def test_reference_may_cross_reference_but_not_re_explain(self):
         """`reference/` 里可以提它，但**不许再写一份「怎么用」**。

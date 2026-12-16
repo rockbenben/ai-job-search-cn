@@ -1,4 +1,4 @@
-"""生成各 AI 工具的命令入口：两族技能壳 + 权限片段。
+"""生成各 AI 工具的命令入口、同步咨询入口并生成权限片段。
 
 用法：
     python tools/gen_entries.py              # 写盘
@@ -95,7 +95,7 @@ SETTINGS_DEFAULT_MODE = "acceptEdits"
 #: 本仓库点名的失败模式（`AGENTS.md`「每一处引导都要写出该敲的命令」那节记着它）。）
 
 GENERATED_NOTE = ("由 tools/gen_entries.py 生成，"
-                  "改 workflows/INDEX.md 或 tools/_entries.py，别改这里")
+                  "命令改 workflows/INDEX.md 或 tools/_entries.py，咨询入口改 .claude/skills 下的手写原文")
 
 #: 可粘片段的工具名。**每家一份**，不是把 Claude 那四条抄给别家 ——
 #: 上一版 `--print agy` 印的就是 Claude 的清单，里面那条 `Skill(...)` 是
@@ -112,12 +112,25 @@ def _settings_json() -> str:
                       ensure_ascii=False, indent=2) + "\n"
 
 
+def router_source(root: Path, name: str) -> Path:
+    return root / _entries.ROUTER_FAMILY / "skills" / name / "SKILL.md"
+
+
 def desired_files(root: Path = ROOT) -> dict[Path, str]:
     """路径 → 应有的内容。**不写盘**，`--check` 与单测都调它。"""
     out: dict[Path, str] = {}
     for fam in _entries.SHELL_FAMILIES:
         for name in _entries.generated_names():
             out[root / fam / "skills" / name / "SKILL.md"] = _entries.render_shell(name)
+    for name in sorted(_entries.HANDWRITTEN_NAMES):
+        source = router_source(root, name)
+        text = source.read_text(encoding="utf-8")
+        if not _entries.trigger_words(text):
+            raise ValueError(f"{source} 缺少触发词，停止同步")
+        for fam in _entries.SHELL_FAMILIES:
+            target = root / fam / "skills" / name / "SKILL.md"
+            if target != source:
+                out[target] = text
     out[root / ".claude" / "settings.json"] = _settings_json()
     # Gemini / Codex / agy 的权限文件一个都不生成，理由逐条在上面那段与 `--print` 里。
     # 生成一个「静默不生效」的文件比不生成坏：它会被信任、被提交、被当作已经批过。
@@ -256,8 +269,7 @@ def snippet(tool: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="gen_entries.py",
-        description="生成两族技能壳（.claude/skills、.agents/skills）与权限片段。"
-                    "正本是 workflows/INDEX.md 与 tools/_entries.py 的 MANIFEST。")
+        description="生成命令入口与权限片段，同步 .claude/skills 下的手写咨询入口。")
     ap.add_argument("--check", action="store_true",
                     help="只比对不写盘；有差异退出 1 并列出文件（CI 用这条）")
     ap.add_argument("--print", choices=SNIPPET_TOOLS, dest="print_what",
@@ -267,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_what:
         print(snippet(args.print_what), end="")
         return 0
+
+    for name in sorted(_entries.HANDWRITTEN_NAMES):
+        source = router_source(ROOT, name)
+        if not source.is_file():
+            print(f"{source.relative_to(ROOT)}（缺）请先恢复手写入口", file=sys.stderr)
+            return 1
 
     if args.check:
         drift = diff()

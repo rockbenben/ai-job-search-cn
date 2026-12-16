@@ -59,29 +59,11 @@ GENERATED_HEADER = ("<!-- 由 tools/gen_entries.py 生成："
 #: 开了精确例外，让这一族照样入库（其余 `.workbuddy/` 数据仍不进版本库）。
 SHELL_FAMILIES = (".claude", ".agents", ".codebuddy", ".workbuddy")
 
-#: 手写、不生成的壳。`job-application-assistant` 没有对应的工作流文件，
+ROUTER_FAMILY = ".claude"
+#: 手写原文由生成器同步到其余工具。`job-application-assistant` 没有对应的工作流文件，
 #: 它是「聊到求职就自动接管」的路由壳，正文是三十几行的边界说明，不是壳套正文。
 HANDWRITTEN_NAMES = frozenset({"job-application-assistant"})
 
-#: 路由壳的宽词。命令壳的触发词不许与它重合（见 tests/test_entries_derivation.py），
-#: 也不许只比它多一个虚词（见 tests/test_every_shell_can_be_triggered.py）。
-#:
-#: ⚠️ **这一段是手抄，抄的是 `.claude/skills/job-application-assistant/SKILL.md`
-#: 里那行「触发词：…」**，而它已经飘过一次（壳里有「这个岗能投吗」，常量没有）。
-#: 飘的后果不是报错，是**守卫静默缩小**：路由壳把词加宽、常量没跟上，撞词检查就
-#: 少盯一个词 —— 而它要防的那次撞车正好变成看不见的。所以 `router_shell_words()`
-#: 回读盘上那份壳，两者由 `tests/test_every_shell_can_be_triggered.py` 逐词钉住（双向）。
-#:
-#: 为什么留着手抄、不在 import 时直接派生：`_entries` 被 `gen_entries.py` import，
-#: 而生成器要在**只含 `tools/` 与 `workflows/INDEX.md` 的临时树**里跑
-#: （`tests/test_generated_entries_are_current.py::test_the_check_flag_exits_nonzero_on_drift`），
-#: import 时读壳会把那次运行撞死，把那条对照用例打成假对照。方向仍然是**常量跟着壳**：
-#: 运行时读的是壳的 frontmatter，常量只是快照，快照对不对由测试说了算。
-ROUTER_GENERIC_WORDS = frozenset({
-    "求职", "投递", "简历", "求职信", "面试", "岗位匹配", "职业规划",
-    "这个岗能投吗",
-    "job posting", "CV", "cover letter", "interview prep", "apply",
-})
 
 #: 每个壳都有的读/搜/问能力。Bash 与渠道前缀按工作流正文里真出现的命令派生。
 BASE_TOOLS = ("Read", "Glob", "Grep", "WebFetch", "WebSearch",
@@ -197,7 +179,7 @@ def fence_blocks(text: str) -> list:
 #:   - 索引表第三列「…」里已有的自然语言说法，直接取（7 条）
 #:   - 今天已有壳里写好的（job-scrape / job-upskill）
 #:   - 其余 13 条按「动词 + 宾语，用户此刻想干的那件事」新写
-#: 每条都带一个英文兜底词。**触发词不许就是 `ROUTER_GENERIC_WORDS` 里那个宽词，
+#: 每条都带一个英文兜底词。**触发词不许就是 `router_shell_words()` 里那个宽词，
 #: 也不许是「那个宽词 + 一个虚词」**（2026-09-29 Task 6 裁的是这两条）：
 #: 路由壳是「聊到求职就接管」，一条同样宽的说法等于两个壳同时够格，谁接管看运气。
 #: ⚠️ 这里**不是**「不许出现宽词」—— 盘上 12 条现役触发词合法地**包含**某个路由词
@@ -636,8 +618,7 @@ def trigger_words(shell_text: str) -> tuple:
 
     「触发词：」那一段在壳里会**折行**（手写路由壳实测折在顿号后面：
     「…职业规划、\\n  job posting、CV…」），所以先把换行连同缩进接回去再按顿号切。
-    只按换行切会把「job posting、CV」当成一个词，那个假词谁都盖不住 ——
-    而 `ROUTER_GENERIC_WORDS` 与壳的那根钉也永远对不上。
+    只按换行切会把「job posting、CV」当成一个词。
     """
     desc = description_block(shell_text)
     i = desc.find(_TRIG_HEAD)
@@ -651,37 +632,16 @@ def trigger_words(shell_text: str) -> tuple:
                   for x in tail.strip().strip("、").split("、")) if w)
 
 
-def router_shell_words(fam: str = SHELL_FAMILIES[0]) -> frozenset:
-    """路由壳自己声明的那批宽词 —— `ROUTER_GENERIC_WORDS` 的正本。
-
-    读的是盘上那份壳（运行时读的就是它），不是常量。取哪几个文件由
-    `HANDWRITTEN_NAMES` 说（今天是唯一的一份 `job-application-assistant`）——
-    取并集而不是挑一个：真多出第二份手写壳时守卫跟着变严，而不是猜该读谁。
-    """
-    out: set = set()
-    found = False
+def router_shell_words(fam: str = ROUTER_FAMILY) -> frozenset:
+    """按需从咨询入口读取触发词，缺文件或无法解析时不能放过撞词。"""
+    out = set()
     for name in sorted(HANDWRITTEN_NAMES):
         path = ROOT / fam / "skills" / name / "SKILL.md"
-        if not path.is_file():
-            continue
-        found = True
-        out |= set(trigger_words(path.read_text(encoding="utf-8")))
-    if not found:
-        raise FileNotFoundError(
-            f"{fam}/skills 下一份手写壳都没有 —— 路由壳没了，撞词守卫无从判起")
+        words = trigger_words(path.read_text(encoding="utf-8"))
+        if not words:
+            raise ValueError(f"{path} 缺少触发词")
+        out.update(words)
     return frozenset(out)
-
-
-def router_generic_words_in_force() -> frozenset:
-    """撞词守卫实际该用的那批宽词：**快照 ∪ 壳自己声明的**。
-
-    等不等由 `test_the_constant_is_the_shells_own_words` 判，但守卫不能只信快照：
-    「壳加宽了而常量没跟上」这一格如果靠另一条测试来兜，就等于把一条规则贴在
-    一个写手身上（`AGENTS.md`「一条规则只贴在一个写手身上，另外两个照样会犯」）。
-    取并集之后，两边任何一边加宽都**立刻**让守卫变严，红不红与那条钉有没有跑到
-    无关。方向也不会松：并集只可能比快照宽。
-    """
-    return ROUTER_GENERIC_WORDS | router_shell_words()
 
 
 def render_shell(name: str) -> str:

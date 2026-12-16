@@ -35,7 +35,7 @@ class ShellFamiliesAreByteIdentical(unittest.TestCase):
         self.assertEqual(bad, [], "各族壳不一致：" + "、".join(bad))
 
     def test_the_handwritten_router_matches_too(self):
-        """手写壳没有生成器兜着，这一组全靠人工同步 + 本条测试。"""
+        """同步后的咨询入口必须和手写原文逐字节一致。"""
         for name in sorted(_entries.HANDWRITTEN_NAMES):
             ref = ROOT / self.BASE / "skills" / name / "SKILL.md"
             self.assertTrue(ref.is_file(), f"{name} 基准族得有")
@@ -43,7 +43,7 @@ class ShellFamiliesAreByteIdentical(unittest.TestCase):
                 other = ROOT / fam / "skills" / name / "SKILL.md"
                 self.assertTrue(other.is_file(), f"{name} 在 {fam} 也得有")
                 self.assertTrue(filecmp.cmp(ref, other, shallow=False),
-                                f"{name}: {fam} 与基准不一致 —— 改一边就要改每一族")
+                                f"{name}: {fam} 与基准不一致 —— 运行 python tools/gen_entries.py 同步")
 
     def test_the_set_is_exactly_index_plus_router(self):
         """对照用例：壳的集合不许自己长大或缩小。

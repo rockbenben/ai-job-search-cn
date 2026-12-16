@@ -28,6 +28,17 @@ AGENTS = ROOT / "AGENTS.md"
 
 class ResetDisclosesWhatItDoesNotClear(unittest.TestCase):
 
+    def test_profile_templates_are_previewed_and_reset_or_disclosed(self):
+        text = RESET.read_text(encoding="utf-8")
+        preview, rest = text.split("不在本次重置范围内", 1)
+        untouched, rest = rest.split("### 范围里含 `documents`", 1)
+        execution = rest.split("### 清资料", 1)[1].split("### 清 documents", 1)[0]
+        for template in (ROOT / "profile.example").glob("*.md"):
+            path = "profile/" + template.name
+            with self.subTest(path=path):
+                self.assertEqual(path in preview, path in execution)
+                self.assertNotEqual(path in execution, path in untouched)
+
     def test_it_lists_the_untouched_personal_data(self):
         t = RESET.read_text(encoding="utf-8")
         self.assertIn("不在本次重置范围内", t,

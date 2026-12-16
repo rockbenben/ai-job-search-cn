@@ -8,15 +8,15 @@ description: >
 allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion
 ---
 
-# 求职助手（壳）
+# 求职助手
 
-求职咨询语境的触发壳。角色定义与全局规则见根目录 `AGENTS.md`；评估框架与文风资料：
+先遵守根目录 `AGENTS.md`。按任务选读参考资料，工作流另有必读要求时照办。
 
-- `workflows/reference/03-writing-style.md` —— 写作风格与铁律
-- `workflows/reference/04-job-evaluation.md` —— 职位评估框架（硬门+四维+真伪信号）
-- `workflows/reference/05-cv-templates.md` —— 简历模板规则
-- `workflows/reference/06-outreach-templates.md` —— 三渠道话术与求职信
-- `workflows/reference/07-interview-prep.md` —— 面试准备
+- 评估岗位用 `workflows/reference/04-job-evaluation.md`
+- 撰写材料用 `workflows/reference/03-writing-style.md`
+- 定制简历查 `workflows/reference/05-cv-templates.md`
+- 写开场白、邮件或求职信查 `workflows/reference/06-outreach-templates.md`
+- 准备面试用 `workflows/reference/07-interview-prep.md`
 
 ## 咨询与执行按宿主权限区分
 
@@ -24,9 +24,8 @@ allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuesti
 会话具备所需权限时，直接转入对应命令的工作流，不要求用户再输入一次命令。
 实际投递仍由用户自己完成，不能因自动转入工作流而代投。
 
-**Codex**：`allowed-tools` 里的 Read / Bash / Agent 是其它宿主的工具名，不是
-Codex 的权限白名单。按当前会话的实际工具和权限处理文件、运行终端与使用浏览器；
-映射见 `docs/codex.md`。只有当前工具或权限确实不支持这一步时才给出下一条命令。
+**Codex** 按当前会话的实际工具和权限执行，映射见 `docs/codex.md`。
+`allowed-tools` 不能用作 Codex 的权限白名单。仅在缺少能力或权限时提示用户接手。
 
 **支持并执行 `allowed-tools` 限制的宿主**：这份咨询壳不申请 Bash 或 Agent。
 出材料需要编译与审稿时，若不能直接切换到命令壳，就让用户敲

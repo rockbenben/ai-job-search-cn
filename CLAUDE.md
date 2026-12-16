@@ -5,33 +5,11 @@
 
 以下仅为 Claude Code 特有的补充。
 
-## 会话开始
-
-**没有 Claude 特有的做法。** 规则在 `AGENTS.md`「会话开始：先跑自检，把「下一步」
-告诉用户」那一节，本文件开头的 @AGENTS.md 已经把它载进来了。
-
-> 这里原来抄了一份。抄件与正本**已经各自长出了对方没有的一条**：正本多「没有 Python
-> 时怎么办」，抄件多「`.active_user` 指向的目录不存在时该引导 `/job-user`」。后者是
-> 条中立规则，却只有读 CLAUDE.md 的工具看得到——**Codex / Gemini 那边整条丢了**。
-> 现在它回到了正本里。
->
-> 判据：一条规则如果换个 AI 工具照样成立，它就属于 `AGENTS.md`。CLAUDE.md 只留
-> 「在 Claude Code 里这件事落在哪」——下面两节才是。
-
 ## Slash 命令与 skill 触发
 
-- `.claude/skills/` 里的每个命令入口都是薄壳（与 `.agents/skills/` 下那份逐字相同，
-  由 `tools/gen_entries.py` 生成），一律读取并严格执行对应的 `workflows/<名>.md`。
-  原来的 `.claude/commands/` 命令 stub 已整体删除——**入口只有壳这一种形态，
-  而每个壳都带 frontmatter**。
-- **每个壳都带触发词**（自动触发），正文同在 `workflows/`，壳只负责触发与
-  `allowed-tools` 权限。生成的那些由 `tools/gen_entries.py` 落，各族逐字相同；只有
-  `job-application-assistant`（求职咨询语境那束宽词）是**手写**的，
-  改了它必须各族同步 —— 它不走生成器，没人替你兜。
-- **壳上的 `allowed-tools` 要盖得住它那份工作流。** 每个入口都是壳、每个壳都有
-  frontmatter，所以工作流里要在 shell 里跑的命令没写进那行 `allowed-tools` 就够不着。
-  实测栽过：`job-upskill` 的工作流写着「用工具分，别手数」，而壳里一条 `Bash` 都没有。
-  改工作流时顺手看一眼壳；写法与判据见 `CONTRIBUTING.md`「改技能壳」。
+- 命令入口由 `python tools/gen_entries.py` 生成，触发后执行对应的 `workflows/<名>.md`。
+- 只在 `.claude/skills/job-application-assistant/SKILL.md` 编辑手写咨询入口，同一命令会同步其他工具。
+- `allowed-tools` 必须覆盖工作流的实际调用。修改方法见 `CONTRIBUTING.md`「改技能壳」。
 
 ## 能力对照表的 Claude 侧落点
 

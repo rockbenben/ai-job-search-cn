@@ -79,12 +79,9 @@ class KnownAnswers(unittest.TestCase):
 
         撞词的后果不是报错，是**用户说「简历」时两个壳同时够格**，谁接管看运气。
 
-        词表取 `router_generic_words_in_force()`（快照 ∪ 壳自己那行），不取常量：
-        常量是手抄的，只读它的话「壳加宽、常量没跟上」这一格会让守卫**静默缩小**——
-        而那正是它要防的形状。常量与壳等不等另由
-        `test_the_constant_is_the_shells_own_words` 钉。
+        词表由咨询入口的触发词直接派生。
         """
-        wide = _entries.router_generic_words_in_force()
+        wide = _entries.router_shell_words()
         for name in _entries.generated_names():
             hits = set(_entries.MANIFEST[name]["triggers"]) & wide
             self.assertEqual(hits, set(), f"{name} 的触发词撞了路由壳：{sorted(hits)}")

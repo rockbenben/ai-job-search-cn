@@ -836,5 +836,8 @@ class EveryCommandHasAWayOutWhenNothingIsSetUp(unittest.TestCase):
     def test_auto_checks_before_it_starts(self):
         """长跑命令尤其要在开跑前判——跑到一半才停等于白跑。"""
         t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertIn("开跑前的前置检查", t)
-        self.assertIn("不是跑到一半判", t, "没说清为什么不能靠子命令挡")
+        before_loop = t.split("## 循环", 1)[0]
+        preflight = before_loop.split("## 开跑前的前置检查", 1)[1].split("\n## ", 1)[0]
+        for stage in ("rank", "apply"):
+            self.assertIn(f'doctor.profile_gaps(udir, "{stage}")', preflight)
+        self.assertIn("只抓、只评", preflight)

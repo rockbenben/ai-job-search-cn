@@ -204,6 +204,19 @@ class ImportIsPicky(unittest.TestCase):
             self.assertIsNotNone(st.load("张三", "https://x/1", "甲"))
             self.assertIsNone(st.load("张三", "https://x/2", "乙"))
 
+    def test_invalid_identity_is_not_counted_or_saved_in_either_mode(self):
+        with _Repo():
+            detail = {"url": "https://x/1", "description": BODY}
+            entries = [detail, dict(detail, title="  "), dict(detail, title=123),
+                       dict(detail, title="甲", url=[]), dict(detail, title="甲", url=" ")]
+            src = self._src({f"{i}.json": json.dumps(d) for i, d in enumerate(entries)})
+            for apply in (False, True):
+                result = st.import_dir("张三", src, apply=apply)
+                self.assertEqual(result["imported"], 0)
+                self.assertEqual(result["untitled"], 3)
+                self.assertEqual(result["skipped"], 2)
+                self.assertFalse(list(st.store_dir("张三").glob("*.json")))
+
     def test_dry_run_imports_nothing(self):
         with _Repo():
             src = self._src({"good.json": json.dumps(

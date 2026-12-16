@@ -7,8 +7,7 @@
 
     /job-setup → /job-auto →（你自己发）→ /job-outcome
 
-紧跟着一句：**「别把这条脊梁说成四步……多教一步的代价不是多敲一次，
-是让人以为不敲就会漏东西。」**
+检查流程图里的命令顺序，避免把已经自动执行的步骤重新列为手动操作。
 
 而 2026-08-30 之前，自检与面板在「资料好了、一个岗都还没抓」时印的是
 `/job-scrape`。它抓完确实会自动评分，但**不出材料** —— 敲完手上是一排
@@ -56,9 +55,10 @@ class TheDoctrineIsStillWrittenDown(unittest.TestCase):
 
     def test_the_spine_is_three_commands(self):
         i = AGENTS.index("## 一次跑到头")
-        seg = AGENTS[i:i + 1200]
-        self.assertIn("/job-auto", seg)
-        self.assertIn("别把这条脊梁说成四步", seg)
+        diagram = AGENTS[i:].split("```", 2)[1]
+        self.assertEqual(re.findall(r"/job-[a-z-]+", diagram),
+                         ["/job-setup", "/job-auto", "/job-outcome"])
+        self.assertIn("自己", diagram)
 
     def test_the_restock_ruling_names_the_command(self):
         self.assertIn("没有 → `/job-auto` 接着抓", AGENTS)

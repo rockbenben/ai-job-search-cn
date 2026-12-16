@@ -15,7 +15,7 @@
 ## 撞词那半：为什么精确集合交集不够（2026-09-29 Task 6 裁定）
 
 `tests/test_entries_derivation.py::test_no_command_shell_steals_a_router_word`
-判的是**精确集合交集**（词表是快照 ∪ 壳那行「触发词：…」）。而 `job-resume` 的
+判的是**精确集合交集**（词表取自咨询入口的「触发词：…」）。而 `job-resume` 的
 「看看我简历」、`job-refresh` 的「刷一下简历」、`job-cv` 的「给这个岗定制简历」
 **都包含**路由词「简历」，那条判据对它们一个字都没说。
 
@@ -82,26 +82,7 @@
 Task 6 Step 2 定的那个数，原样保留，它管中英混排与单个超长单词那两种形状）。
 每条各自抓得住哪种失败形态，证据在 `test_the_length_cap_can_fire`。
 
-## 还有一件事：`ROUTER_GENERIC_WORDS` 是手抄的，本文件把它钉回正本
-
-那份常量抄的是路由壳里「触发词：…」那一行，而它**已经飘过**：壳里有
-「这个岗能投吗」，常量里没有。后果不是报错，是守卫静默缩小 —— 谁把路由壳的词
-加宽，撞词检查就少盯一个词，而它要防的那次撞车正好变成看不见的。
-
-方向选**「常量跟着壳」**而不是「壳跟着常量」：运行时读的是壳的 frontmatter，
-常量只是给守卫用的一份快照。回读由 `_entries.router_shell_words()` 做。
-为什么不在 import 时就派生（实测过）：把 `tools/` 与 `workflows/INDEX.md` 复制到
-临时目录（就是 `test_generated_entries_are_current.py` 喂给 `gen_entries.py --check`
-的那棵树，`_entries.ROOT` 跟着模块文件走），让派生发生在模块顶层，import 走到那一行
-就 `FileNotFoundError` —— 那样那棵树上跑的对照用例会从「发现漂移」变成「撞死」，
-成了假对照。所以派生放在**函数**里（只有测试调它），常量留在原地，等不等由
-`test_the_constant_is_the_shells_own_words` 判。
-
-再加一道：撞词守卫（本文件的 `overlaps()` 与
-`test_entries_derivation.py::test_no_command_shell_steals_a_router_word`）用的不是
-常量，是 `router_generic_words_in_force()` = **快照 ∪ 壳自己那行**。只加宽壳、
-常量不动时守卫立刻跟着变严，不必等那根钉先红 —— 一根钉守着「另一个人有没有跑
-这条测试」，那正是本仓库反复在防的形状。
+触发词从咨询入口按需读取，避免手抄词表遗漏新词。
 """
 import re
 import sys
@@ -276,35 +257,18 @@ class EveryShellCanBeTriggered(unittest.TestCase):
 
 
 class TheRouterWordListIsPinned(unittest.TestCase):
-    """`ROUTER_GENERIC_WORDS` 必须等于路由壳自己那行「触发词：…」。"""
-
-    def test_the_constant_is_the_shells_own_words(self):
+    def test_all_copies_expose_the_same_trigger_words(self):
+        expected = _entries.router_shell_words()
+        self.assertIn("这个岗能投吗", expected)
+        self.assertIn("job posting", expected)
         for fam in _entries.SHELL_FAMILIES:
             with self.subTest(fam=fam):
-                got = _entries.router_shell_words(fam)
-                self.assertEqual(
-                    _entries.ROUTER_GENERIC_WORDS, got,
-                    f"{fam} 的路由壳与常量已经不一致 —— 壳里多 "
-                    f"{sorted(got - _entries.ROUTER_GENERIC_WORDS)}，常量多 "
-                    f"{sorted(_entries.ROUTER_GENERIC_WORDS - got)}。\n"
-                    "要么把常量补上（路由壳确实加宽了，守卫要跟着变严），"
-                    "要么把那一行改回去。让两者不等 = 撞词守卫按更窄的那份算，"
-                    "而它要防的那次撞车正好看不见。")
+                self.assertEqual(_entries.router_shell_words(fam), expected)
 
-    def test_the_pin_holds_the_word_the_hand_copy_missed(self):
-        """已知答案：「这个岗能投吗」在壳里、旧常量里没有（2026-09-29 实测的漂移）。
-
-        这条不是复述上面那条 —— 它钉的是**方向**（正本在壳）。哪天有人把常量删回
-        去、同时把那行也删短（两边一起错），上面那条会绿，这条红。
-        """
-        self.assertIn("这个岗能投吗", _entries.ROUTER_GENERIC_WORDS)
-        self.assertIn("这个岗能投吗", _entries.router_shell_words())
 
     def test_the_parser_reads_a_wrapped_trigger_line(self):
         """变异内建：「触发词：」那一段会折行（手写路由壳实测折在顿号后面）。
-
-        只按换行切的话 `job posting、CV` 会变成一个词，常量↔壳那根钉永远对不上，
-        于是守卫从「能红」退化成「恒不匹配」。
+        换行不能把相邻触发词合成一个。
         """
         text = ('---\nname: x\ndescription: >\n  说明一句\n'
                 '  触发词：甲、乙、\n  丙、job posting、CV\n'
@@ -334,10 +298,9 @@ class OverlapIsRankedBySpecificity(unittest.TestCase):
     def overlaps(self):
         """盘上真实存在的 (命令, 触发词, 被它包住的路由词)。
 
-        词表取 `router_generic_words_in_force()`（快照 ∪ 壳自己那行）而不是常量 ——
-        守卫不能只信快照，否则「壳加宽、常量没跟上」这一格要靠另一条测试才看得见。
+        直接读取手写入口，增补的词立即参与检查。
         """
-        wide = _entries.router_generic_words_in_force()
+        wide = _entries.router_shell_words()
         for name in _entries.generated_names():
             for word in _entries.MANIFEST[name]["triggers"]:
                 for router in wide:
@@ -391,7 +354,7 @@ class OverlapIsRankedBySpecificity(unittest.TestCase):
         prepend 进列表」凑出来的 —— 后者正是 2026-09-29 评审抓到的那个假象
         （`swallowed` 当时只查「包含者在前」，命令↔命令那条守卫因此少查一半用例）。
         """
-        pairs = ([("router", r) for r in _entries.router_generic_words_in_force()]
+        pairs = ([("router", r) for r in _entries.router_shell_words()]
                  + [(n, w) for n in _entries.generated_names()
                     for w in _entries.MANIFEST[n]["triggers"]])
         bad = [f"路由词「{word}」整段吞掉了 {name} 的「{inner}」"
@@ -485,7 +448,7 @@ class ThePortalCollisionIsRecorded(unittest.TestCase):
 
     def current_collisions(self):
         """按判据现算：有 `cli/src/cli.ts` 的目录 = 渠道，它的词逐字撞上谁。"""
-        wide = {w.lower() for w in _entries.router_generic_words_in_force()}
+        wide = {w.lower() for w in _entries.router_shell_words()}
         commands = {n: {w.lower() for w in _entries.MANIFEST[n]["triggers"]}
                     for n in _entries.generated_names()}
         out = set()

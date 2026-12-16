@@ -18,6 +18,42 @@ import gen_entries  # noqa: E402
 
 
 class GeneratedEntriesAreCurrent(unittest.TestCase):
+    def test_router_sync_preserves_source_and_repairs_missing_or_stale_copies(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for name in _entries.HANDWRITTEN_NAMES:
+                src = gen_entries.router_source(root, name)
+                src.parent.mkdir(parents=True)
+                shutil.copyfile(ROOT / src.relative_to(root), src)
+            gen_entries.write_all(root)
+            self.assertEqual(gen_entries.diff(root), [])
+            for name in _entries.HANDWRITTEN_NAMES:
+                src = gen_entries.router_source(root, name)
+                self.assertNotIn(src, gen_entries.desired_files(root))
+                copies = [root / fam / "skills" / name / "SKILL.md"
+                          for fam in _entries.SHELL_FAMILIES if fam != _entries.ROUTER_FAMILY]
+                copies[0].unlink()
+                copies[1].write_text("stale", encoding="utf-8")
+                self.assertEqual(len(gen_entries.diff(root)), 2)
+                original = src.read_bytes() + b"\r\n<!-- new -->\r\n"
+                src.write_bytes(original)
+                gen_entries.write_all(root)
+                self.assertEqual(src.read_bytes(), original)
+                for copy in copies:
+                    self.assertEqual(copy.read_bytes(), original)
+
+    def test_incomplete_router_cannot_overwrite_copies(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = gen_entries.router_source(root, "job-application-assistant")
+            src.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                gen_entries.write_all(root)
+            src.write_text("incomplete", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "缺少触发词"):
+                gen_entries.write_all(root)
+            self.assertEqual(list(root.rglob("SKILL.md")), [src])
+
     def test_every_generated_file_matches(self):
         drift = gen_entries.diff(ROOT)
         self.assertEqual(
@@ -39,6 +75,10 @@ class GeneratedEntriesAreCurrent(unittest.TestCase):
             shutil.copytree(ROOT / "tools", tmp / "tools")
             (tmp / "workflows").mkdir(parents=True)
             shutil.copy(ROOT / "workflows" / "INDEX.md", tmp / "workflows" / "INDEX.md")
+            for name in _entries.HANDWRITTEN_NAMES:
+                src = gen_entries.router_source(tmp, name)
+                src.parent.mkdir(parents=True)
+                shutil.copyfile(ROOT / src.relative_to(tmp), src)
             r = subprocess.run([sys.executable, "tools/gen_entries.py", "--check"],
                                cwd=tmp, capture_output=True, text=True, encoding="utf-8")
             self.assertNotEqual(r.returncode, 0,

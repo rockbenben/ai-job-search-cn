@@ -11,17 +11,10 @@
 > 超了不是截断而是**把整段降级成文件路径指针**——比截断更隐蔽，既不报错也不变空。
 > 同一份文档还写着规则**按条目去重**：同一条经多条路径被发现，一次会话里只应用一次。
 >
-> **这道闸现在管不到我们，而「管不到」是算出来的不是感觉的**：本仓库给 agy 的常驻规则
-> 只有 `AGENTS.md` 一份（它不读 `CLAUDE.md`——二进制里那个字面量 0 命中，正对照是
-> `AGENTS.md` 52 次、`GEMINI.md` 46 次），而 `AGENTS.md` 现在 23,485 B（2026-11-18 量），
-> 离 24,000 B 那道闸只剩约 0.5 KB；不论整篇是汉字还是 ASCII，都换算不到 20,000 token
-> （整篇汉字约 1.2 万 token，整篇 ASCII 约 6 千 token）。**所以不为它另设闸门**。
-> 但**再加第二份常驻规则文件之前回来重算这条**——那时占预算的就不止一份了。
+> 常驻文件大小由 `tests/test_core_agents_md_fits_the_tightest_gate.py` 检查。
+> 新增常驻文件时还要重新估算共享预算。
 
-**本文件是「哪家工具怎么进来」的正本**：逐家的接入面（读哪个规则文件、扫哪个技能
-目录、吃不吃斜杠、有没有探测信号）都在下面那几张表里，`AGENTS.md` 只留指针。
-每一格都有**逐家取证**或官方文档作依据，取证日期写在有实测记录的行或脚注里；
-改判据之前先按文末「复核入口」
+本文件维护各工具的接入方式与实测依据。改判据之前先按文末「复核入口」
 再量一次 —— 表会过期，量法不会。
 
 ## 逐家的接入面
@@ -183,8 +176,8 @@ AI 工具无关。
 一份**（每条命令一份生成壳，另加手写的 `job-application-assistant` 路由壳；
 具体几份由 `workflows/INDEX.md` 的行数决定，不在这儿写死），与
 `.claude/skills/` 下的逐字相同 —— 那是给不读 `.claude/` 的工具准备的
-同一份壳。WorkBuddy 那两族同样各有这一整套（含手写路由壳；它不走生成器，
-加族时要人工同步，由 `test_shell_families_are_byte_identical.py` 逐族对拍）。
+同一份壳。手写路由只编辑 `.claude/skills/job-application-assistant/SKILL.md`，
+运行 `python tools/gen_entries.py` 同步到其余目录，由 `test_shell_families_are_byte_identical.py` 逐族对拍。
 所以「哪些是渠道」的判据不是目录位置，是**有没有 `.agents/skills/*/cli/src/cli.ts`**；
 凡是发现渠道的地方都按这个判（`job-scrape.md` 1b、`job-add-portal --list`）；
 这份点名清单由 `tests/test_a_portal_skill_is_the_one_with_a_cli.py` 的
