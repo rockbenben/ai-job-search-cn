@@ -52,6 +52,8 @@ jobs:
       - name: Generated entries are current
         run: python tools/gen_entries.py --check
       - run: python tools/lint_skills.py
+      - name: Check workflow automation and references
+        run: python tools/lint_agent_docs.py --wiring
 
   security-guards:
     name: Security guards (permissions, gitignore, manifests)

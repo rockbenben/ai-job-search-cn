@@ -4,7 +4,7 @@ description: >
   清空个人数据重新开始
   不给参数时：先问你要清哪一部分，不直接动手
   触发词：清空我的数据、重新开始、reset my data
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/export_web_data.py:*)
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/reset_plan.py:*), Bash(python tools/export_web_data.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

@@ -4,7 +4,7 @@ description: >
   看现在是谁在用、切换 / 新建 / 删除用户
   不给参数时：列出所有用户，标出现在是谁在用
   触发词：现在是谁在用、切换用户、新建一个用户、switch user
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/doctor.py:*), Bash(python tools/export_web_data.py:*)
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/doctor.py:*), Bash(python tools/user_inventory.py:*), Bash(python tools/export_web_data.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

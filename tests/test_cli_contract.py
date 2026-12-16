@@ -109,6 +109,7 @@ class PerUserToolsAcceptUser(unittest.TestCase):
     #: 豁免 `--user` 的工具，每条都写清为什么。写成白名单而不是黑名单——
     #: 新工具默认被要求支持 `--user`，要豁免得显式加进来并给出理由。
     NO_USER_DATA = {
+        "lint_agent_docs.py": "只检查仓库工作流、工具与测试文件",
         "portal_skill.py": "只生成共享技能和核对平台登记",
         "workflow_math.py": "只处理标准输入中的数字和标识，不解析活动用户或访问用户目录",
         # 开发侧检查工具，不读任何人的资料

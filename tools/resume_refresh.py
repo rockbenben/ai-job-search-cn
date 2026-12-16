@@ -116,10 +116,11 @@ def _render(rows: list[dict]) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="在线简历刷新的账本。页面动作见 workflows/job-refresh.md。")
-    ap.add_argument("--done", metavar="渠道",
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--done", metavar="渠道",
                     help=f"记一笔「今天在这家刷过了」，可选：{'、'.join(ex.PORTAL_FACTS)}")
-    ap.add_argument("--undo", metavar="渠道", help="撤销今天那一笔（记错了）")
-    ap.add_argument("--todo", action="store_true",
+    mode.add_argument("--undo", metavar="渠道", help="撤销今天那一笔（记错了）")
+    mode.add_argument("--todo", action="store_true",
                     help="只打印今天还该刷哪几家（一行一个，没有就什么都不打印）")
     ap.add_argument("--user", help=_cli.HELP_USER)
     a = ap.parse_args(argv)

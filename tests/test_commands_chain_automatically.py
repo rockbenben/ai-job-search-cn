@@ -540,7 +540,8 @@ class WritersRefreshThePanel(unittest.TestCase):
     #:
     #: 后两条是 2026-09-02 换成推导之后露出来的**假阳性**，逐条核过才放行 ——
     #: 判据不是「看着像」，是**面板到底读不读它写的那个东西**。
-    NO_PANEL = {"job-setup": "只写 profile/，不产生任何上面板的东西",
+    NO_PANEL = {"job-html-report": "只读投递记录，写独立的离线报告",
+                "job-setup": "只写 profile/，不产生任何上面板的东西",
                 "job-expand": "只往 profile/ 里补经历",
                 "job-notion-sync": "它写的是 Notion，不是仓库。正文「永远只有一个"
                                    "方向」那条明写「绝不回流到 seen_jobs.json、"

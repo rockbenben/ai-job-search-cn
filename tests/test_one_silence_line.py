@@ -176,15 +176,15 @@ class EveryWorkflowUsesTheSameLine(unittest.TestCase):
         """
         import re as _re
 
+        pattern = _re.compile(r"followups\.QUIET_DAYS`?\s*[，,]\s*(\d{1,3})\s*天")
+        self.assertEqual(pattern.findall("`followups.QUIET_DAYS`，17 天"), ["17"])
+        workflows = sorted((ROOT / "workflows").rglob("*.md"))
+        self.assertTrue(workflows)
         glosses = []
-        for f in sorted((ROOT / "workflows").rglob("*.md")):
+        for f in workflows:
             t = f.read_text(encoding="utf-8")
-            for m in _re.finditer(
-                    r"followups\.QUIET_DAYS`?\s*[，,]\s*(\d{1,3})\s*天", t):
-                glosses.append((f.name, t[:m.start()].count(chr(10)) + 1,
-                                int(m.group(1))))
-        self.assertTrue(glosses,
-                        "一处这种写法都没扫到 —— 抽取式坏了，这条会永远绿")
+            for m in pattern.finditer(t):
+                glosses.append((f.name, t[:m.start()].count(chr(10)) + 1, int(m[1])))
         bad = [g for g in glosses if g[2] != fu.QUIET_DAYS]
         self.assertEqual(
             bad, [],

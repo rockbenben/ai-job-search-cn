@@ -107,7 +107,9 @@ npm install -g @anthropic-ai/claude-code
 | `/job-offer` | 年包换算、涨幅和多份报价比较 | 核对已知年包及条件 |
 | `/job-resume`、`/job-add-portal` | 审核简历并保存报告、生成搜索技能 | 手动核对并在聊天中报告，参考猎聘范例接入 |
 | `/job-resume --applied` | 找出每笔投递对应的职位描述 | 按投递记录核对本地职位快照，能对应上的岗位照常分析 |
-| `/job-add-template` | 检查模板撞名 | 由助手检查现有模板名称 |
+| `/job-add-template` | 核对模板名称、引擎和页数 | 先核对名称，验证通过再启用 |
+| `/job-expand`、`/job-html-report`、`/job-notion-sync` | 校验新增资料、生成离线报表、筛选同步字段 | 可在聊天中核对材料，暂停写入和同步 |
+| `/job-reset`、`/job-user` | 清点文件和复核删除范围 | 无法复核时不执行清除 |
 | `/job-refresh` | 保存刷新记录 | 当次刷新继续，历史刷新记录不自动更新 |
 | `/job-outcome` | 查找投递记录，计算用户主动查询的跟进情况 | 手动核对记录，用户自己判断是否跟进 |
 | `/job-gmail-sync`、`/job-interview` | 邮件筛选及进度记录、面试归档定位与模拟问答记录 | 手动核对材料，暂停自动写回 |
@@ -600,6 +602,7 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   node --version
   node .agents/skills/liepin-search/cli/src/cli.ts
   pdftotext
+  python tools/application_report.py
   python tools/applied_jds.py
   python tools/archive.py
   python tools/audit_pipeline.py
@@ -614,19 +617,24 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/ingest.py
   python tools/interview.py
   python tools/jd_store.py
+  python tools/notion_sync.py
   python tools/outreach_header.py
   python tools/portal_budget.py
   python tools/portal_skill.py
   python tools/prescreen.py
+  python tools/profile_expand.py
   python tools/query_yield.py
+  python tools/reset_plan.py
   python tools/resume_audit.py
   python tools/resume_refresh.py
   python tools/score.py
   python tools/serve.py
   python tools/setup_user.py
   python tools/stale_materials.py
+  python tools/template_registry.py
   python tools/template_usage.py
   python tools/trim_opening.py
+  python tools/user_inventory.py
   python tools/validate_evaluations.py
   python tools/workflow_math.py
   python tools/writeback.py
@@ -681,7 +689,7 @@ CLI 直接起不来（装了 Bun 的话可以改用 `bun run …` 绕过）。�
 > Python 命令也一并放行了，见下一节。
 
 ### 旧 clone 遗留的 `.claude/settings.local.json`
-共享的 Claude Code 权限现在放在 `.claude/settings.json`（34 条，由生成器按各工作流的命令派生：`python tools/*.py` 前缀、`node`/`bun` 跑 CLI、`pdftotext`、技能入口等）。本仓库早期版本曾提交过一份更宽的
+共享的 Claude Code 权限现在放在 `.claude/settings.json`（48 条，由生成器按各工作流的命令派生：`python tools/*.py` 前缀、`node`/`bun` 跑 CLI、`pdftotext`、技能入口等）。本仓库早期版本曾提交过一份更宽的
 `.claude/settings.local.json`，预授权了 `Bash(curl:*)`、`Bash(python:*)`、`Bash(bun:*)`。
 如果你在那次改动之前 clone 过，git 会把旧文件留在你的工作副本里，其权限仍会叠加在
 `settings.json` 之上。删掉它（或裁剪成你自己的个人覆盖项）：

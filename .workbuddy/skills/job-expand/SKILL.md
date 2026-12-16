@@ -4,7 +4,7 @@ description: >
   从你的文档和公开主页里，挖还没写进资料的经历
   不给参数时：扫 documents/ 下的简历、领英导出、学历证明、推荐信这四类，加上资料里的公开主页链接（postings/ 里的职位描述不扫——那是别人写的，不是你的经历）；找到的先列出来给你确认，不直接写进资料
   触发词：挖我的经历、还有什么没写进资料、翻我的文档、expand profile
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/profile_expand.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

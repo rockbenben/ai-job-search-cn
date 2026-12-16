@@ -15,7 +15,7 @@
 
 ## 参数
 
-可选参数：用户名转为服务的 `--user`，端口转为 `--port`。
+可选参数：用户名转为 `--user`，端口转为 `--port`。
 
 - `/job-dashboard <用户名>` → `python tools/serve.py --background --user "<用户名>"`。
 - `/job-dashboard --port 8080` → `python tools/serve.py --background --port 8080`。

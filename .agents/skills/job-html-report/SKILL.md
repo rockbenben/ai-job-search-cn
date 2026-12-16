@@ -4,7 +4,7 @@ description: >
   投后分析：哪类岗回复率高、卡在哪一环
   不给参数时：出到 reports/application-dashboard.html
   触发词：投后分析、哪类岗回复率高、卡在哪一环、reply rates
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/application_report.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

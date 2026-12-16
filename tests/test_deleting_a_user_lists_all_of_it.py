@@ -40,45 +40,23 @@ def _listing() -> str:
 
 
 class TheListingCoversEverythingUnderTheUser(unittest.TestCase):
-    #: `job-reset.md` 明说这条命令是清掉它们的办法 —— 那就得在同意前列出来。
-    MUST_NAME = ("upskill", "reports", "gmail_sync", "templates/active")
-
-    def test_every_category_reset_points_here_for_is_listed(self):
-        seg = _listing()
-        for cat in self.MUST_NAME:
-            with self.subTest(cat=cat):
-                self.assertIn(cat, seg, f"同意清单里没有 `{cat}`")
-
-    def test_the_two_that_hurt_are_named_in_words(self):
-        """目录名对用户没有意义 —— 「学习计划」「简历审核」才有。
-
-        **只看那一行本身。** 下面那段 ⚠️ 里也写着这两个词（讲它们原来为什么漏），
-        整段扫的话把清单里的人话删掉照样绿（变异实测）。"""
-        seg = _listing()
-        line = next((ln for ln in seg.splitlines() if "upskill" in ln), "")
-        nxt = seg.splitlines()[seg.splitlines().index(line) + 1] if line else ""
-        both = line + nxt
-        self.assertIn("学习计划", both, "那一行只有目录名，没写它是什么")
-        self.assertIn("简历审核", both, "同上")
-
-    def test_the_original_four_survive(self):
-        seg = _listing()
-        for cat in ("job_scraper/", "job_search_tracker.csv",
-                    "documents/applications", "resume/"):
-            with self.subTest(cat=cat):
-                self.assertIn(cat, seg)
-
-    def test_the_profile_files_are_listed(self):
-        """`profile/` 是他填了四轮问答攒出来的，漏掉它最说不过去。"""
-        self.assertIn("profile/", _listing())
-
-    def test_it_still_says_it_cannot_be_undone(self):
-        seg = _listing()
-        self.assertIn("删掉之后无法恢复", seg)
-        self.assertIn("gitignore", seg, "没说清连版本库里也没有")
-
-    def test_the_consent_summary_names_both_losses(self):
-        self.assertRegex(_listing(), r"简历审核报告和学习计划")
+    def test_inventory_includes_all_losses_before_confirmation(self):
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import user_inventory
+        names = ("upskill/plan", "reports/audit", "gmail_sync/state", "templates/active-cv.md",
+                 "profile/candidate.md", "profile/search-queries.md", "resume/main.typ",
+                 "job_scraper/seen_jobs.json", "documents/applications/one/cv.pdf",
+                 "job_search_tracker.csv", "unknown/nested/new")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            for name in names:
+                path = root / "users/demo" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"sample")
+            self.assertEqual(user_inventory.preview(root, "demo")["files"], dict.fromkeys(names, 6))
+        for word in ("学习计划", "简历审核报告", "version"):
+            self.assertIn(word, _listing())
 
 
 class TheCountsComeFromTheTool(unittest.TestCase):
@@ -86,18 +64,9 @@ class TheCountsComeFromTheTool(unittest.TestCase):
         self.assertIn("python tools/doctor.py --user", _listing(),
                       "四个数还在手数")
 
-    def test_it_says_why_not_by_hand(self):
-        seg = " ".join(_listing().split())
-        self.assertRegex(seg, r"用工具算，不要手数|用工具算，不要手算")
-        self.assertRegex(seg, r"按一个偏小的数点的头",
-                         "没说清手数错了会怎样")
-
-    def test_it_cites_the_same_rule_elsewhere(self):
-        """同一条规矩在 `job-outcome.md` 上立过 —— 引它，别自己发明一条。"""
-        self.assertIn("job-outcome.md", _listing())
-        self.assertIn("该催哪几个 —— 用工具算，不要手算", RESET + USER + AGENTS
-                      + (ROOT / "workflows" / "job-outcome.md")
-                      .read_text(encoding="utf-8"))
+    def test_review_includes_all_files(self):
+        self.assertIn("全部文件", _listing())
+        self.assertIn("无法恢复", _listing())
 
     def test_a_bad_user_never_reports_someone_elses_numbers(self):
         """**这才是要紧的那一条。** 删除清单拿这个数去让人点头 ——
@@ -143,8 +112,8 @@ class ItDoesNotWriteAThirdCopyOfTheEnumeration(unittest.TestCase):
         self.assertIn("AGENTS.md", seg)
         self.assertIn("活动用户与多用户", seg)
 
-    def test_it_says_not_to_hand_write_another(self):
-        self.assertRegex(" ".join(_listing().split()), r"别在这里手写第三份清单")
+    def test_inventory_is_generated_for_the_requested_user(self):
+        self.assertIn('user_inventory.py --user "<名>"', _listing())
 
     def test_the_canonical_enumeration_still_covers_them(self):
         """引它就得它真的全。`test_multiuser_paths` 盯完整性，这里只确认这几项在。"""
@@ -172,7 +141,8 @@ class TheOtherSideOfTheCrossReferenceIsIntact(unittest.TestCase):
     def test_the_confirmation_strength_rule_survives(self):
         """原有的规矩：删用户的确认强度不该弱于 `/job-reset`。"""
         self.assertIn("删除 <名>", USER)
-        self.assertRegex(" ".join(USER.split()), r"确认强度不该更弱")
+        self.assertIn("只回复名字也算取消", USER)
+        self.assertLess(USER.index("删除 <名>"), USER.index("--check"))
 
     def test_deleting_the_only_user_is_still_supported(self):
         """单用户是绝大多数人的情形 —— 这条不许被这次改动带掉。"""

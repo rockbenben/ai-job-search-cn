@@ -823,35 +823,10 @@ class FunnelBoxesFollowTheLiveFilters(unittest.TestCase):
 
 
 class ReportSummaryCoversEveryBucket(unittest.TestCase):
-    """`/job-html-report` 收尾那句小结，要把状态桶**全部**报出来。
-
-    2026-08-21 通读时抓到：桶映射表有五个
-    （已投递 / 面试中 / **拿到 offer** / 入职了 / 挂了·没下文），
-    而给用户的那行小结只列了四个 —— **`拿到 offer` 整个不见了**。
-    手上正好有 offer 的用户，在那行里哪儿都找不到自己。
-
-    判据**从那张表里抽显示名**，再逐个到小结里找 —— 不写死名单，
-    表里加一个桶、小结没跟上，这里就会红。
-    """
-
-    REPORT = ROOT / "workflows" / "job-html-report.md"
-
     def test_every_bucket_name_appears_in_the_summary(self):
-        import re
-
-        t = self.REPORT.read_text(encoding="utf-8")
-        i = t.index("| 内部键 |")
-        rows = [l for l in t[i:t.index(chr(10) * 2, i)].splitlines()
-                if l.startswith("| `")]
-        names = [re.sub(r"\*", "", l.strip("|").split("|")[-1]).strip()
-                 for l in rows]
-        self.assertGreaterEqual(len(names), 4, f"桶表没抽到：{names}")
-
-        j = t.index("**这一轮的情况：**")
-        summary = t[j:j + 400]
-        missing = [n for n in names if n not in summary]
-        self.assertEqual(
-            missing, [],
-            f"收尾小结没报这几个状态桶：{missing} —— "
-            "正好处在那一档的用户，在小结里哪儿都找不到自己")
-
+        import application_report as app
+        rows = [dict(status=s) for s in app.STATES]
+        data = app.summary(rows)
+        self.assertEqual(tuple(data["states"]), app.LABELS)
+        self.assertEqual(sum(data["states"].values()), len(rows))
+        self.assertTrue(all(data["states"].values()))

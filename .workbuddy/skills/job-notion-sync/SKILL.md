@@ -4,7 +4,7 @@ description: >
   把岗位和投递记录推到 Notion 看板
   不给参数时：推 60 分以上的岗，加上全部投递记录（60 是分数线，不等于「值得投」那一档）
   触发词：推到 Notion、同步看板、notion sync
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/notion_sync.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

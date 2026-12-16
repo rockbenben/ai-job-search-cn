@@ -57,18 +57,11 @@ class ReportWordingMatchesWhatIsActuallyUsed(unittest.TestCase):
             f"只扫到 {len(found)} 个前端源文件 —— 判据大概是够不到文件了，"
             "而不是仓库真的只剩这么几个")
 
-    def test_the_button_label_list_matches_tracker(self):
-        m = re.search(r"记动作（按钮上的字）\*\* → 用 `tools/tracker\.py` 的 `LABEL`：(.+?)。",
-                      DOC.read_text(encoding="utf-8"), re.S)
-        self.assertIsNotNone(m, "html-report.md 里找不到按钮词表那一行了")
-        listed = {x.strip() for x in re.findall(r"`([^`]+)`", m.group(1))}
-        canon = set(tk.LABEL.values())
-        self.assertEqual(
-            listed, canon,
-            "按钮词表和 tracker.LABEL 对不上。"
-            + chr(10) + f"  文档：{sorted(listed)}"
-            + chr(10) + f"  代码：{sorted(canon)}"
-            + chr(10) + "这一行是抄 LABEL 的，别跟着桶名改。")
+    def test_report_uses_funnel_labels_instead_of_action_buttons(self):
+        import application_report as app
+        for key, word in zip(("applied", "interview"), FUNNEL_WORDS[1:]):
+            self.assertEqual(app.STATES[key], word)
+            self.assertNotEqual(app.STATES[key], tk.LABEL[key])
 
     def test_no_invented_third_wording(self):
         """「等回音」这类自造词不许出现在指令里（解释这条规则的段落除外）。"""

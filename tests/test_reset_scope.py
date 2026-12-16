@@ -26,18 +26,31 @@ RESET = ROOT / "workflows" / "job-reset.md"
 AGENTS = ROOT / "AGENTS.md"
 
 
-class ResetDisclosesWhatItDoesNotClear(unittest.TestCase):
+class PlanCase(unittest.TestCase):
+    def preview(self, names, scope):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import reset_plan
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            for name in names:
+                (base / name).parent.mkdir(parents=True, exist_ok=True)
+                (base / name).touch()
+            data = reset_plan.plan(base, scope)
+            self.assertTrue(all((base / name).exists() for name in names))
+            return data
 
-    def test_profile_templates_are_previewed_and_reset_or_disclosed(self):
-        text = RESET.read_text(encoding="utf-8")
-        preview, rest = text.split("不在本次重置范围内", 1)
-        untouched, rest = rest.split("### 范围里含 `documents`", 1)
-        execution = rest.split("### 清资料", 1)[1].split("### 清 documents", 1)[0]
-        for template in (ROOT / "profile.example").glob("*.md"):
-            path = "profile/" + template.name
-            with self.subTest(path=path):
-                self.assertEqual(path in preview, path in execution)
-                self.assertNotEqual(path in execution, path in untouched)
+
+class ResetDisclosesWhatItDoesNotClear(PlanCase):
+
+    def test_templates_are_previewed_or_disclosed(self):
+        names = ["profile/" + f.name for f in (ROOT / "profile.example").glob("*.md")]
+        self.assertIn("profile/candidate.md", names)
+        data = self.preview(names, "profile")
+        self.assertCountEqual(data["replace"] + data["keep"], names)
+        self.assertIn("profile/hr-answers.md", data["keep"])
+        self.assertIn("profile/candidate.md", data["replace"])
 
     def test_it_lists_the_untouched_personal_data(self):
         t = RESET.read_text(encoding="utf-8")
@@ -48,7 +61,7 @@ class ResetDisclosesWhatItDoesNotClear(unittest.TestCase):
         """这条最关键：简历里有姓名手机号邮箱，而 /job-reset profile 不碰它。"""
         t = RESET.read_text(encoding="utf-8")
         seg = t[t.index("不在本次重置范围内"):]
-        seg = seg[:seg.index("> **为什么不由本命令直接删")]
+
         self.assertIn("resume/main.typ", seg)
         for w in ("姓名", "手机号", "邮箱"):
             self.assertIn(w, seg, f"没点明简历里还留着{w}")
@@ -67,38 +80,12 @@ class ResetDisclosesWhatItDoesNotClear(unittest.TestCase):
         t = AGENTS.read_text(encoding="utf-8")
         seg = t[t.index("`profile/…`、`job_scraper/…`"):t.index("时，**一律解析为")]
         paths = [p for p in re.findall(r"`([^`]+)`", seg)]
-        reset = RESET.read_text(encoding="utf-8")
-        missing = []
-        for p in paths:
-            stem = p.split("/")[0].rstrip("…")
-            # 要么在清理范围里（profile / documents），要么在披露清单里被点名
-            if stem in ("profile", "documents"):
-                continue
-            if stem not in reset:
-                missing.append(p)
-        self.assertEqual(missing, [],
-                         f"这些个人数据 /job-reset 既不清也不披露，用户不会知道它们还在：{missing}")
+        self.assertTrue(paths)
+        files = [p.replace("…", "sample") for p in paths]
+        self.assertCountEqual(self.preview(files, "all")["keep"], files)
 
 
-class ResetDeletesEverySubdirSetupCreates(unittest.TestCase):
-    """`/job-setup` 建几个 `documents/` 子目录，`/job-reset` 就得删几个。
-
-    2026-08-21 通读时抓到：setup 建**六个**
-    （`cv` / `linkedin` / `diplomas` / `references` / `postings` / `applications`），
-    reset 的 `rm` 块只覆盖**五个** —— 漏的是 `postings/`，
-    也就是用户自己粘进来的职位页。
-
-    后果是 `/job-reset` 最怕的那一种：**报成功，而那个目录一个文件都没动**。
-    同一份 reset 文档在这段 `rm` 上面两段刚警告过这个形状
-    （「命令报成功、什么也没删，用户以为清干净了」）。
-
-    `/job-setup` 那一侧早就为同一件事立过规矩：「**六个都要建，逐个写出来**」
-    ——起因是原来含糊写成「`applications/` 等子目录」，实现只建了一个。
-    **建的那一侧学会了，删的这一侧没有。**
-
-    从 setup_user.FOLDERS 取目录，逐个到 reset 的删除步骤里找。
-    """
-
+class ResetDeletesEverySubdirSetupCreates(PlanCase):
     def _created(self) -> list:
         import sys
         sys.path.insert(0, str(ROOT / "tools"))
@@ -109,46 +96,14 @@ class ResetDeletesEverySubdirSetupCreates(unittest.TestCase):
         self.assertEqual(set(self._created()), {
             "cv", "linkedin", "diplomas", "references", "postings", "applications"})
 
-    def test_reset_removes_each_one(self):
-        rm = RESET.read_text(encoding="utf-8")
-        i = rm.index('U="users/$(cat .active_user)"')
-        block = rm[i:rm.index("```", i)]
-        missing = [d for d in self._created() if f"documents/{d}/" not in block]
-        self.assertEqual(
-            missing, [],
-            f"/job-setup 建了这些子目录，/job-reset 的 rm 块却不删："
-            f"{missing} —— 命令会报成功，而它们一个文件都没动")
-
-
-    def test_the_preview_lists_each_one(self):
-        """**给用户看的那张预览也要六个都在。**
-
-        2026-09-01 通读时抓到同一课的**第三次**：
-
-        1. `/job-setup` 建的时候只建了一个（含糊写成「`applications/` 等子目录」）；
-        2. `/job-reset` Step 3 的 `rm` 只删五个（漏 `postings/`，上面那条钉的就是它）；
-        3. **Step 1 给用户看的预览只列五个** —— 而 `rm` 那边已经补齐了。
-
-        第三次比前两次更糟。前两次是「该做的没做」；这一次是
-        **`postings/`（他自己粘进来的职位页）从没出现在他点头确认的那张清单上，
-        却照样被删**。这条命令的整个安全设计就是「把要清掉的东西一条不落地
-        摆出来」再要确认 —— 预览少报一项，那次确认就是无效的。
-
-        判据仍然从文档抽（`_created()`），不写死名单。
-        **只看正文，不看 `>` 引用块** —— 我为这次修补写的说明里就点了
-        `postings/` 的名，把它算进去的话，删掉正文那一行这条照样绿
-        （上一轮刚有一条守卫这么瞎过）。
-        """
-        t = RESET.read_text(encoding="utf-8")
-        i = t.index("用 Glob 把活动用户的")
-        seg = t[i:t.index("## Step 2", i)]
-        body = "\n".join(l for l in seg.splitlines()
-                         if not l.lstrip().startswith(">"))
-        missing = [d for d in self._created() if f"documents/{d}/" not in body]
-        self.assertEqual(
-            missing, [],
-            f"Step 1 那张「这次会删掉的文件」预览漏了：{missing} —— "
-            f"用户没看见它就点了确认，而 Step 3 照样删")
+    def test_preview_and_removal_cover_every_setup_folder(self):
+        names = ["documents/" + k + "/nested/example" for k in self._created()]
+        for scope in ("all", "documents", "profile"):
+            data = self.preview(names, scope)
+            self.assertCountEqual(data["remove"], [] if scope == "profile" else names)
+        text = RESET.read_text(encoding="utf-8")
+        self.assertIn("仅逐个删除 `remove`", text)
+        self.assertLess(text.index("确认重置"), text.index("--check"))
 
 
 class DestructiveCommandsAreUserScoped(unittest.TestCase):

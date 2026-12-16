@@ -1,36 +1,4 @@
-# -*- coding: utf-8 -*-
-"""标题写着「哪类岗回复率高」，而它全文一次都没提过猎头和直招。
-
-实测 2026-08-24：`job-html-report.md` 里 `猎头` 0 命中、`直招` 0 命中。
-它按**平台**分组（猎聘 / BOSS / 智联 / 前程），那是「从哪儿抓到的」，
-不是「谁在招」。
-
-## 这条教训总览页已经付过一次
-
-`export_web_data` 里算零回音那段（判据见 `build_dashboard.NO_REPLY_ALARM`）
-逐字写着：
-
-> 「投了 N 个 0 回音，去审简历」这句话的分量，完全取决于 N 里有多少是猎头代招。
-> 简历投给猎头是先进他的库，推不推、什么时候推由他定，岗位可能早就关了 ——
-> **那批的沉默是渠道的事，怪不到简历头上**。
->
-> 实测：54 个已决出结果里 **32 个是猎头代招**，直招只有 22 个。此前这一条不分
-> 渠道，把 54 个囫囵算一起然后说「回头审简历」—— **59% 的样本根本不构成简历
-> 的证据，而按它去改简历是照着错的诊断动刀**。
-
-面板修了，报表没修。而报表才是他专门去看「问题出在哪」的那份东西。
-
-## 他现在的构成
-
-    猎头代招 44 · 企业直招 36 · 判不出 5   （共 85 条）
-
-一个整体「回复率 0%」印出来，读者只能得出那个被修掉的结论。
-
-## 判不出的单独一档
-
-`via_headhunter` 返回 `None` 时不许并进「直招」—— **没判过不是「不是猎头」**。
-（同 `_cli.addressee_problem` 那条：库里没判过，凭什么说他写反了。）
-"""
+"""检验报告中的招聘方分组及小样本提示。"""
 import csv
 import json
 import pathlib
@@ -41,57 +9,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
-
-REP = (ROOT / "workflows" / "job-html-report.md").read_text(encoding="utf-8")
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
-def seg() -> str:
-    i = REP.index("- **按谁在招：猎头代招 vs 企业直招 vs 判不出。**")
-    return flat(REP[i:REP.index("- **按年份/季度：**", i)])
-
-
-class TheGroupingExists(unittest.TestCase):
-    def test_the_bullet_exists(self):
-        self.assertIn("- **按谁在招：猎头代招 vs 企业直招 vs 判不出。**", REP)
-
-    def test_it_sits_in_the_stats_step(self):
-        """写在别处等于没写 —— 算统计的人读的是 Step 2。"""
-        a = REP.index("## Step 2：算汇总统计")
-        b = REP.index("- **按谁在招")
-        self.assertLess(a, b)
-        self.assertLess(b, REP.index("## Step 3"))
-
-    def test_it_uses_the_canonical_judge(self):
-        """字段名驼峰/下划线这个仓库吃过亏 —— 别在这儿自己认。"""
-        self.assertIn("_cli.via_headhunter", seg())
-
-    def test_the_judge_it_cites_exists(self):
-        self.assertTrue(callable(_cli.via_headhunter))
-
-    def test_unknown_is_its_own_bucket(self):
-        """没判过不是「不是猎头」。"""
-        s = seg()
-        self.assertRegex(s, r"`None` 单独一档，别并进「直招」")
-        self.assertRegex(s, r"没判过不是「不是猎头」")
-
-    def test_the_data_is_fetched_in_step_one(self):
-        """Step 2 要用它，Step 1 得先取回来。"""
-        i = REP.index("**`job_scraper/seen_jobs.json`**")
-        seg1 = flat(REP[i:i + 500])
-        self.assertIn("isHeadhunter", seg1)
-        self.assertIn("_cli.via_headhunter", seg1)
-
-    def test_it_does_not_add_a_second_read(self):
-        """同一次按 `source` 回查顺手取 —— 再开一次读盘是白花。"""
-        i = REP.index("**`job_scraper/seen_jobs.json`**")
-        self.assertRegex(flat(REP[i:i + 500]), r"同一次回查顺手取")
 
 
 class ItChangesHowTheRatesAreRead(unittest.TestCase):
@@ -110,67 +27,34 @@ class ItChangesHowTheRatesAreRead(unittest.TestCase):
         rows.append({"source": "https://x/1"})
         self.assertTrue(bd.report_groups(rows, jobs)["show_direct_rates"])
 
-    def test_report_explains_the_two_rates_and_small_samples(self):
-        for phrase in ("漏斗转化率", "拒绝率", "整体 / 直招", "show_direct_rates",
-                       "还不够下结论", "不要印一个率", "不能仅凭沉默判断简历质量"):
-            self.assertIn(phrase, seg())
-
+    def test_direct_rate_does_not_count_unknowns(self):
+        import application_report as app
+        from datetime import date
+        jobs = {"d": {"url": "https://x/d", "isHeadhunter": False}}
+        rows = [dict(source="https://x/d", status="no_response")] * app.dashboard.NO_REPLY_ALARM
+        html, data = app.render(rows + [dict(status="interview")], jobs, date.today())
+        self.assertGreater(data["reply"], 0)
+        self.assertIn("直招　回复率 0%", html)
 
     def test_the_threshold_it_cites_exists(self):
         import build_dashboard as bd
         self.assertEqual(bd.NO_REPLY_ALARM, 20)
 
 
-class TheChartSitsWhereItIsNeeded(unittest.TestCase):
-    def test_the_chart_exists(self):
-        self.assertIn("**谁在招**（条形）", REP)
-
-    def test_it_defers_the_judgement_to_step_two(self):
-        """图表那一节只说画法 —— 判据复述一遍就是等着它们各长各的
-        （那一节自己写着这条）。"""
-        i = REP.index("**谁在招**（条形）")
-        self.assertIn("判据同上", REP[i:i + 200])
-
-    def test_it_is_next_to_the_funnel(self):
-        """漏斗那个整体转化率怎么读，取决于这张图的构成。"""
-        i = REP.index("**谁在招**（条形）")
-        j = REP.index("**投递漏斗**（横向条形）")
-        self.assertLess(i, j)
-        self.assertLess(j - i, 300)
-
-    def test_the_charts_are_renumbered(self):
-        """插一张图要把后面的序号推下去，不能有两个 4。"""
-        i = REP.index("### 图表（内联 SVG）")
-        nums = re.findall(r"^(\d+)\. \*\*", REP[i:REP.index("### 表格", i)], re.M)
-        self.assertEqual(nums, [str(k) for k in range(1, len(nums) + 1)])
-
-    def test_the_existing_charts_survive(self):
-        i = REP.index("### 图表（内联 SVG）")
-        s = REP[i:REP.index("### 表格", i)]
-        for k in ("状态分布", "按行业", "按渠道", "投递漏斗"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-
-class TheNeighbouringRulesSurvive(unittest.TestCase):
-    """这一条是插进 Step 2 中间的。前后两条判据一个字不许动。"""
-
-    def test_the_industry_rule_survives(self):
-        self.assertIn("compIndustry", REP)
-        self.assertIn("未标注行业", REP)
-
-    def test_the_channel_rule_survives(self):
-        self.assertIn("tracker.channel_of", REP)
-
-    def test_the_too_early_rule_survives(self):
-        """「还没到该回的时候就别印 0%」比这一条更早，别被挤掉。"""
-        s = flat(REP)
-        self.assertRegex(s, r"一个回音都没有，而「还在等」的超过总数一半")
-        self.assertRegex(s, r"判据是「还在等的占多数」，不是「有一个在等」")
-
-    def test_the_silence_line_is_still_borrowed(self):
-        self.assertRegex(flat(REP), r"别在这里另定一个数")
-
+class ReportCharts(unittest.TestCase):
+    def test_chart_order_and_buckets(self):
+        from datetime import date
+        import application_report as app
+        jobs = {"d": {"url": "https://x/d", "isHeadhunter": False},
+                "a": {"url": "https://x/a", "isHeadhunter": True}}
+        rows = [dict(source="https://x/" + k, status="applied") for k in "dau"]
+        html, _ = app.render(rows, jobs, date.today())
+        self.assertEqual(re.findall(r"<h3>(.*?)</h3>", html),
+                         ["状态分布", "按行业", "按渠道", "谁在招", "投递漏斗", "按时间"])
+        for name in ("猎头代招", "企业直招", "判不出"):
+            self.assertIn(name + " 1", html)
+        self.assertIn("直招只有 1 个", html)
+        self.assertIn("未标注行业 3", html)
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算：他这批投递真的一半是猎头，而直招那组真的够下结论。"""

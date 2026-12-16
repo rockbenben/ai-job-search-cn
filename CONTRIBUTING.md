@@ -89,6 +89,7 @@
 ```bash
 pip install pyyaml            # 只有 lint_skills.py 要它（解析 frontmatter）
 python tools/lint_skills.py
+python tools/lint_agent_docs.py --wiring
 python tools/security_guards.py
 python -m unittest discover -s tests -t .
 ```

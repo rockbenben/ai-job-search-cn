@@ -48,8 +48,7 @@ class ItChecksBeforeItScans(unittest.TestCase):
 
     def test_it_gives_a_runnable_check(self):
         seg = _seg()
-        self.assertIn("ls users/<活动用户>/documents/", seg)
-        self.assertIn("grep -cE 'https?://'", seg, "没查资料里有没有链接")
+        self.assertIn("python tools/profile_expand.py", seg)
 
     def test_it_names_all_four_directories(self):
         seg = _seg()
@@ -57,23 +56,25 @@ class ItChecksBeforeItScans(unittest.TestCase):
             with self.subTest(d=d):
                 self.assertIn(d, seg)
 
-    def test_it_says_what_a_pointless_run_looks_like(self):
-        """不写清代价，下一版会把这一步当多余的仪式删掉。"""
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"每行都写着「跳过」的报告")
-        self.assertRegex(seg, r"用户读完还得自己倒推该做什么")
-
-    def test_it_carries_the_measured_state(self):
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"四个目录都空")
-        self.assertIn("applications/", seg)
+    def test_partial_sources_are_detected_without_creating_directories(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import profile_expand
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            self.assertEqual(profile_expand.sources(base), [])
+            self.assertFalse((base / "documents").exists())
+            folder = base / "documents/cv"
+            folder.mkdir(parents=True)
+            (folder / "test.txt").write_bytes(b"sample")
+            self.assertEqual(profile_expand.sources(base), [["cv/test.txt"]])
+        self.assertIn("has_links", _seg())
 
 
 class ItTellsHimWhatToPutWhere(unittest.TestCase):
-    def test_it_does_not_just_say_nothing_found(self):
-        """「没挖到」和「你还没放东西」是两回事 —— 前者会让他以为自己没东西可挖。"""
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"把「你还没放东西」说成了「你没有东西可挖」")
+    def test_empty_input_is_actionable(self):
+        self.assertIn("准备好后再跑 `/job-expand`", _seg())
 
     def test_it_lists_the_directories_with_what_goes_in_them(self):
         seg = _seg()
@@ -103,19 +104,10 @@ class ItTellsHimWhatToPutWhere(unittest.TestCase):
 
 
 class ItDoesNotOverstep(unittest.TestCase):
-    def test_it_does_not_create_the_directories(self):
-        """建目录是替他做决定 —— 而且空目录会让下一次检查以为「有了」。"""
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"不要替他建目录")
-
-    def test_it_only_stops_on_all_empty(self):
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"只有部分为空.*照常往下跑")
-        self.assertRegex(seg, r"这一条只拦「全空」那一种")
-
-    def test_partial_emptiness_still_gets_reported(self):
-        """照常跑不等于闭嘴 —— 空的那几个仍要进「跳过的来源」。"""
-        self.assertIn("「跳过的来源」如实写一句", _seg())
+    def test_no_creation_and_partial_sources_are_allowed(self):
+        self.assertIn("不建目录", _seg())
+        self.assertIn("部分为空时继续", _seg())
+        self.assertIn("注明跳过", _seg())
 
 
 class ThePremisesStillHold(unittest.TestCase):

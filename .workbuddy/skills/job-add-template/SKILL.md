@@ -4,7 +4,7 @@ description: >
   换一套简历 / 求职信模板
   不给参数时：先列出已装的模板和当前用哪套，再问你是换一套还是加一套新的
   触发词：换一套模板、换个简历模板、加个模板、add template
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/template_usage.py:*)
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/template_registry.py:*), Bash(python tools/template_usage.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

@@ -819,14 +819,26 @@ def set_resume_refreshed(user: str, name: str, day=None) -> dict:
     if name not in PORTAL_FACTS:
         return {"ok": False, "error": f"不认识这个渠道「{name}」——"
                 f"能记的只有 {'、'.join(PORTAL_FACTS)}。刷新一下页面再点"}
-    cur = resume_refreshed(user)
-    if day == "":
-        cur.pop(name, None)
-    else:
-        cur[name] = day or _dt.date.today().isoformat()
     p = resume_refresh_file(user)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    _cli.atomic_write(p, json.dumps(cur, ensure_ascii=False, indent=2))
+    if not _cli.valid_user_name(user) or p.resolve() != ROOT.resolve() / "users" / user / "job_scraper" / RESUME_REFRESH_FILE:
+        return {"ok": False, "error": "刷新记录路径无效"}
+    with _cli.file_lock(p):
+        try:
+            cur = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+        except (ValueError, OSError):
+            return {"ok": False, "error": "刷新记录读取失败，请先核对"}
+        if not isinstance(cur, dict):
+            return {"ok": False, "error": "刷新记录格式不正确"}
+        today = _dt.date.today().isoformat()
+        if day == "":
+            if cur.get(name) != today:
+                return {"ok": False, "error": "只能撤销今天的刷新记录"}
+            del cur[name]
+        else:
+            if cur.get(name) == (day or today):
+                return {"ok": True, "name": name, "day": cur[name]}
+            cur[name] = day or today
+        _cli.atomic_write(p, json.dumps(cur, ensure_ascii=False, indent=2))
     return {"ok": True, "name": name, "day": cur.get(name)}
 
 
