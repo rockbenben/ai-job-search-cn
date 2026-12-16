@@ -177,7 +177,8 @@ class OfferStageExistsAndProtectsTheUser(unittest.TestCase):
     def test_comparison_uses_the_candidates_own_weights(self):
         """多 offer 比较必须用同一把尺，且是**他自己的**权重。"""
         self.assertIn("评分权重", self.t)
-        self.assertIn("30/25/20/25", self.t, "没说明没写权重时的默认值")
+        self.assertIn("`weights`", self.t)
+        self.assertIn("python tools/workflow_math.py offers", self.t)
 
     def test_it_surfaces_irreversible_choices(self):
         """加权总分会掩盖不可逆项：编制、落户、行权期、竞业——选错几年改不回来。"""

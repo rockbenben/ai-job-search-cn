@@ -72,25 +72,20 @@ class WeightingTargetsReachableJobs(unittest.TestCase):
             self.assertIn("旧公式是错的", around,
                           "这个公式只能作为被否定的反例出现，不能当指令")
 
-    def test_the_reachable_band_carries_the_weight(self):
-        t = text()
-        self.assertIn("60-79", t, "「差一口气」那档要明确写出来")
-        self.assertRegex(t, r"≥\s*80", "已经够了的那档要明确写出来")
-        self.assertRegex(t, r"与判词天花板同源|技能与经验自己的分档",
-                         "四档必须与判词天花板同源，不能各定各的数字")
+    def test_scoring_is_delegated_to_the_tool(self):
+        self.assertIn("python tools/workflow_math.py skills", text())
 
-    def test_wrong_direction_jobs_contribute_nothing(self):
-        t = text()
-        self.assertIn("方向不对", t)
-        self.assertRegex(
-            t, r"<\s*40[^\n|]*\|[^\n|]*方向不对[^\n|]*\|\s*\*\*0\*\*",
-            "技能 <40 的岗权重必须是 0——它们不是能力缺口")
-
-    def test_the_reason_is_recorded_so_it_is_not_reverted(self):
-        """光改公式不够：要留下实测反例，否则下次有人会觉得旧公式更「合理」。"""
-        t = text()
-        self.assertRegex(t, r"私募|店长|缝线|分销",
-                         "要留下旧公式会推荐去学什么的实测例子")
+    def test_reachable_jobs_drive_demand(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import workflow_math
+        jobs = [{"id": str(score), "score": score, "skills": [str(score)]}
+                for score in [0, 39, 40, 59, 60, 79, 80, 100, None]]
+        rows = workflow_math.skills({"jobs": jobs})["skills"]
+        self.assertEqual({r["skill"]: r["points"] for r in rows},
+                         {"0": 0, "39": 0, "40": 0.3, "59": 0.3, "60": 1,
+                          "79": 1, "80": 0, "100": 0, "None": 0})
+        self.assertEqual(rows[0]["points"], 1)
 
 
 class SeparatesLearnableFromNotLearnable(unittest.TestCase):

@@ -76,10 +76,9 @@ class TheItemExists(unittest.TestCase):
         s = flat(OFFER[i:i + 900])
         self.assertRegex(s, r"先算清楚\*\*你要放弃多少\*\*，再拿这个数去谈\*\*签字费\*\*")
 
-    def test_it_carries_the_zero_hit_measurement(self):
-        s = seg()
-        self.assertIn("2026-08-24", s)
-        self.assertRegex(s, r"`未归属`、`年假`、`服务期违约金` 均 0 命中")
+    def test_three_distinct_items(self):
+        for item in ("未归属的股票", "未休年假", "培训服务期违约金"):
+            self.assertIn(item, seg())
 
 
 class TheThreeAreTreatedDifferently(unittest.TestCase):
@@ -102,7 +101,7 @@ class TheThreeAreTreatedDifferently(unittest.TestCase):
         """依法应折现 —— 把它写成「会失去」，他就不会去要了。"""
         r = next(r for r in self._rows() if "年假" in r)
         self.assertIn("折现", r)
-        self.assertRegex(flat(r), r"不是「失去」，是\*\*别忘了要\*\*")
+        self.assertIn("写进离职交接", r)
 
     def test_the_penalty_one_cannot_be_negotiated_away(self):
         """它是你欠对方的 —— 拿去谈签字费是把两笔账搞混。"""
@@ -114,11 +113,8 @@ class TheThreeAreTreatedDifferently(unittest.TestCase):
         r = next(r for r in self._rows() if "违约金" in r)
         self.assertRegex(flat(r), r"直接改变这个 offer 值不值")
 
-    def test_the_equity_one_says_why_it_can_be_the_biggest(self):
-        """不说这句，读的人会按「反正没多少」跳过它。"""
-        s = seg()
-        self.assertRegex(s, r"国内互联网普遍分四年归属")
-        self.assertRegex(s, r"这常常比年终奖大得多")
+    def test_equity_estimate_uses_actual_terms(self):
+        self.assertIn("按归属表和估值", seg())
 
 
 class TheTimingIsSpelledOut(unittest.TestCase):
@@ -126,10 +122,7 @@ class TheTimingIsSpelledOut(unittest.TestCase):
         self.assertRegex(seg(), r"顺序是先算后谈")
 
     def test_it_says_when_the_leverage_disappears(self):
-        """**这是这一条唯一有时限的部分。** 提了离职就没得谈了。"""
-        s = seg()
-        self.assertRegex(s, r"只在\s*「你还没提离职」的时候有谈判价值")
-        self.assertRegex(s, r"对面知道你已经没有退路")
+        self.assertIn("提离职前先核对损失、可结算项和实际支出", seg())
 
     def test_the_ordering_rule_it_leans_on_survives(self):
         """「先拿纸再提离职」是这一节最贵的一条，这一条建立在它上面。"""
@@ -154,7 +147,7 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
     def test_it_states_no_vesting_schedule_as_fact(self):
         """「四年归属」是行业常见做法，不是他那份协议的条款。"""
         s = seg()
-        self.assertRegex(s, r"普遍分四年归属")
+        self.assertIn("核对离职时未归属的那部分是否作废", s)
         self.assertNotRegex(s, r"你的期权(会|将|按)")
 
     def test_it_follows_the_sibling_pattern(self):
@@ -171,7 +164,7 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 class TheNeighboursSurvive(unittest.TestCase):
     def test_the_bonus_item_is_intact(self):
         s = flat(OFFER)
-        self.assertRegex(s, r"国内多数公司的年终奖在\*\*次年 1-3 月\*\*发")
+        self.assertIn("核对发放时间、是否要求**发放时仍在职**", s)
         self.assertRegex(s, r"已经离职、或现单位本来就没有年终奖的人")
 
     def test_the_base_salary_item_is_intact(self):

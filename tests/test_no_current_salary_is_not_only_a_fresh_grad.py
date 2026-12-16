@@ -88,10 +88,10 @@ class TheThreeThingsToDoInstead(unittest.TestCase):
                             r"|编一个分母出来，等于把后面每一条建议都建在一个假数上")
 
     def test_the_anchor_moves_to_his_own_library(self):
-        """这条推翻了 Step 1 末尾那句「行情你拿不出来源」—— 要明写推翻的是哪半句。"""
         s = flat(seg())
-        self.assertRegex(s, r"行情数字你既\s*拿不出来源|行情数字你既拿不出来源")
-        self.assertRegex(s, r"对\*\*网上听来的\*\*行情成立，对\*\*你自己抓的库\*\*不成立")
+        self.assertIn("自己抓的库里方向一致", s)
+        self.assertIn("日期范围、样本数和区间", s)
+        self.assertIn("没有可核实样本就不报行情", s)
 
     def test_the_library_numbers_are_there(self):
         s = flat(seg())
@@ -142,7 +142,7 @@ class TheRestOfStepOneIsIntact(unittest.TestCase):
                 self.assertIn(w, OFF)
 
     def test_the_walk_away_line_is_still_the_users_own_number(self):
-        self.assertRegex(flat(OFF), r"`profile` 里那个数是他清醒时定的")
+        self.assertIn("走人价以本人在 `profile` 确认的底线为准，不透露给对方", flat(OFF))
 
     def test_the_annual_package_unit_rule_survives(self):
         self.assertRegex(flat(OFF), r"月薪 × 薪数，别拿月薪比年包")

@@ -4,7 +4,7 @@ description: >
   拿到 offer：谈薪、多个 offer 比较、背调红线
   不给参数时：列出已经到 offer 状态的岗；一个都没有会直接说
   触发词：拿到offer了、谈薪、两个offer怎么选、背调、offer
-allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent
+allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuestion, Agent, Bash(python tools/workflow_math.py:*)
 ---
 
 <!-- 由 tools/gen_entries.py 生成：改 workflows/INDEX.md 或 tools/_entries.py，别改这里 -->

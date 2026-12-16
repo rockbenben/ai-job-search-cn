@@ -121,9 +121,9 @@ class TheCampusBackgroundCheckNamesTheRealOnes(unittest.TestCase):
         self.assertRegex(seg, r"出事率最高|朋友公司挂的",
                          "没说清实习那条为什么最要紧")
 
-    def test_it_says_the_social_list_does_not_apply(self):
-        """不说这句，读者会以为两张表都要过一遍。"""
-        self.assertRegex(self._seg(), r"一条都不适用")
+    def test_graduates_skip_employment_checks_but_not_ownership(self):
+        self.assertIn("上面前四条对他们不适用", self._seg())
+        self.assertIn("第五条（对外任职 / 持股 / 在营公司）照样要问", self._seg())
 
 
 if __name__ == "__main__":

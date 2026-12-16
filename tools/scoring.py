@@ -213,7 +213,7 @@ def adjust_of(breakdown) -> dict:
     return out
 
 
-def composite(dims: dict, adjust=None) -> int:
+def composite(dims: dict, adjust=None, *, weights=None) -> int:
     """四维加权和 + 四维之外的加减分（取值见 `adjust_of`）。
 
     那几笔必须是个**字段**，不能只写在依据的散文里 —— 否则没有任何工具查得出
@@ -221,7 +221,7 @@ def composite(dims: dict, adjust=None) -> int:
     """
     extra = sum(v for v in adjust.values()
                 if isinstance(v, (int, float))) if isinstance(adjust, dict) else 0
-    active = {k: w for k, w in DIM_WEIGHTS.items()
+    active = {k: w for k, w in (DIM_WEIGHTS if weights is None else weights).items()
               if not (k == "薪资与职级" and dims.get(k) is None)}
     return round(sum(dims[k] * w for k, w in active.items()) / sum(active.values()) + extra)
 

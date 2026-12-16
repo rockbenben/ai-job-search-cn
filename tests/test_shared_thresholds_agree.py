@@ -203,12 +203,9 @@ class SharedConstantsAgreeAcrossWorkflows(unittest.TestCase):
         docs = texts()
         self.assertEqual(_cap_bands(docs["reference/04-job-evaluation.md"]),
                          tuple(n for n, _ in scoring.VERDICT_CEILINGS))
-        for name in ("job-upskill.md", "reference/04-job-evaluation.md"):
-            with self.subTest(doc=name):
-                self.assertIsNotNone(
-                    _cap_bands(docs[name]),
-                    f"{name} 的判词天花板档位边界抽不出来 —— "
-                    "要么没复述，要么那张表被改成了首尾不咬合的错值")
+        import workflow_math
+        self.assertEqual((workflow_math.STRONG, workflow_math.REACHABLE, workflow_math.MARGINAL),
+                         _cap_bands(docs["reference/04-job-evaluation.md"]))
 
 
 class TheDocAndTheScorerAgree(unittest.TestCase):

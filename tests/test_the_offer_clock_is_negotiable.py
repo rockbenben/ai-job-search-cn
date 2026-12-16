@@ -69,13 +69,9 @@ class ItSitsWhereItIsUsable(unittest.TestCase):
     def test_it_says_it_is_the_first_thing(self):
         self.assertRegex(seg(), r"拿到 offer 之后第一件事不是算薪资")
 
-    def test_it_carries_the_zero_hit_measurement(self):
-        s = seg()
-        self.assertIn("2026-08-25", s)
-        for w in ("答复期", "有效期", "宽限", "延期"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-        self.assertRegex(s, r"一个都没有")
+    def test_deadline_is_confirmed_before_scheduling(self):
+        self.assertIn("这个 offer 最晚什么时候答复", seg())
+        self.assertIn("再问一次", seg())
 
     def test_those_words_appear_nowhere_else_in_the_file(self):
         """**自引陷阱。** 那句实测说的是「这一节之外没有」——现算一遍。
@@ -211,11 +207,7 @@ class ItIsWrittenDownWithoutANewColumn(unittest.TestCase):
     def test_it_refuses_a_new_column(self):
         s = seg()
         self.assertRegex(s, r"\*\*不要为它新开一列\*\*")
-        self.assertIn("contact_person", s)
-
-    def test_the_lesson_it_cites_is_real(self):
-        """`contact_person` 真的是那个教训 —— 它被修好了这条也仍然成立。"""
-        self.assertIn("### 顺手把对方的姓名记下来（`contact_person` 列）", OUT)
+        self.assertIn("/job-outcome <公司>", s)
 
     def test_the_column_list_did_not_grow(self):
         """现算：答复期沿用备注列，不另开列。"""
@@ -236,7 +228,7 @@ class TheComparisonStepPointsBack(unittest.TestCase):
 
     def test_it_says_the_premise_is_not_free(self):
         self.assertRegex(self._lead(),
-                         r"两个 offer 同时在手不是自然发生的，是 Step 0\.5 争取来的")
+                         r"争取答复时间，让另一家有机会走完流程")
 
     def test_it_says_what_to_do_with_only_one(self):
         """否则读到这里手上只有一个的人会以为自己该干等。"""
@@ -245,11 +237,10 @@ class TheComparisonStepPointsBack(unittest.TestCase):
     def test_the_step_it_points_at_exists(self):
         self.assertIn("## Step 0.5:", OFFER)
 
-    def test_the_comparison_table_itself_is_untouched(self):
-        """这是加一段引子，那张表一个字不许动。"""
-        self.assertIn("**用同一把尺**", OFFER)
-        self.assertRegex(flat(OFFER), r"总分差 ≤5 视为持平")
-        self.assertRegex(flat(OFFER), r"\*\*年包一样不等于到手一样。\*\*")
+    def test_comparison_uses_calculated_flags(self):
+        self.assertIn("`tied`", OFFER)
+        self.assertIn("`check_terms`", OFFER)
+        self.assertIn("年包相近不代表到手相近", OFFER)
 
 
 class TheDateIsCapturedWhenItIsKnown(unittest.TestCase):

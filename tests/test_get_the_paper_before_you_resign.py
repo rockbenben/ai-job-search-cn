@@ -92,12 +92,11 @@ class TheForfeitedBonusIsCounted(unittest.TestCase):
 
     def test_it_names_the_clause_that_costs_the_money(self):
         seg = " ".join(takehome().split())
-        self.assertRegex(seg, r"次年 1-3 月\*\*发")
+        self.assertIn("核对发放时间", seg)
         self.assertRegex(seg, r"发放时仍在职")
 
     def test_it_gives_the_magnitude(self):
-        """不给量级，读的人不会为它去谈。"""
-        self.assertRegex(" ".join(takehome().split()), r"常见 1-3 个月")
+        self.assertIn("按实际奖金金额和离职日核实损失", takehome())
 
     def test_it_turns_the_loss_into_a_lever(self):
         """这是那一节里唯一能反过来要钱的一条 —— 不说怎么要就只是坏消息。"""
