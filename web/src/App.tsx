@@ -110,6 +110,14 @@ export default function App() {
   }, [activeUser]);
 
   const portals = snap?.portals ?? [];
+  const nextCheck = portals.find((p) => p.enabled && p.liepinHealth)?.liepinHealth?.next;
+  useEffect(() => {
+    if (!nextCheck || !window.__API_TOKEN__) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() >= Date.parse(nextCheck)) void refreshAnd();
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [nextCheck, refreshAnd]);
   //: 有网站被平台拦住 —— 只用来点亮按钮上那枚标记，不弹窗、不自动展开；宽屏首屏就能看到，比原来更靠前。
   const jobPrefs = snap?.prefs ?? [];
   const [desk, setDesk] = useState<string | null>(null);
@@ -382,7 +390,7 @@ export default function App() {
     verifyNotice || (blockedNeedsYou.length
       ? `${blockedNeedsYou.map((p) => p.name).join("、")} 被拦住了`
       : blockedNeedsIp.length
-        ? `${blockedNeedsIp.map((p) => p.name).join("、")} 被平台限流了，换个网络再试`
+        ? `${blockedNeedsIp.map((p) => p.name).join("、")} 被平台限流了，可在招聘网站里检测恢复情况`
         : need.length
           ? `还差 ${need.length} 项要装`
           : "");
@@ -457,7 +465,7 @@ export default function App() {
           : []),
         ...(blockedNeedsIp.length
           ? [{ tone: "alarm" as const,
-               text: `${blockedNeedsIp.map((p) => p.name).join("、")} 被限流了，换个网络再试` }]
+               text: `${blockedNeedsIp.map((p) => p.name).join("、")} 被限流了，可在招聘网站里检测恢复情况` }]
           : []),
         ...(portals.some((p) => !p.enabled && !p.blocked && p.canScrape)
           ? [{ tone: "off" as const,

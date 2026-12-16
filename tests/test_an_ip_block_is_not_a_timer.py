@@ -1,26 +1,5 @@
 # -*- coding: utf-8 -*-
-"""猎聘 CLI 那条封的是 IP，等不掉——而工具一直在报「还剩 N 小时」。
-
-2026-08-26 本人：「猎聘 cli 封 ip 了，需要手动更换 ip 而不是等冷却。
-在停止时间使用猎聘浏览器获取」。
-
-## 为什么「还剩 N 小时」是有害的
-
-冷却计时本身没问题——它挡的是「别再往同一个出口上撞」。**问题在于那句话
-读起来像解法**：等到点就能用了。而限的是这个网络出口的 IP，到点换的还是
-同一个 IP，探一次限一次，然后再封一天，如此循环。
-
-实测：活动用户 2026-08-24 与 08-25 各撞一次、各封一天，**第二次就是冷却
-刚过撞的**——正是这个循环。
-
-## 该说的是两个动作，跟钟表无关
-
-1. 换 IP，再 `--clear liepin-search` 或探一次；
-2. 这段时间走猎聘浏览器——**它是该走的那条，不是备胎**。放慢照旧
-   （间隔 ×3 —— 取值只有一处：`SLOW_GAP_FACTOR`；原来还叠一条「每轮上限 3」，
-   2026-08-26 随固定额度一起删了），但放慢不等于不走。实测 08-25：CLI 封着时
-   猎聘浏览器搜一页 40 张卡、新增 36 个，而同一天另外三家合计才 50 个。
-"""
+"""时间只决定何时探测，不直接解封。"""
 import datetime as dt
 import sys
 import unittest
@@ -51,13 +30,10 @@ def _blocked_cli(hours=8):
 
 class TheRefusalSaysWhatToDo(unittest.TestCase):
     def test_it_says_the_clock_will_not_fix_it(self):
-        """钟表解决不了 —— 这句话 2026-08-26 从「等不掉」升级成事实：
-        **它根本不会自动解**。本人当天裁定「只有用户手动点继续 cli 后，
-        才能继续 cli」。"""
         data, now = _blocked_cli()
         ok, msg = PB.check(data, "liepin-search", now)
         self.assertFalse(ok)
-        self.assertIn("不会自动解", msg, "还在让人等")
+        self.assertIn("到期自动检测", msg, "还在让人等")
         for h in (25, 24 * 30):
             with self.subTest(hours=h):
                 self.assertFalse(
@@ -67,9 +43,8 @@ class TheRefusalSaysWhatToDo(unittest.TestCase):
     def test_it_names_the_real_action(self):
         data, now = _blocked_cli()
         _ok, msg = PB.check(data, "liepin-search", now)
-        self.assertIn("换", msg, "没说要换 IP")
-        self.assertIn("IP", msg)
-        self.assertIn("--clear liepin-search", msg, "没给换完之后该敲的那条")
+        self.assertIn("python tools/liepin_health.py", msg)
+        self.assertNotIn("--clear liepin-search", msg)
 
     def test_it_still_points_at_the_browser_lane(self):
         """**CLI 封着时浏览器是该走的那条**，refusal 里必须带上它。"""
@@ -109,11 +84,11 @@ class TheBrowserLaneIsNotDemoted(unittest.TestCase):
 
 
 class TheWorkflowSaysItToo(unittest.TestCase):
-    def test_scrape_records_the_ip_fact(self):
-        self.assertIn("限流是 IP 级的，等不掉", SCRAPE, "流程正本里没记这件事")
+    def test_scrape_requires_both_checks(self):
+        self.assertIn("搜索和详情均正常后自动恢复", SCRAPE, "流程正本里没记这件事")
 
     def test_it_forbids_writing_wait_as_the_next_step(self):
-        i = SCRAPE.index("限流是 IP 级的，等不掉")
+        i = SCRAPE.index("猎聘免登录接口由")
         seg = SCRAPE[i:i + 1400]
         self.assertIn("别把「等冷却」写进报告当下一步", seg,
                       "没拦住「明天再说」那种报告——那会让人白等一天")

@@ -56,15 +56,15 @@ class ItNeverLetsGoOnItsOwn(unittest.TestCase):
 
     def test_the_message_says_it_will_not_self_heal(self):
         """拒绝语要说清两件事：不会自动解、该做什么才能继续。"""
-        for chan, act in (("liepin-search", "IP"), ("liepin-browser", "验证")):
+        for chan, act in (("liepin-search", "自动检测"), ("liepin-browser", "验证")):
             with self.subTest(chan=chan):
                 data = {}
                 pb.block(data, chan, "撞了", NOW)
                 ok, why = pb.check(data, chan, NOW + dt.timedelta(hours=2))
                 self.assertFalse(ok)
-                self.assertIn("不会自动解", why)
+                self.assertIn("不会自动解" if chan == "liepin-browser" else "均正常后恢复", why)
                 self.assertIn(act, why, "没说清要他做什么")
-                self.assertIn("--clear", why, "没给该敲的那条命令")
+                self.assertIn("--clear" if chan == "liepin-browser" else "liepin_health.py", why, "没给该敲的那条命令")
 
     def test_it_says_how_long_not_how_much_longer(self):
         """时间那一栏答的是「已经封了多久」。
@@ -146,8 +146,8 @@ class TheHarvestIsShown(unittest.TestCase):
         raw = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
         src = re.sub(r'"""[\s\S]*?"""|#[^\n]*', "", raw)
         self.assertNotIn("等一段时间再跑", src)
-        self.assertIn("不会自动解", src)
-        self.assertIn("--clear liepin-search", src, "没给该敲的那条")
+        self.assertIn("到期自动检测", src)
+        self.assertIn("python tools/liepin_health.py", src, "没给该敲的那条")
         self.assertIn("--browser-list", src, "没说这段时间浏览器那条还通着")
 
 

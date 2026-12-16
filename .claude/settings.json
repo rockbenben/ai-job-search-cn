@@ -26,6 +26,7 @@
       "Bash(python tools/ingest.py:*)",
       "Bash(python tools/interview.py:*)",
       "Bash(python tools/jd_store.py:*)",
+      "Bash(python tools/liepin_health.py:*)",
       "Bash(python tools/notion_sync.py:*)",
       "Bash(python tools/outreach_header.py:*)",
       "Bash(python tools/portal_budget.py:*)",

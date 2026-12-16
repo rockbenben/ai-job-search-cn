@@ -706,13 +706,9 @@ def main(argv=None) -> int:
         print(f"\n⚠ 撞到 {r['stopped']}，已立刻停手，没有重试。")
         print(f"  这一趟实际拿到 {r['ok']} 份 JD，都存进详情库了 —— 没有白跑。")
         print("  这是账号安全铁律：撞风控就停，硬闯会把账号搭进去。")
-        # **不许说「等一段时间再跑一次」。** 那是这条路上最贵的一句话：
-        # 限的是这个网络出口的 IP，等到点换的还是同一个 IP，探一次限一次
-        # （08-24、08-25 各撞一次，第二次就是冷却刚过撞的）。而且 2026-08-26
-        # 起封控**不会自动解**了，等再久也不会自己恢复。
-        print("  CLI 这条现在停着，不会自动解：换掉这个网络出口的 IP 之后，")
-        print("  跑 python tools/portal_budget.py --clear liepin-search 才继续；")
-        print("  也可以在总览页那条告警上点「继续抓」。")
+        print("  免登录接口暂停，到期自动检测，搜索和详情均正常后恢复。")
+        print("  立即检测可跑 python tools/liepin_health.py")
+        print("  也可以在总览页的招聘网站里点「立即检测」。")
         print("  这段时间猎聘的浏览器那条一直是通的（自动放慢，不是停）：")
         print("  名单跑 python tools/fetch_details.py --browser-list")
     return 0

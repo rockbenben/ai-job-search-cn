@@ -267,3 +267,7 @@ export function postHrAnswer(q: string, a: string): Promise<void> {
 export function postPref(name: string, enabled: boolean): Promise<void> {
   return post("/api/prefs", { name, enabled });
 }
+
+export function postLiepinHealth() {
+  return post<{ message: string }>("/api/liepin-health", {});
+}

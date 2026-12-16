@@ -1887,7 +1887,19 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
 .portal-alarm p { margin: 0; font-size: var(--fs-meta); line-height: 1.7; color: var(--dim); }
 .portal-also { display: block; margin-top: 3px; font-style: normal; font-size: var(--fs-meta); color: var(--caution); }
 .portal-streak { display: block; margin-top: 3px; font-style: normal; font-size: var(--fs-meta); font-weight: 600; color: var(--caution); }
-.portal-probe { margin-bottom: 4px !important; }
+.portal-health {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  font-size: 13px;
+  line-height: 1.8;
+  border-bottom: 1px solid var(--edge-strong);
+}
+.portal-health b { margin-right: 12px; }
+.portal-health button { white-space: nowrap; }
 .portal-alarm code {
   padding: 1px 5px;
   border-radius: var(--r-sm);

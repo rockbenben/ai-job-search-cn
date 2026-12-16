@@ -25,7 +25,7 @@
 几种意思**不能并成一句**：
 
     被拦住了                   要你去做点什么
-    被限流了，换个网络再试     也是要你动手（2026-08-26 起「等它自己好」那一档撤了，
+    被限流了，可在招聘网站里检测恢复情况     也是要你动手（2026-08-26 起「等它自己好」那一档撤了，
                                封控不再自动到期）
     你关着                     你自己的决定 —— 不是待办，是让那个决定看得见代价
 
@@ -174,14 +174,14 @@ class TheThreePortalChipsSurvive(unittest.TestCase):
 
     **意思还是三种，颜色只剩两种了。** 2026-08-26 裁定封控不再自动到期之后，
     「在限流冷却 · 等它自己好」那一枚不成立了：它要用户换网络出口，和「去过
-    验证」一样是待办。文案改成「被限流了，换个网络再试」、色从 `wait` 并进 `alarm`
+    验证」一样是待办。文案改成「被限流了，可在招聘网站里检测恢复情况」、色从 `wait` 并进 `alarm`
     —— 两枚的差别由**文案**承担，不再由颜色承担（`AGENTS.md`「「等」不是
     下一步」：待办面上不该给「等」留位置）。
     """
 
     def test_all_three_are_rendered(self):
         d = desks()
-        for txt in ("被拦住了", "被限流了，换个网络再试", "你关着"):
+        for txt in ("被拦住了", "被限流了，可在招聘网站里检测恢复情况", "你关着"):
             with self.subTest(txt=txt):
                 self.assertIn(txt, d)
 
@@ -193,7 +193,7 @@ class TheThreePortalChipsSurvive(unittest.TestCase):
         照样红（撞上的也是注释）。**判据一律先剥注释再比。**
         """
         d = strip_comments(desks())
-        for txt in ("被拦住了", "被限流了，换个网络再试", "你关着"):
+        for txt in ("被拦住了", "被限流了，可在招聘网站里检测恢复情况", "你关着"):
             with self.subTest(txt=txt):
                 self.assertIn(txt, d, f"「{txt}」只在注释里出现，没真的渲染")
 

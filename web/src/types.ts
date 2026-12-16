@@ -744,6 +744,7 @@ export interface CommandGroup {
  * 需要知道是这个原因，而不是以为工具坏了。
  */
 export interface Portal {
+  liepinHealth?: { last: string; next: string; message: string };
   pageResults?: Partial<Record<"list" | "detail" | "salary" | "searchUrl", string>>;
   /** 浏览器这条路在这一步被验证页挡住了。`url` 是撞上时那个页面的地址——
    *  面板据此给一个能点开的「去处理」入口（2026-12-14 补：原来只有命令，

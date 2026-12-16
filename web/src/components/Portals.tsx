@@ -2,29 +2,10 @@ import { useEffect, useState } from "react";
 import { Tooltip } from "antd";
 import type { Portal } from "../types";
 import { Cmd } from "./Cmd";
-import { hasServer, postPortal, postResumeRefreshed, postUnblock }
+import { hasServer, postLiepinHealth, postPortal, postResumeRefreshed, postUnblock }
   from "../data/excluded";
 
-/**
- * 这一家封着的通道里，有没有**要用户本人去做**的那种。
- *
- * 两种封控要他做的**不是同一件事**：浏览器那条是他的账号被要求过一次验证；
- * CLI 那条是免登录接口撞了限流，要换这台机器的网络出口 IP。
- *
- * ⚠️ 这里原来写的是「CLI 那条他做不了、也不用做，到点自动恢复」——
- * 2026-08-26 裁定封控不再自动到期之后那句话就不成立了（下面第三段自己也写着
- * 「2026-08-26 起它同样不会自动解」，**同一段 docstring 前后打架**）。
- * 这个函数分的是**要他做哪一件**，不是「要不要他做」：两条都要。
- *
- * **实测代价（2026-08-21）**：用户在手机上过完猎聘的短信验证、回来点了
- * 「我处理好了」——那一下是对的，浏览器那条确实解开了。但行标签和折叠标题
- * 对两种封控说的是同一句「被平台拦住 / 被拦住了」，于是他看到的还是原来那句，
- * 以为**白点了**。而剩下那条是 CLI 限流 —— 要他换网络出口的 IP，
- * 也是他本人才办得到（2026-08-26 起它同样不会自动解）。
- *
- * 告警条早就分开说了（`needsYou` / `needsNewIp`），标签没有 —— 收起来时
- * 标签是唯一看得见的信号。
- */
+/** 浏览器验证需要本人操作，免登录接口可自动检测。 */
 export function blockNeedsYou(p: Portal): boolean {
   const lanes = p.blockedLanes;
   // 老 data.json 没有这个数组时退到塌成一条的那个字段，别把标签整个丢掉。
@@ -37,11 +18,6 @@ export function blockNeedsYou(p: Portal): boolean {
   return lanes.some((b) => b.lane !== "cli");
 }
 
-/** 行标签上那句话。要回答的是「还要不要我做点什么」，不是「出了什么事」。
- *
- * **两条现在都要人动手。** 这里原来对 CLI 说「到点自动恢复」——
- * 2026-08-26 封控不再自动到期，那句话会让人干等一天，而等来的是同一个 IP。
- */
 /** 数据里的封控原因带着内部码（`CLI` / `RATE_LIMITED`），首屏不该原样念给用户。 */
 export function blockWhyText(why: string): string {
   return (why || "")
@@ -59,7 +35,7 @@ export function blockLabel(p: Portal): string {
   // 完整句「免登录接口被限流 · 换个网络（如手机热点）再试」放进这一格会
   // 一字一行竖排（实测 2026-10-27）；完整说明在首屏 chip 和弹窗告警正文里。
   if (blockNeedsYou(p)) return "要验证";
-  return "要换网络";
+  return "待检测";
 }
 
 /** 告警条里的一行 = 一条被封的通道（不是一家）。`key` 只用来做 React key 与 busy 态。 */
@@ -281,18 +257,27 @@ export function Portals({ portals, onChanged, staleDays }: {
     }];
     // 点过「我处理好了」的那几条先撤下去，别等导出跑完（同 ovOn 的理由）。
   }).filter((b) => !ovUnblocked.includes(b.key));
-  // **两种封控要说完全不同的话，但都要人动手。**
-  //
-  // 浏览器那条是他的账号被要求过一次验证，只有他本人过得了；
-  // CLI 那条是免登录接口撞了限流，而限的是**这个网络出口的 IP** ——
-  // 要他换掉网络出口，工具同样帮不上。
-  //
-  // 这个变量原来叫 `justWaiting`，配的文案是「不用你做什么……到点自动恢复」。
-  // 2026-08-26 本人裁掉了那句：「cli 被封后……只有用户手动点继续 cli 后，
-  // 才能继续 cli」。等是等不来的 —— 08-24、08-25 各撞一次，第二次就是
-  // 冷却刚过撞的，换的还是同一个 IP。
   const needsYou = blocked.filter((b) => b.lane !== "cli");
-  const needsNewIp = blocked.filter((b) => b.lane === "cli");
+  const liepin = portals.find((p) => p.name === "猎聘");
+  const health = liepin?.liepinHealth;
+  const [notice, setNotice] = useState("");
+  useEffect(() => setNotice(""), [health?.last, health?.next]);
+  const checkLiepin = async () => {
+    if (!live || busy) return;
+    setBusy("liepin-health");
+    setNotice("");
+    setErr(null);
+    try {
+      const result = await postLiepinHealth();
+      setNotice(result.message);
+      onChanged?.();
+    } catch (e) {
+      setNotice(notice);
+      setErr(e instanceof Error ? e.message : "检测未完成，请刷新重试");
+    } finally {
+      setBusy(null);
+    }
+  };
   const sites = [...new Set(blocked.map((b) => b.site))];
   // **「这家抓不了」和「这家有一条被拦住了」是两回事。** 前者才配 role="alert"
   // 的那句断言。判据不在这儿推 —— 后端的 `canScrape` 就是回答它的那一个
@@ -337,6 +322,23 @@ export function Portals({ portals, onChanged, staleDays }: {
       </div>
 
       {err && <p className="portal-err-banner" role="alert">{err}</p>}
+
+      {liepin && health && (
+        <div className="portal-health">
+          <div>
+            <b>猎聘 · 免登录接口</b>
+            <span role="status">{busy === "liepin-health" ? "正在检测搜索和职位详情…" : notice || (health.next && health.message.includes("均正常") ? "" : health.message)}</span>
+            <div>上次检测 {health.last ? health.last.slice(0, 16).replace("T", " ") : "暂无记录"}
+              {" · 下次检测 "}{!shownOn(liepin) ? "渠道已关闭，暂停自动检测"
+                : health.next ? (Date.parse(health.next) <= Date.now() ? "已到期，将在总览服务运行或搜岗时检查"
+                  : health.next.slice(0, 16).replace("T", " ")) : "限流后安排"}</div>
+            {health.next && <div>搜索和详情均正常后自动恢复。总览服务关闭时，下次启动或搜岗时补查。</div>}
+          </div>
+          {live ? <button type="button" className="portal-unblock" disabled={!!busy}
+            onClick={() => void checkLiepin()}>{busy === "liepin-health" ? "检测中…" : "立即检测"}</button>
+            : <Cmd>python tools/liepin_health.py</Cmd>}
+        </div>
+      )}
 
       {/* 手机 APP 刷新提示：明确说明哪些平台网页端没有刷新按钮 */}
       {portals.some((p) => shownOn(p) && p.webRefresh === false) && (
@@ -403,10 +405,7 @@ export function Portals({ portals, onChanged, staleDays }: {
                     : b.lane === "browser" ? " · 浏览器（要登录那条）" : ""}
                 </b>
                 ：{b.why}
-                {/* **不说「还剩多久」。** 2026-08-26 起封控不会自动解开，
-                    倒计时那个数从此没有意义 —— 摆在屏幕上就是在教用户等，
-                    而 CLI 那条等到点换的还是同一个 IP。 */}
-                <i>已经停了约 {b.heldHours} 小时 · 不会自动恢复，要你点下面那个按钮</i>
+                {b.lane !== "cli" && <i>已经停了约 {b.heldHours} 小时 · 完成验证后请点下方按钮恢复</i>}
                 {/* **撞过不止一次就说出来。** 「停了 16 小时」读起来像个刚发生
                     的小毛病，而「三天撞了 3 次、每次放行后几分钟又中」说的是
                     「这个出口不会好了」—— 两者导出相反的决定。 */}
@@ -436,45 +435,13 @@ export function Portals({ portals, onChanged, staleDays }: {
               才会恢复抓取。不点就一直停着，<b>哪怕这家的勾选是开着的</b>。其余网站照常抓。
             </p>
           )}
-          {needsNewIp.length > 0 && (
-            <>
-              <p>
-                {[...new Set(needsNewIp.map((b) => b.site))].join("、")} 是
-                <b>免登录接口被平台限流了</b>——你的账号没被碰，也没有验证要过，其余网站照常抓。
-              </p>
-              {/* **这一段 2026-08-26 整个换过。** 原文是「不用你做什么」+
-                  「从撞上那一刻起 24 小时，到点自动恢复，不用你操作」。
-                  两句都是错的，而且是最贵的那种错：照它做就是干等一天，
-                  一天后换的还是同一个 IP，探一次限一次。 */}
-              <p>
-                但<b>它不会自己好</b>：平台按你当前的网络限流，
-                {"不是某个账号。干等没用——换个网络（换个无线网络、开手机热点、重拨宽带都行），"}
-                <b>换完回来点下面那个按钮</b>{"才会继续用它。不点就一直停着，"}
-                <b>哪怕这家的勾选是开着的</b>。
-              </p>
-              {needsNewIp.map((b) => (
-                <div key={b.key}>
-                  <p className="portal-probe">
-                    换好网络想先确认 {b.site} 通没通，在对话里跑：
-                  </p>
-                  <Cmd>{`/job-scrape health ${b.channel}`}</Cmd>
-                  <p>
-                    它做的事：<b>朝{b.site}发一次搜索请求，看接口通没通</b>。通了就当场解掉、恢复抓取；不通就照实告诉你还在限流。
-                    <b>没换网络之前别探</b>——同一个网络探一次限一次，白撞。
-                  </p>
-                </div>
-              ))}
-            </>
-          )}
-          {live && (
+          {live && needsYou.length > 0 && (
             <div className="portal-alarm-acts">
-              {blocked.map((b) => (
+              {needsYou.map((b) => (
                 <button key={b.key} type="button" className="portal-unblock"
                         disabled={busy === b.key}
                         onClick={() => void unblock(b)}>
-                  {b.lane === "cli"
-                    ? `${b.site}${blocked.length > sites.length ? " 免登录接口" : ""}：我换好网络了，继续抓`
-                    : `${b.site}${blocked.length > sites.length ? " 浏览器" : ""}：我处理好了，恢复抓取`}
+                  {`${b.site}${blocked.length > sites.length ? " 浏览器" : ""}：我处理好了，恢复抓取`}
                 </button>
               ))}
             </div>
@@ -483,7 +450,7 @@ export function Portals({ portals, onChanged, staleDays }: {
               就要给几条。原来只写 `blocked[0]`：两条各自封着时，用户在手机上过完
               的那个短信验证恰恰可能是第二条，而页面上没有任何地方教他怎么解它。
               上面那份告警列表和按钮行早就是逐条渲染的，这里当时没跟上。 */}
-          {!live && blocked.map((b) => (
+          {!live && needsYou.map((b) => (
             <p className="portal-foot" key={b.key}>
               {b.site}
               {b.lane === "cli" ? " 免登录接口" : " 浏览器"}
@@ -516,13 +483,7 @@ export function Portals({ portals, onChanged, staleDays }: {
                   一个「已停用」把两个原因说成了一件事。
                   用词和上面那条告警、折叠标题上的那枚标记对齐。
 
-                  **而且要分清是哪一种**（`blockLabel`）：浏览器那条要他去过验证，
-                  CLI 那条要他换网络出口。两者共用一句「被平台拦住」的后果实测过 ——
-                  他处理完浏览器那条回来，标签一个字没变，以为白点了。
-
-                  ⚠️ 这里原来给 CLI 那条挂 `is-waiting`（淡色，读作「等着就行」），
-                  依据是「CLI 那条到点自己好」—— 2026-08-26 裁定封控不再自动到期，
-                  那句话就不成立了。**两条现在都要人动手，颜色不该分轻重。** */}
+                  浏览器验证和接口检测分开显示。 */}
             </label>
 
             <span className="portal-how">

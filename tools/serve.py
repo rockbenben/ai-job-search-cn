@@ -1069,6 +1069,23 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "这个页面的通行凭据过期了——刷新一下再试",
                                      "code": "token_expired"})
 
+        # 只在本地读写时持锁，网络请求期间允许记录投递状态。
+        with _WRITE_LOCK:
+            if path == "/api/liepin-health":
+                probe_user = active_user()
+            else:
+                probe_user = None
+        if probe_user:
+            import liepin_health
+            try:
+                result = liepin_health.run(probe_user, manual=True, guard=_WRITE_LOCK)
+            except (OSError, TimeoutError, _cli.StaleWrite):
+                return self._json(409, {"error": "检测记录写入失败，请刷新后重试"})
+            self._json(200 if result["ok"] else 409, result)
+            if result["ok"]:
+                refresh_if_stale()
+            return
+
         job_id = str(body.get("id") or "")
         # 渠道开关不是「针对某个职位」的操作，它没有 id。其余每一单都必须有。
         if not job_id and path not in ("/api/portals", "/api/prefs", "/api/unblock",
@@ -1503,12 +1520,27 @@ def _main(argv=None) -> int:
     print("  只监听 127.0.0.1，别的机器连不上；Ctrl+C 停止")
 
     srv = _Server(("127.0.0.1", PORT), Handler)
+    stop = threading.Event()
+
+    def check_due():
+        import liepin_health
+        while not stop.is_set():
+            try:
+                result = liepin_health.run(user, guard=_WRITE_LOCK)
+                if result and result["ok"]:
+                    refresh_if_stale()
+            except Exception as exc:
+                print(f"猎聘自动检测未完成：{exc}", file=sys.stderr)
+            stop.wait(300)
+
+    threading.Thread(target=check_due, daemon=True).start()
     open_dashboard(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止。")
     finally:
+        stop.set()
         srv.server_close()
     return 0
 

@@ -357,11 +357,11 @@ class TheBlockBannerLinksToTheFix(unittest.TestCase):
         c = (ROOT / "web" / "src" / "components" / "Portals.tsx").read_text(
             encoding="utf-8")
         self.assertIn("blockedLane", c, "组件没读通道，只能对两者说同一句")
-        self.assertIn("不用你做什么", c, "没告诉用户 CLI 那条他插不上手")
-        # 命令要在，但**渠道名是后端给的**（`b.channel`），不是写死的字面量 ——
-        # 写死的话，哪天第二家有了 CLI 通道，告警条列着它却教用户去探猎聘那条。
-        self.assertIn("/job-scrape health ${b.channel}", c,
-                      "没写探恢复的命令，或渠道名写死了——用户不知道该敲什么")
+        self.assertIn("搜索和详情均正常后自动恢复", c)
+        self.assertIn("python tools/liepin_health.py", c)
+        self.assertIn("立即检测", c)
+        self.assertIn("needsYou.map", c)
+        self.assertNotIn("我换好网络了，继续抓", c)
         ts = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
         self.assertIn("blockedLane", ts, "类型里没有 blockedLane")
         ex = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")

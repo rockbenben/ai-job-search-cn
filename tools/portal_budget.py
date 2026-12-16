@@ -59,23 +59,10 @@ CLI 那条是**探一次就知道**的，走 `/job-scrape health liepin-search`�
 > 晚两天撞到。日请求数因此仍然记着、也照常打印（`今天已发 N 次`），
 > 但它是**给人看的读数，不是闸门**：真要收紧，收紧的应该是间隔。
 
-### ⚠️ CLI 那条的限流是 **IP 级**的，等不掉（2026-08-26 本人指出）
+### 猎聘免登录接口的恢复检测
 
-原话：「猎聘 cli 封 ip 了，需要手动更换 ip 而不是等冷却。在停止时间使用
-猎聘浏览器获取」。
-
-冷却计时照常走 —— 它挡的是「别再往同一个出口上撞」，这一点没变。变的是
-**剩余时间不是解法**：到点换的还是同一个 IP，探一次限一次，然后再封一天，
-如此循环。实测活动用户 2026-08-24 起的两天，各撞一次、各封一天，第二次是
-冷却刚过就撞的；封着那半天猎聘浏览器搜一页 **40 张卡、新增 36 个**，
-另外三家合计才 50 个。
-
-所以这条路上只有两个动作，与钟表无关：
-
-1. **换 IP**（换网络出口 / 重拨 / 换热点），然后 `--clear liepin-search`
-   或跑一次 `/job-scrape health liepin-search` 探通了再解；
-2. **这段时间走浏览器那条** —— 它是**该走的那条**，不是备胎。放慢照旧
-   （间隔 ×3，取值只有一处：`SLOW_GAP_FACTOR`），但放慢不等于不走。
+总览服务和搜岗轮次共用 liepin_health.run。到期仅检测，不按时间放行。
+检测通过前浏览器仍按放慢后的间隔使用。
 
 **② BOSS 详情页不能用同源 `fetch()` 批量取。**
 `cdp-portals.md` 原来推荐这么做。当天实测：`fetch('/job_detail/<id>.html')` 返回的是
@@ -189,6 +176,7 @@ def site_of(portal: str) -> str:
 #: `status_lines` 按 `PORTALS` 遍历、面板按平台遍历，谁也看不见它，
 #: 而真正的猎聘一点没被封。命令行还会照常打印「已进冷却 24 小时」。
 #: 列一个到不了的名字，比不列更坏——它看起来像是支持的。
+RECOVERY_HINT = "。到期自动检测，搜索和详情均正常后恢复。立即检测可跑 python tools/liepin_health.py"
 CLI_CHANNELS = {"liepin-search", "liepin"}
 
 #: 每家的**主通道**——没点名渠道时落到这条。猎聘默认走 CLI
@@ -475,21 +463,7 @@ def _one_lane(rec, lane: str, now: dt.datetime) -> dict:
                 "lane": lane, "until": ""}
     if t.tzinfo is not None:              # 带时区：折算成本地时间，别丢掉这条记录
         t = t.astimezone().replace(tzinfo=None)
-    # **不会自己解开。** 这里原来是 `if now >= t: return NOT_BLOCKED` ——
-    # 到点自动放行。2026-08-26 本人裁定删掉：「cli 被封后……只有用户手动点
-    # 继续 cli 后，才能继续 cli」。
-    #
-    # 这条本来就该是这样，模块里一直有人这么写、只是没人接上：
-    # `serve.apply_unblock` 的说明第一行是「**只由人点，工具永远不自动解**」，
-    # 引的是 2026-08-19 的裁定「显示封了的时候就应该停止 24 小时，
-    # 除非手动点击解封」。**说明和代码反了整整一周**，而两边各有一条测试，
-    # 所以它两边全绿地活了下来（`test_the_footnote_says_the_block_cleared`
-    # 那个类名当时是往错的那边改的）。
-    #
-    # 为什么归人：解封的前提是**外面那件事真的变了** —— 浏览器那条要他本人
-    # 过完短信/滑块，CLI 那条要他换掉这个网络出口的 IP（08-26 实测：等到点
-    # 换的还是同一个 IP，探一次限一次）。这两件事工具都看不见。
-    #
+    # 时间只决定何时检测。猎聘接口通过实测后才解除，浏览器仍由本人解除。
     # `t` 仍然记着（它是「撞上那一刻 + 标称时长」），但只用来算**已经封了多久**。
     # **存量记录按写它时的规矩算。** 2026-08-26 之前写下的记录没有 `since`，
     # 而它们是在「满 24 小时自动放行」的语义下写的 —— 到点那一刻它们**已经** 
@@ -498,7 +472,7 @@ def _one_lane(rec, lane: str, now: dt.datetime) -> dict:
     # 而同一天我刚用浏览器读完它 6 个职位页 —— 那条早就不成立了。
     #
     # 判据是 `since` 在不在：没有 = 老记录，照老规矩到点即释放；
-    # 有 = 新记录，只有人能放行。
+    # 有 = 新记录，不按时间放行。
     if not rec.get("since") and now >= t:
         return dict(NOT_BLOCKED)
 
@@ -582,7 +556,7 @@ def streak_note(data: dict, portal: str, lane: str, now: dt.datetime) -> str:
         else:
             tail = f"；中间放行过 {len(clears)} 次"
     return (f"。⚠️ 这条已经不是第一次了：{first:%m-%d} 起一共撞了 "
-            f"{len(hits)} 次、跨 {days} 天{tail} —— 同一个出口再试也是一样的结果")
+            f"{len(hits)} 次、跨 {days} 天{tail}")
 
 
 def block_state(data: dict, portal: str, now: dt.datetime,
@@ -830,9 +804,7 @@ def check(data: dict, portal: str, now: dt.datetime,
        冷却是「这条路现在通不通」，密度是「你按得多勤」，探测只质疑前者。
     2. **只对 CLI。** 浏览器那条封的是账号，要用户本人过验证 ——
        工具探不出来，探了也不能作数。给它开口只会让人误以为点一下就能解。
-    3. **只由人开口时用。** 这是文档侧的约束（`job-scrape.md` 体检那节），
-       但把它做成一个名字里带 probe 的显式参数，比只写一句「记得别滥用」难走偏 ——
-       正常抓取路径上没人会顺手写 `probe=True`。
+    3. 只用于主动体检和猎聘到期检测。
     """
     site = site_of(portal)
     row = data.get(site)
@@ -870,17 +842,11 @@ def check(data: dict, portal: str, now: dt.datetime,
         which = " CLI " if st["lane"] == "cli" else "浏览器"
         other = other_lane_note(data, site, st["lane"], now)
         chan = CHANNEL_NAME.get((site, st["lane"]), site)
-        # **报「已经封了多久」，不报「还剩多久」。**（2026-08-26 本人裁定：
-        # 「只有用户手动点继续 cli 后，才能继续 cli」。）
-        #
-        # 倒计时那个数以前读起来就是解法 ——「等到点就好了」。而它从来不是：
-        # CLI 那条限的是这个网络出口的 IP，到点换的还是同一个 IP，探一次限
-        # 一次；浏览器那条要他本人过完验证。**两件事都得人动手，钟表帮不上。**
         wait = f"，已经封了 {mins // 60} 小时 {mins % 60} 分"
-        wait += "。不会自动解 —— 要你确认外面那件事已经变了才继续："
-        wait += ("换掉这个网络出口的 IP" if st["lane"] == "cli"
-                 else "本人过完那个验证")
-        wait += f"，然后跑 --clear {chan}（或在总览页点那条上的「继续抓」）"
+        if chan == "liepin-search":
+            wait += RECOVERY_HINT
+        else:
+            wait += f"。不会自动解，需本人过完验证，然后跑 python tools/portal_budget.py --clear {chan}"
         # **不是第一次撞的话，把这件事说在最前面。** 见 `streak_note`：
         # 「已经封了 16 小时」和「三天撞了 3 次、每次放行后几分钟又中」
         # 会导出相反的决定，而屏幕上原来只有前者。
@@ -1136,11 +1102,7 @@ def _event_of(rec) -> tuple:
 def clear(data: dict, portal: str, now: dt.datetime) -> tuple[str, str, bool]:
     """解掉一条通道的冷却。返回 `(平台, 通道, 原来是不是真被封着)`。
 
-    **只由人触发，工具永远不自动解**（`serve.py.apply_unblock` 记着这条裁定的
-    来龙去脉）。这里只负责「解哪一条」这个判断，三个调用方共用：
-    命令行的 `--clear`、面板上的解封按钮、测试。原来三处各写一遍
-    `row["blocked_until"], row["why"], row["where"] = "", "", ""`，
-    换存储结构时就是三处各坏一次。
+    浏览器由本人解除。猎聘接口通过搜索和详情检测后也可以解除。
 
     **给渠道名就只解那一条** —— 「liepin-search 探通了」不等于
     「浏览器那个短信验证我过完了」，后者只有他本人做得到。
@@ -1391,6 +1353,14 @@ def main(argv=None) -> int:
                 return 1
 
     if getattr(a, "round", False):
+        import liepin_health
+        result = liepin_health.run(user)
+        if result:
+            print("猎聘检测：" + (result.get("message") or result["error"]), file=sys.stderr)
+            if result["ok"]:
+                # 避免刚发出的检测请求把本轮可用渠道误判成不可用。
+                time.sleep(gap_for("fetch") * (1 if result["healthy"] else SLOW_GAP_FACTOR))
+            data, now = load(user), dt.datetime.now()
         rows = round_plan(data, user, now)
         if not rows:
             print("这一轮一条通道都没有：四家你都在总览页上关掉了。"
@@ -1437,16 +1407,11 @@ def main(argv=None) -> int:
                 f"（{a.why or '撞过风控'}）"
                 f"；已经封了 {mins // 60} 小时 {mins % 60} 分")
         rest = other_lane_note(data, site, lane, now)     # 正本在上面，别再写一遍
-        # **渠道名从 `CHANNEL_NAME` 取，别写死 `liepin-search`。** 现在只有猎聘
-        # 有 CLI 那条，写死看着也对；哪天 `PRIMARY_LANE` 多一家，这句就会教用户
-        # 去探另一个平台的渠道。（`lane == "cli"` 已经蕴含「这家有 CLI 那条」——
-        # `lane_of` 只对 `CLI_CHANNELS` 或主通道是 cli 的平台名返回 "cli"，
-        # 原来那个 `two = PRIMARY_LANE.get(site) == "cli"` 恒真，是条假的第二判据。）
-        cli_name = CHANNEL_NAME.get((site, "cli"), site)
-        how = (f"。探一次看恢复没有：/job-scrape health {cli_name}，"
-               f"通了再跑 portal_budget.py --clear {cli_name}"
-               if lane == "cli" else
-               "。这条只有你本人过得了验证，办完用 --clear 解开")
+        if lane == "cli":
+            head = f"{site} 的免登录接口停了（{a.why or '撞过风控'}）"
+            how = RECOVERY_HINT
+        else:
+            how = "。这条只有你本人过得了验证，办完用 --clear 解开"
         print(f"{head}{rest}{how}")
         return 0
 
@@ -1556,7 +1521,7 @@ def main(argv=None) -> int:
     print(f"动作间隔按类型（{gaps}）· 撞了风控那条通道就停下"
           f"（同一家另一条不停，间隔 ×{SLOW_GAP_FACTOR}）")
     print("没有次数上限：能跑多少由间隔和平台说了算，撞到风控才算到额度")
-    print("停下的通道不会自己恢复 —— 处理完跑 --clear <渠道名>，或在总览页点那个按钮")
+    print("猎聘免登录接口检测正常后自动恢复。浏览器验证请本人完成后在总览页恢复")
     return 0
 
 

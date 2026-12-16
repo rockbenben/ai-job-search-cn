@@ -1632,7 +1632,10 @@ def _block_state(budget: dict, name: str) -> dict:
         if info["url"]:
             one["url"] = info["url"]
         holds.append(one)
+    import liepin_health
+    health = liepin_health.status(budget or {}, now) if name == "猎聘" else None
     return {"blocked": st["blocked"], "canScrape": can_scrape,
+            **({"liepinHealth": health} if health else {}),
             **({"pageHolds": holds} if holds else {}),
             "blockedWhy": st["why"],
             "blockedHeldHours": (max(1, round(st["held_minutes"] / 60))

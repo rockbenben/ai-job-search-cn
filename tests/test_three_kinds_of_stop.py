@@ -134,7 +134,7 @@ class AWaitIsNotANextStep(unittest.TestCase):
         pb.block(data, "liepin-search", "CLI 撞 RATE_LIMITED", NOW)
         _ok, why = pb.check(data, "liepin-search", NOW + dt.timedelta(hours=5))
         self.assertNotIn("还剩", why, "倒计时又被当成下一步了")
-        self.assertIn("--clear", why, "没给等完之后该敲的那条")
+        self.assertIn("python tools/liepin_health.py", why, "没给立即检测命令")
         self.assertIn("浏览器", why, "没说等的时候能做什么")
 
 
