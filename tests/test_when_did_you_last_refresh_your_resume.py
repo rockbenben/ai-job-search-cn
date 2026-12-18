@@ -39,6 +39,8 @@ import sys
 import tempfile
 import unittest
 
+from tests._serve_contract import route_uses_write_lock
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import doctor  # noqa: E402
@@ -206,8 +208,7 @@ class ThePanelCanRecordIt(unittest.TestCase):
         self.assertIn("/api/resume-refreshed", SRV[i:i + 300])
 
     def test_it_writes_under_the_same_lock(self):
-        i = SRV.index('path == "/api/resume-refreshed"')
-        self.assertLess(SRV.index("with _WRITE_LOCK:"), i)
+        self.assertTrue(route_uses_write_lock(SRV, "/api/resume-refreshed"))
 
     def test_the_endpoint_can_undo(self):
         i = SRV.index('path == "/api/resume-refreshed"')

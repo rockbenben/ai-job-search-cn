@@ -34,6 +34,8 @@ import sys
 import tempfile
 import unittest
 
+from tests._serve_contract import route_uses_write_lock
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
@@ -127,8 +129,7 @@ class ThePanelCanRecordIt(unittest.TestCase):
         self.assertIn("None if _v is None else bool(_v)", seg)
 
     def test_it_writes_under_the_same_lock(self):
-        i = SRV.index('path == "/api/hr-viewed"')
-        self.assertLess(SRV.index("with _WRITE_LOCK:"), i)
+        self.assertTrue(route_uses_write_lock(SRV, "/api/hr-viewed"))
 
     def test_it_needs_a_job_id(self):
         """它是针对某一次投递的观察，没有 id 就无从落。"""

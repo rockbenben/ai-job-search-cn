@@ -31,6 +31,8 @@ import sys
 import tempfile
 import unittest
 
+from tests._serve_contract import route_uses_write_lock
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import export_web_data as ex  # noqa: E402
@@ -217,8 +219,7 @@ class ThePanelShowsAndEditsThem(unittest.TestCase):
 
     def test_it_writes_under_the_same_lock(self):
         """读-改-写整份文件 —— 两个标签页同时存，后写的会盖掉先写的。"""
-        i = SERVE.index('path == "/api/hr-answer"')
-        self.assertLess(SERVE.index("with _WRITE_LOCK:"), i)
+        self.assertTrue(route_uses_write_lock(SERVE, "/api/hr-answer"))
 
 
 class TheTemplateSaysWhatMatters(unittest.TestCase):
