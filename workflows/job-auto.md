@@ -60,7 +60,7 @@ python tools/submission.py --preview --site 猎聘
 
 `.active_user` 缺失/为空 → 引导用户跑 `/job-setup`（新建首个用户）或 `/job-user`（切换），**停止**。
 `profile/candidate.md` 不存在 → 引导跑 `/job-setup`，**停止**。
-资料在、但 `rank` 档那几节还留着模板占位符 （**只看这一步要的那几节**：判据 `doctor.profile_gaps(udir, "rank")` 的 `block`，与 `/job-setup` 的四轮一一对应。别的节没填不挡这一步 —— 规则见 `AGENTS.md`「资料没填完是分档的，不是一个整体判断」） → 同样停止。
+按评分阶段检查模板占位符。`doctor.profile_gaps(udir, "rank")` 的 `block` 非空时停止，其他阶段未填不影响评分。见 `AGENTS.md`「资料没填完是分档的，不是一个整体判断」。
 
 首次进入补货时，按 `job-scrape.md`「跑过就要留痕」登记首轮。需要浏览器时，
 先按 `workflows/reference/cdp-portals.md`「执行时自动选择浏览器」选定窗口，再执行「开跑前先查登录态」，搜索和恢复沿用这一个轮次 ID。
@@ -144,45 +144,20 @@ python tools/submission.py --preview --site 猎聘
     （产出定义在那里：深评 + 开场白；定制简历不进批量——特殊情况才 /job-cv）
     分批做时，每批写完盘后先跑这两条，再选下一批：
         python tools/audit_pipeline.py --sections <本批实际改写的评估文件...>
-        ⚠️ **非零就当场补齐，补完重跑到零再往下走** —— 别刷快照、别开下一批。
-           这一批的 JD 和判断都还在手里，补一节是顺手；刷完快照它就被选走了，
-           下一轮起它是「存量」，而存量要重开一次页面才补得回来。
+        ⚠️ **非零就当场补齐，补完重跑到零再往下走**，别刷快照、别开下一批。
         python tools/check_outreach.py <本批实际改写的话术文件...>
-        ⚠️ 同上：**非零就当场改，改完重跑到零**。它印的每条都带原话和类别
-           （`「期望薪」是先谈钱`），改哪儿一目了然。
-           判据与 `/job-apply` 那一步是同一份（`_cli.greeting_hits`），
-           单岗那条路靠肉眼对（它承诺不依赖 Python），这里是批量的那张网。
+        ⚠️ **非零就当场改，改完重跑到零**。按报出的原话和类别修正，与 /job-apply 共用 _cli.greeting_hits。
         未改写对应文件时跳过该项检查。写回本批已核对的材料，并清除已解决的岗位阻塞。
         python tools/export_web_data.py   # 不刷新的话下一批会重新选中刚做完的岗
 收尾（无条件）：
-    python tools/writeback.py --apply   # 深评补账写回职位库——出完材料必跑，
-                                        # 不然面板排序读的还是粗筛旧账
-    python tools/archive.py --apply     # 出局超过两周的岗收进存档——热库不涨，
-                                        # 导出与写回永远快。判据机械（不碰待评/可投/
-                                        # 已投/有材料的），无判断输入，归机器。
-                                        # 你自己在面板上标「不投」的多留到 30 天
-                                        # （archive.DECISION_DAYS）：表过态的放回
-                                        # 概率比规则杀的高，别一起两周就埋
+    python tools/writeback.py --apply   # 深评补账写回职位库
+    python tools/archive.py --apply     # 出局超过两周归档，面板「不投」保留 30 天（archive.DECISION_DAYS）
+                                        # 不碰待评、可投、已投或有材料的岗位
     进入过出材料阶段时才执行下面两条话术整理命令。
-    python tools/outreach_header.py --apply  # 话术抬头里能算的那三样现算：渠道
-                                        # （猎头/直招）、分数与档名、内部词。
-                                        # 判不出渠道的它不猜，如实跳过并报数
-    python tools/trim_opening.py --apply # 只删独立铺垫和到岗说明。改完拿检查器
-                                        # 自己验收：必须更干净、不许更差，
-                                        # 达不到就整条跳过并报出来
-    python tools/export_web_data.py     # **先刷新，再审计。** 上面四条 --apply
-                                        # 刚改过职位库与话术，而下面那一档里
-                                        # 有一条（「可投档却没材料」）读的正是
-                                        # `users/<活动用户>/job_scraper/dashboard/data.json`。不刷新的话它
-                                        # 判的是 writeback 补账**之前**的档位：
-                                        # 刚被补账升上「值得投」的岗它看不见，
-                                        # 刚被降下去的它照旧点名。
-                                        # `AGENTS.md`「命令怎么自动衔接（谁接谁，断点在哪）」
-                                        # 把「写回后刷新面板」列为自动接缝之一，
-                                        # 收尾这一段原来是反的。
-    python tools/audit_pipeline.py --actionable   # 还补得上的那几条。不是全量
-                                        # 50 多条：那些多半是存量，印在这儿会
-                                        # 把还来得及的淹掉。判据见下面那段
+    python tools/outreach_header.py --apply  # 更新渠道、分数与档名、内部词，渠道不明跳过并报数
+    python tools/trim_opening.py --apply # 只删独立铺垫和到岗说明，检查未改善则跳过并报告
+    python tools/export_web_data.py     # **先刷新，再审计。** 「可投档却没材料」读取最新 dashboard/data.json
+    python tools/audit_pipeline.py --actionable   # 只列还补得上的问题
     ⚠️ 报出来的岗里，**本轮自己出的材料当场补完再收工**；
        存量在这一格不动（它们归出材料第 0 步那两队，判据见下面那段）
     写回升档、恢复或补写了岗位，就刷新并复核材料队列。无目标时处理新进入的 pending；
@@ -234,7 +209,7 @@ python tools/ingest.py --start-round --expected <本轮可查询的平台名...>
 **收尾时，本轮新建目录或评估抬头日期为今天的材料，按本轮处理。**
 
 - **本轮** → 按 `job-apply.md` 当场补齐，补完重跑检查。只补缺节，不重跑深评、不重写已有开场白。缺真伪信号等例外见下文。
-- **不是**（存量）→ 仅在收尾这一步仅报告不改，整批补写须用户授权。出材料第 0 步照常自动处理 `stale_materials.py` 和 `audit_pipeline --rewrite-list` 两队，不在收尾另开一批。已投、不投和已下线的岗位不重写，按 `_cli.sendable_state` 判断。
+- **不是**（存量）→ 收尾这一步仅报告不改，整批补写须用户授权。出材料第 0 步照常自动处理 `stale_materials.py` 和 `audit_pipeline --rewrite-list` 两队，不在收尾另开一批。已投、不投和已下线的岗位不重写，按 `_cli.sendable_state` 判断。
 
 **每批用 `audit_pipeline.py --sections` 核对 `job-apply.md` Step 6。** 与全量审计共用 `audit_pipeline.missing_sections`，清单以 `04-job-evaluation.md` 为准。非零时趁本批 JD 和判断仍可用，当场补齐并重查到零，再刷快照、开下一批。
 
@@ -258,15 +233,10 @@ python tools/ingest.py --start-round --expected <本轮可查询的平台名...>
 
 单岗重评用 `/job-apply <职位链接>`。用 `python tools/jd_store.py --show <职位链接>` 查看已存 JD，正文不完整时先补抓。`serve.py` 不提供模型调用，面板只展示重评命令，不执行重评。
 
-### 每批都要跑的机械步骤（别让人记）
+### 逐批检查
 
-**清单只有一份，在 `job-rank.md` 的 Step 0**（`writeback` 补账、`jd_store --merge`
-回填、`prescreen` 淘汰、`score.py` 现算那三样、`score.py --deep` 补深评的薪资维、
-`audit_pipeline --only` 验易腐证据）。auto 这边只加一条要求：
-**每批都要跑，不是整个 auto 只跑一次** —— 每批深评都会产生新的写回，
-不补账下一批排序读的就是旧账。
-
-> 每批都执行上文引用的核验步骤。出材料后另按收尾块运行 `outreach_header.py`。
+每批都要跑的机械步骤见 `job-rank.md`。按 Step 0 选批次，执行 Step 1 第 7a 项的清单，包括 `writeback` 补账、`jd_store --merge` 回填、`prescreen` 预筛、`score.py` 计分、`score.py --deep` 补深评薪资维和 `audit_pipeline --only` 验易腐证据。
+**每批都要跑，不是整个 auto 只跑一次**，否则下一批排序会读到旧数据。出材料后另按收尾块运行 `outreach_header.py`。
 
 预筛的阈值**从用户自己的资料读出来再传**，不要停下来问用户：问一遍只是把已经
 写好的答案再要一次。（`prescreen.py` 不解析散文，所以「读出来」这一步归你，不归工具。）
@@ -311,10 +281,10 @@ python tools/ingest.py --start-round --expected <本轮可查询的平台名...>
 | **评完自动出材料**（强匹配/值得投、没材料的，按分数从高到低） | 不需要用户重新挑选 |
 | `writeback --apply` 深评补账 | 机械对账，两边不一致本来就是错 |
 | `jd_store --merge --apply` 详情回填 | 只补空缺、不覆盖已有值 |
-| `prescreen` 的阈值 | 薪资底线、学历、明确排除**都写在 `candidate.md` 里**，问一遍只是把已经写好的答案再要一次 |
+| `prescreen` 的阈值 | 按逐批检查表读取用户资料 |
 | `query_yield --apply` 词表写回 | 由实际产出数据算出来的，没有可选项 |
 | `export_web_data` 刷新面板 | 不刷新等于跑了白跑 |
-| 抓多少、评几批、先评哪个 | 有明确判据（`SHORTLIST_FLOOR`、fit 排序），不是偏好 |
+| 抓多少、评几批、先评哪个 | 服从循环计划和 fit 排序 |
 | 免登录渠道的抓取 | 不碰用户账号 |
 | **用浏览器读一页**（取某个岗的 JD、确认它还在不在） | 一次单页访问，密度远低于抓取。`job-apply.md` 写着「**『JD 抓不到』不是需要用户输入的地方——是你还没用浏览器**」；取数顺位里浏览器就是第 2 层，**除了猎聘有免登录接口，其余三家本来就只有这条路** |
 | **勾着的那几家的抓取** | 勾选框就是那个点头（本节开头：「勾选框是唯一开关」），密度由 `portal_budget.py` 的额度闸门管。**已经点过的头不要再问第二遍** |
@@ -337,9 +307,7 @@ python tools/ingest.py --start-round --expected <本轮可查询的平台名...>
 
 ## 停手条件
 
-单岗或单渠道受阻时，其它可做的岗位和渠道继续运行。达到停止补货条件时，先完成手上能评的岗位，
-再按本次参数处理材料。用户喊停时按其要求结束。
-**停手不跳过出材料。** 除用户叫停、仅评分或资料不足，停止补货后仍执行材料复核与收尾。先分清工具在说哪一种「停」。等待或渠道选择错误时按 `job-scrape.md` Step 0.46 处理。
+单岗或单渠道受阻时，其它工作继续。等待或渠道选择错误按 `job-scrape.md` Step 0.46 处理。**停手不跳过出材料。** 除用户叫停、仅评分或资料不足，停止补货后仍评完能评的岗位、复核材料并收尾。
 
 | 条件 | 处理 |
 |---|---|
@@ -425,11 +393,5 @@ python tools/doctor.py
    只有独立投递分支拿到明确成功回执才写入。
 4. **预筛结案照样要报。** 被 `prescreen` 淘汰的岗在总账里单列，别混进「已评」——
    它们没看过 JD（`job-rank.md` Step 1.7（预筛淘汰））。
-5. **抓哪几家只看面板勾选**（`portals.json`，缺文件 = 全勾），没有第二个开关。
-   账号风险由 `tools/portal_budget.py` 的额度闸门管，不由「默认关掉」管——
-   **默认关掉只是把风险推给「用户记不记得加 flag」，而 flag 加了之后照样无限制。**
-   开关、渠道枚举、`--check`/`--note`/`--block` 的用法一律按 `job-scrape.md`
-   Step 0.4–0.46 执行（补货本来就是跑一轮 `/job-scrape`），不在这里另抄。
-6. **每轮补货后都要把词表写回**（`python tools/query_yield.py --apply`）。
-   自动循环会把「用同一批挖空的词反复抓」放大成十几轮无效请求；写回之后，
-   下一轮才会去跑还没跑过的词 × 平台组合。
+5. **抓哪几家只看面板勾选**（`portals.json`，缺文件 = 全勾）。渠道枚举与 `tools/portal_budget.py` 的 `--check`/`--note`/`--block` 按 `job-scrape.md` Step 0.4–0.46 执行。
+6. **每轮补货后都要把词表写回**，下一轮据此选择未跑过的词与平台组合。
