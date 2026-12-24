@@ -277,3 +277,21 @@ class SubmissionTest(unittest.TestCase):
         p.unlink()
         with self.assertRaisesRegex(SystemExit, "缺少完整且身份一致的职位正文"):
             self.reserve(0, "--account", "abc")
+
+    def test_link_gate_uses_fresh_source_even_if_dashboard_snapshot_is_stale(self):
+        self.begin()
+        job=self.jobs[0]
+        seen=self.path.parent.parent/"seen_jobs.json"
+        seen.write_text(json.dumps({"seen":{job["id"]:{"url":job["url"],"title":job["title"],"status":"ranked","link_review":{"status":"restricted"}}}}),encoding="utf8")
+        with self.assertRaisesRegex(SystemExit,"访问受限"):
+            self.reserve(0,"--account","abc")
+        seen.write_text(json.dumps({"seen":{job["id"]:{"url":job["url"],"title":"另一职位","status":"ranked"}}}),encoding="utf8")
+        with self.assertRaisesRegex(SystemExit,"身份不一致"):
+            self.reserve(0,"--account","abc")
+
+class LinkGate(unittest.TestCase):
+    def test_uncertain_or_closed_link_never_prepares_auto_submission(self):
+        for status in ("expired","restricted","unknown"):
+            self.assertTrue(sub.link_block_reason({"linkReview":{"status":status}}))
+            self.assertTrue(sub.link_block_reason({"link_review":{"status":status}}))
+        self.assertFalse(sub.link_block_reason({"linkReview":{"status":"active"}}))

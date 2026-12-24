@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import json
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -361,9 +362,17 @@ def validate(row):
     if status in ("readable", "restricted", "unknown") and kind not in ("jd_read", "restricted", "technical"):
         raise ValueError("核查状态与证据来源不符")
     result = {"url": url, "checked_at": checked.isoformat(), "status": status, "kind": kind, "proof": proof.strip()}
+    observed_title = row.get("observed_title") or row.get("title")
+    if isinstance(observed_title,str) and observed_title.strip(): result["observed_title"] = observed_title.strip()[:200]
     if row.get("jd_status") in {"full","partial","unavailable"}:
         result["jd_status"] = row["jd_status"]
     return result
+
+
+def job_title_key(value):
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    text = re.sub(r"\s*\d+(?:\.\d+)?[-–~]\d+(?:\.\d+)?\s*[k万千](?:[· ]*\d+薪)?$", "", text)
+    return "".join(c for c in text if c.isalnum())
 
 
 def apply_observations(seen, decisions, submitted_urls, observations):
@@ -386,6 +395,9 @@ def apply_observations(seen, decisions, submitted_urls, observations):
         row = by_url.get(url)
         if not row:
             continue
+        row = dict(row)
+        if row.get("observed_title") and entry.get("title") and job_title_key(row["observed_title"]) != job_title_key(entry["title"]):
+            row.update(status="unknown",kind="technical",proof="当前主职位标题与原记录不一致，可能复用职位ID：原「"+str(entry["title"])[:100]+"」，现「"+row["observed_title"][:100]+"」；禁止当同一岗位投递。")
         old = entry.get("link_review") or {}
         if old.get("checked_at"):
             try:
@@ -395,7 +407,7 @@ def apply_observations(seen, decisions, submitted_urls, observations):
                 current_time = dt.datetime.fromisoformat(row["checked_at"])
                 if prev_time > current_time:
                     continue
-                if prev_time == current_time and not (old.get("status") == "unknown" and row["status"] in {"readable","active","expired"}):
+                if prev_time == current_time and not ((old.get("status") == "unknown" and row["status"] in {"readable","active","expired"}) or (row.get("observed_title") and not old.get("observed_title"))):
                     continue
             except ValueError:
                 raise ValueError("已有链接核查记录日期无效") from None

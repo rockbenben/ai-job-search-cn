@@ -380,7 +380,7 @@ def main(argv=None) -> int:
             if status == "expired" and r["url"] not in confident: continue
             kind = {"active":"active_control","readable":"jd_read","expired":"explicit_closed",
                     "restricted":"restricted","unknown":"technical"}[status]
-            observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at))
+            observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at,observed_title=(r.get("fields") or {}).get("title")))
         changes = evidence_rules.persist_observations(user, observations, root=ROOT)
         n = sum(1 for _, status in changes if status == "expired")
         print(f"已记录 {n} 条明确关停证据；未投移出待投，已投保留历史。")

@@ -37,6 +37,14 @@ class ReviewLinks(unittest.TestCase):
         review.apply_observations(self.seen,{},[],[old])
         review.apply_observations(self.seen,{},[],[self.row])
         self.assertEqual(self.seen["a"]["status"],"expired")
+    def test_same_id_new_title_is_not_the_old_job(self):
+        self.seen["a"]["title"]="AI产品经理 60-80K"
+        self.seen["b"]["title"]="AI产品工程师"
+        active=dict(self.row,status="active",kind="active_control",proof="立即沟通",observed_title="AI产品经理")
+        review.apply_observations(self.seen,{},[],[active])
+        self.assertEqual(self.seen["a"]["link_review"]["status"],"active")
+        self.assertEqual(self.seen["b"]["link_review"]["status"],"unknown")
+        self.assertIn("复用职位ID",self.seen["b"]["link_review"]["proof"])
     def test_old_observation_does_not_override_newer(self):
         recent = dict(self.row,status="readable",kind="jd_read",proof="职位正文可读",checked_at="2026-01-02T08:00:00+08:00")
         review.apply_observations(self.seen,{},[],[recent])

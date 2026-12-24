@@ -36,12 +36,18 @@ def contact(value):
     return name
 
 
+def link_block_reason(row):
+    status=(row.get("linkReview") or row.get("link_review") or {}).get("status")
+    return {"expired":"原职位明确下线","restricted":"招聘链接访问受限，需本人确认","unknown":"招聘链接或目标身份仍未确认"}.get(status,"")
+
+
 def candidates(data, site, *, review_maybe=False, include_conflicts=False):
     prefs = {p["key"]: p["enabled"] for p in data.get("prefs", [])}
     for j in web.material_candidates(data["jobs"], prefs):
         if (j.get("channel") != site or not (web.is_strong(j.get("verdict") or "")
                     or (review_maybe and web.bare_verdict(j.get("verdict") or "") == "可以考虑")
                     or (include_conflicts and j.get("requirementConflicts") and web.is_strong(j.get("originalVerdict") or "")))
+                or (link_block_reason(j) and not include_conflicts)
                 or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked") or j.get("sourceSalaryConflict") or (j.get("requirementConflicts") and not include_conflicts)
                 or "materials" not in j.get("funnels", []) or "applied" in j["funnels"]
                 or not j.get("title") or j.get("gatesNotJudged")
@@ -67,7 +73,7 @@ def review_context(user, job, batch):
     greeting = (job.get("materials") or {}).get("greeting", "")
     if not candidate.strip() or not isinstance(greeting, str):
         raise SystemExit("AI复核缺少有效候选资料")
-    fields = {k: job.get(k) for k in ("id", "url", "title", "company", "score", "skill", "verdict", "gates", "gatesNotJudged", "askBefore", "requirementConflicts")}
+    fields = {k: job.get(k) for k in ("id", "url", "title", "company", "score", "skill", "verdict", "gates", "gatesNotJudged", "askBefore", "requirementConflicts", "linkReview")}
     snapshot = [user, batch["token"], batch["options"], fields, detail, candidate, greeting]
     digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return {"fingerprint": digest, "job_id": job["id"], "jd": description, "candidate": candidate,
@@ -128,8 +134,13 @@ def fresh_requirement_check(user, job):
             matches = [e for e in seen.values() if isinstance(e, dict)
                        and (e.get("url"), e.get("title")) == (job["url"], job["title"])]
             stored = matches[0] if len(matches) == 1 else None
-        if isinstance(stored, dict):
-            source.update(stored)
+        if not isinstance(stored, dict):
+            raise SystemExit("当前职位记录身份不一致，可能复用职位ID")
+        if stored.get("status") in ("expired","skipped"):
+            raise SystemExit("当前职位已下线或已排除")
+        if link_block_reason(stored):
+            raise SystemExit(link_block_reason(stored))
+        source.update(stored)
     checked = web.requirement_conflicts(source, detail["description"])
     if checked:
         raise SystemExit(condition_conflict_reason({"requirementConflicts": checked}))
@@ -141,6 +152,7 @@ def condition_conflict_reason(job):
 
 
 def reason(job, history, args, *, live=False):
+    if link_block_reason(job): return link_block_reason(job)
     if job.get("requirementConflicts"):
         return condition_conflict_reason(job)
     company = "" if job.get("anonymousEmployer") else norm(job.get("company"))
@@ -232,6 +244,8 @@ def run(args):
             job = next((j for j in jobs if j["id"] == args.reserve), None)
             if not job:
                 current = next((j for j in data["jobs"] if j.get("id") == args.reserve), None)
+                if current and link_block_reason(current):
+                    raise SystemExit(link_block_reason(current))
                 if current and current.get("requirementConflicts"):
                     raise SystemExit(condition_conflict_reason(current))
                 raise SystemExit("该岗位不在可投范围")
