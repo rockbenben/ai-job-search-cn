@@ -2,6 +2,7 @@
 import argparse
 from datetime import date
 import json
+import hashlib
 from pathlib import Path
 import re
 import secrets
@@ -10,9 +11,10 @@ import unicodedata
 import _cli
 import export_web_data as web
 import tracker
+import jd_store
 
 ROOT = Path(__file__).resolve().parents[1]
-OPTIONS = ("repeat_company", "repeat_contact", "allow_unknown_company", "allow_unknown_contact")
+OPTIONS = ("repeat_company", "repeat_contact", "allow_unknown_company", "allow_unknown_contact", "ai_judge", "ai_polish")
 SITES = {
     "猎聘": r"www\.liepin\.com/(?:a|job)/[0-9]+\.shtml",
     "智联招聘": r"www\.zhaopin\.com/jobdetail/[A-Za-z0-9]+\.htm",
@@ -34,10 +36,11 @@ def contact(value):
     return name
 
 
-def candidates(data, site):
+def candidates(data, site, *, review_maybe=False):
     prefs = {p["key"]: p["enabled"] for p in data.get("prefs", [])}
     for j in web.material_candidates(data["jobs"], prefs):
-        if (j.get("channel") != site or not web.is_strong(j.get("verdict") or "")
+        if (j.get("channel") != site or not (web.is_strong(j.get("verdict") or "")
+                    or (review_maybe and web.bare_verdict(j.get("verdict") or "") == "可以考虑"))
                 or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked")
                 or "materials" not in j.get("funnels", []) or "applied" in j["funnels"]
                 or not j.get("title") or j.get("gatesNotJudged")
@@ -47,6 +50,65 @@ def candidates(data, site):
         if (re.fullmatch("https://" + SITES[site], url)
                 and web.stable_id(url, j["title"]) == j["id"]):
             yield j
+
+
+def review_context(user, job, batch):
+    udir = ROOT / "users" / user
+    profile = udir / "profile" / "candidate.md"
+    detail = jd_store.read_detail(udir / "job_scraper" / "details" / f"{job['id']}.json")
+    if not jd_store.has_body(detail) or jd_store.is_partial(detail):
+        raise SystemExit("AI复核缺少完整岗位JD")
+    if (jd_store.key_for(detail.get("url"), detail.get("title")) != job["id"]
+            or not profile.is_file()):
+        raise SystemExit("AI复核缺少匹配的岗位或候选资料")
+    candidate = profile.read_text(encoding="utf-8")
+    description = detail.get("description") or ""
+    greeting = (job.get("materials") or {}).get("greeting", "")
+    if not candidate.strip() or not isinstance(greeting, str):
+        raise SystemExit("AI复核缺少有效候选资料")
+    fields = {k: job.get(k) for k in ("id", "url", "title", "company", "score", "skill", "verdict", "gates", "gatesNotJudged", "askBefore")}
+    snapshot = [user, batch["token"], batch["options"], fields, detail, candidate, greeting]
+    digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return {"fingerprint": digest, "job_id": job["id"], "jd": description, "candidate": candidate,
+            "greeting": greeting, "verdict": web.bare_verdict(job.get("verdict") or "")}
+
+
+def validated_review(user, job, batch, review_file):
+    if not review_file:
+        raise SystemExit("缺少本次AI复核结果")
+    context = review_context(user, job, batch)
+    try:
+        review = _cli.read_json(Path(review_file))
+    except (OSError, ValueError):
+        raise SystemExit("AI复核文件无效")
+    if (not isinstance(review, dict) or review.get("fingerprint") != context["fingerprint"]
+            or review.get("job_id") != job["id"]):
+        raise SystemExit("AI复核已过期或岗位不一致")
+    def evidence(field, source):
+        quotes = review.get(field)
+        if not isinstance(quotes, list) or not quotes or not all(isinstance(q, str) and q.strip() and q in source for q in quotes):
+            raise SystemExit("AI复核引用证据未通过校验")
+    if batch["options"].get("ai_judge"):
+        if (review.get("verdict") != context["verdict"] or not web.is_strong(context["verdict"])
+                or review.get("gaps") != [] or not isinstance(review.get("reason"), str)
+                or not review["reason"].strip()):
+            raise SystemExit("AI判断未达到可自动投递标准或仍有关键疑问")
+        evidence("jd_evidence", context["jd"])
+        evidence("candidate_evidence", context["candidate"])
+    if batch["options"].get("ai_polish"):
+        draft = review.get("greeting")
+        mode = review.get("polish_action")
+        if (mode not in ("keep", "light", "rewrite") or not isinstance(review.get("greeting_reason"), str)
+                or not review["greeting_reason"].strip()
+                or (mode == "keep") != (draft == context["greeting"])):
+            raise SystemExit("AI润色方式和草稿不一致")
+        if (not isinstance(draft, str) or not draft.strip() or len(draft) > 200
+                or _cli.greeting_problems(draft)):
+            raise SystemExit("AI润色招呼未通过规则校验")
+        evidence("greeting_evidence", context["candidate"])
+        evidence("greeting_jd_evidence", context["jd"])
+    return {k: v for k, v in review.items() if k in {"fingerprint", "job_id", "verdict", "reason", "gaps",
+            "jd_evidence", "candidate_evidence", "greeting", "greeting_evidence", "greeting_jd_evidence", "polish_action", "greeting_reason"}}
 
 
 def reason(job, history, args, *, live=False):
@@ -84,16 +146,16 @@ def run(args):
         def save():
             _cli.atomic_write(log, json.dumps(state, ensure_ascii=False))
 
-        if args.reserve:
+        if args.reserve or args.review_context:
             batch = state.get("batch")
-            if not batch or args.batch != batch["token"] or args.reserve not in batch["ids"]:
+            if not batch or args.batch != batch["token"] or (args.reserve or args.review_context) not in batch["ids"]:
                 raise SystemExit("不在本次授权范围")
             if batch["remaining"] <= 0:
                 raise SystemExit("已达到本次投递上限")
             if any(a.get("batch") == args.batch and not a.get("sent") for a in attempts.values()):
                 raise SystemExit("上一条投递结果待核实")
             args.site = batch["site"]
-            vars(args).update(batch["options"])
+            vars(args).update({key: batch["options"].get(key, False) for key in OPTIONS})
 
         if args.sent or args.unsent:
             token = args.sent or args.unsent
@@ -128,7 +190,12 @@ def run(args):
         if not {"date", "source", "company", "role", "status", "notes"} <= set(cols):
             raise SystemExit("投递记录缺少必要列")
         history = rows + list(attempts.values())
-        jobs = sorted(candidates(data, args.site), key=lambda j: -(j.get("queuedDays") or 0))
+        jobs = sorted(candidates(data, args.site, review_maybe=args.ai_judge and not args.reserve), key=lambda j: -(j.get("queuedDays") or 0))
+        if args.review_context:
+            job = next((j for j in jobs if j["id"] == args.review_context), None)
+            if not job or not (args.ai_judge or args.ai_polish):
+                raise SystemExit("该岗位不在本次AI复核范围")
+            return review_context(user, job, batch)
         if args.reserve:
             job = next((j for j in jobs if j["id"] == args.reserve), None)
             if not job:
@@ -141,13 +208,15 @@ def run(args):
             why = reason({**job, **entry}, history, args, live=True)
             if why:
                 raise SystemExit(why)
+            if args.ai_judge or args.ai_polish:
+                entry["ai_review"] = validated_review(user, job, batch, args.review_file)
             token = secrets.token_hex(12)
             entry["batch"] = args.batch
             batch["remaining"] -= 1
             batch["ids"].remove(args.reserve)
             attempts[token] = entry
             save()
-            return {"凭据": token, "职位": entry["url"]}
+            return {"凭据": token, "职位": entry["url"], **({"招呼草稿": entry["ai_review"]["greeting"]} if args.ai_polish else {})}
 
         result = {"用户": user, "历史记录缺完整姓名": sum(not contact(r.get("contact_person")) for r in rows),
                   "待核实": {k: v["url"] for k, v in attempts.items() if not v.get("sent")},
@@ -172,25 +241,34 @@ def run(args):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    action = parser.add_mutually_exclusive_group(required=True)
+    action = parser.add_mutually_exclusive_group()
     action.add_argument("--preview", action="store_true")
     action.add_argument("--begin", action="store_true")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--batch")
     action.add_argument("--reserve")
+    action.add_argument("--review-context", help="读取该批次指定岗位的本地AI复核快照")
+    parser.add_argument("--review-file", help="本次AI复核结果的本地JSON，预留时校验")
     action.add_argument("--sent")
     action.add_argument("--unsent")
     parser.add_argument("--site", choices=SITES)
-    parser.add_argument("--user")
+    parser.add_argument("--user", help="本次预览确认的活动用户，避免跨用户误投")
     parser.add_argument("--name", default="")
     parser.add_argument("--account", default="")
     for flag in OPTIONS:
-        parser.add_argument("--" + flag.replace("_", "-"), action="store_true")
+        help_text = {"ai_judge": "本次使用AI重新判断岗位匹配度", "ai_polish": "本次使用AI轻润色或重写招呼草稿"}.get(flag)
+        parser.add_argument("--" + flag.replace("_", "-"), action="store_true", help=help_text)
     args = parser.parse_args(argv)
+    if not (args.preview or args.begin or args.reserve or args.review_context or args.sent or args.unsent):
+        if args.user:
+            _cli.pick_user(args.user, root=ROOT)
+        parser.error("请选择 --preview、--begin、--reserve、--review-context、--sent 或 --unsent")
     if args.begin and (not args.limit or args.limit < 1):
         parser.error("请指定正整数 --limit")
-    if args.reserve and not args.batch:
+    if (args.reserve or args.review_context) and not args.batch:
         parser.error("请指定本次 --batch")
+    if args.review_file and not args.reserve:
+        parser.error("--review-file 只能用于预留")
     if (args.preview or args.begin) and not args.site:
         parser.error("请指定 --site")
     if not args.preview and not args.user:

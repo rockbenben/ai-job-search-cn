@@ -139,3 +139,79 @@ class SubmissionTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "投递记录已创建"):
             self.call("--sent", token)
         self.assertIn(token, self.call("--preview", "--site", "猎聘")["待核实"])
+
+    def setup_ai(self, i=0):
+        self.root = sub.ROOT / "users/test"
+        p = self.root / "profile/candidate.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("做过产品原型与用户访谈", encoding="utf8")
+        j = self.jobs[i]
+        p = self.root / "job_scraper/details" / (j["id"] + ".json")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"url": j["url"], "title": j["title"], "description": "负责产品原型及需求分析，组织用户访谈并评估验证方案。制定产品规划、整理用户反馈，分析业务场景，负责原型方案设计及产品迭代，依据实际使用反馈持续改进产品体验，和相关同事一起确认方案、版本及交付范围。"}), encoding="utf8")
+        j["materials"] = {"greeting": "您好，我有产品经验。"}
+        self.save()
+
+    def make_review(self, i=0, **overrides):
+        ctx = self.call("--review-context", self.jobs[i]["id"], "--batch", self.batch)
+        review = dict(fingerprint=ctx["fingerprint"], job_id=ctx["job_id"], verdict=ctx["verdict"],
+                      gaps=[], reason="核心职责与产品原型经验一致", jd_evidence=["负责产品原型"],
+                      candidate_evidence=["做过产品原型"], greeting="您好，我做过产品原型及用户访谈，希望聊聊岗位的需求分析和验证工作。",
+                      greeting_evidence=["做过产品原型"], greeting_jd_evidence=["需求分析"],
+                      polish_action="rewrite", greeting_reason="增加与岗位对应的真实用户访谈经历")
+        review.update(overrides)
+        p = self.root / "review.json"
+        p.write_text(json.dumps(review, ensure_ascii=False), encoding="utf8")
+        return str(p)
+
+    def test_ai_judgement_requires_formal_promotion_and_bound_evidence(self):
+        self.setup_ai()
+        self.jobs[0]["verdict"] = "可以考虑"
+        self.save()
+        self.begin("--ai-judge")
+        review = self.make_review(verdict="值得投")
+        with self.assertRaisesRegex(SystemExit, "可投范围"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        self.jobs[0]["verdict"] = "值得投"
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "过期"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review(jd_evidence=["不存在的要求"])
+        with self.assertRaisesRegex(SystemExit, "引用证据"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review(gaps=["职责不明确"])
+        with self.assertRaisesRegex(SystemExit, "关键疑问"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review()
+        self.reserve(0, "--account", "abc", "--review-file", review)
+
+    def test_ai_polish_independent_and_joint_fail_closed(self):
+        self.setup_ai()
+        self.begin("--ai-polish")
+        with self.assertRaisesRegex(SystemExit, "缺少本次"):
+            self.reserve(0, "--account", "abc")
+        review = self.make_review(greeting="x" * 201)
+        with self.assertRaisesRegex(SystemExit, "润色招呼"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review(polish_action="keep")
+        with self.assertRaisesRegex(SystemExit, "润色方式"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review(verdict="不建议", polish_action="light")
+        result = self.call("--reserve", self.jobs[0]["id"], "--batch", self.batch, "--account", "abc", "--review-file", review)
+        self.assertIn("招呼草稿", result)
+        self.call("--unsent", result["凭据"])
+        self.begin("--ai-judge", "--ai-polish")
+        review = self.make_review()
+        self.jobs[0]["materials"]["greeting"] = "另一个招呼草稿"
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "过期"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        review = self.make_review()
+        self.jobs[0]["gates"] = [{"state": "fail"}]
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "可投范围"):
+            self.reserve(0, "--account", "abc", "--review-file", review)
+        self.jobs[0]["gates"] = []
+        self.save()
+        review = self.make_review()
+        self.reserve(0, "--account", "abc", "--review-file", review)

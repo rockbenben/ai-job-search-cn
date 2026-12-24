@@ -632,6 +632,7 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/serve.py
   python tools/setup_user.py
   python tools/stale_materials.py
+  python tools/submission.py
   python tools/template_registry.py
   python tools/template_usage.py
   python tools/trim_opening.py
