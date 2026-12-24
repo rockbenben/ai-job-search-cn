@@ -229,3 +229,23 @@ class ASkippedDirIsNeverReportedAsAgreement(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HistoricalRoleFitDoesNotBlockWriteback(_Repo):
+    def test_only_current_roles_use_the_new_professional_cap(self):
+        self._dir("甲公司_产品经理", EVAL_OK.replace("专业能力 70", "专业能力 35"))
+        self.assertEqual(self._run()[0], 1)
+        store = json.loads(self.sj.read_text(encoding="utf8"))
+        entry = next(iter(store["seen"].values()))
+        entry["status"] = "skipped"
+        self._save(store)
+        before = self.sj.read_bytes()
+        self.assertEqual(self._run()[0], 0)
+        self.assertEqual(self.sj.read_bytes(), before)
+
+    def test_dashboard_overlay_is_also_protected(self):
+        self._dir("甲公司_产品经理", EVAL_OK.replace("专业能力 70", "专业能力 35"))
+        self.assertEqual(self._run()[0], 1)
+        wb._cli.set_user_decision(self.sj, "https://x/1#产品经理", "skipped")
+        self.assertEqual(wb._cli.sendable_state("测试", json.loads(self.sj.read_text(encoding="utf8"))["seen"])("https://x/1"), "你标了不投")
+        self.assertEqual(self._run()[0], 0)

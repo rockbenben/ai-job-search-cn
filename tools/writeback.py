@@ -119,11 +119,9 @@ def _gate_name_of(verdict: str) -> str:
     return (m.group(1).strip() if m else "")
 
 
-def cap_for(skill: int) -> str:
-    for band, floor in CAP_BANDS:
-        if skill >= floor:
-            return band
-    return "不建议"
+def cap_for(skill: int, *, professional: int | None = None) -> str:
+    from scoring import ceiling_of
+    return ceiling_of(min(skill, professional) if professional is not None else skill)
 
 
 def band_rank(v: str) -> int:
@@ -366,6 +364,7 @@ def main(argv=None) -> int:
     #: 那句「评估文件自身把结论写高了」，于是另一种被指去了完全不对的方向。
     #: 实测 2026-10-15：活动用户 3 条拒收全是前者，而用户读到的是后者的指导。
     refused_ambiguous, refused_cap, refused_years = [], [], []
+    sendable = _cli.sendable_state(user, seen)
     if apps.is_dir():
         for d in sorted(x for x in apps.iterdir() if x.is_dir()):
             got, why = read_dir(d)
@@ -393,10 +392,20 @@ def main(argv=None) -> int:
                 continue
             skill = dims.get("技能与经验")
             # 文件自身违反天花板 → 拒收。把违规值写进库等于把病搬家。
-            if isinstance(skill, int) and band_rank(verdict) < band_rank(cap_for(skill)):
+            # New action ceilings are prospective: archived decisions should not block
+            # the current workflow, nor be silently reclassified by a rule change.
+            current = sendable(e.get("url")) == "还能发"
+            professional = int(pair.group(1)) if pair and current else None
+            ceiling = cap_for(skill, professional=professional) if isinstance(skill, int) else None
+            from scoring import review_ceiling_of
+            reviewed = review_ceiling_of(e.get("rank_breakdown") or {}) if current else None
+            if reviewed and (ceiling is None or band_rank(reviewed) > band_rank(ceiling)):
+                ceiling = reviewed
+            if ceiling is not None and band_rank(verdict) < band_rank(ceiling):
                 refused_cap.append(
-                    f"{d.name}：文件写「{verdict}」，但技能 {skill} 这一档最高只到"
-                    f"「{cap_for(skill)}」——先改评估文件，再跑本工具")
+                    f"{d.name}：文件写「{verdict}」，但技能 {skill}、专业能力 "
+                    f"{professional if professional is not None else '未知'} 最高只到"
+                    f"「{ceiling}」——先改评估文件，再跑本工具")
                 continue
             # **年限门把「领域」当成年数判了 → 同样拒收。**
             # `04-job-evaluation.md`「年限门：那个数带不带领域限定」：引文是

@@ -176,14 +176,39 @@ def ceiling_of(skill: float) -> str:
     return "不建议"
 
 
-def verdict_of(score: float, skill: float) -> str:
-    """判词取「分数档」与「技能天花板」里**低**的那个。
+def professional_of(breakdown: dict) -> int | None:
+    """读取专业能力分；旧拆解与结构化分冲突时不推定哪份正确。"""
+    from gap_split import read_pair
+    pair = read_pair({"rank_breakdown": breakdown})
+    direct = breakdown.get("专业能力")
+    valid = lambda n: type(n) is int and 0 <= n <= 100
+    if valid(direct):
+        return direct if not pair or pair[0] == direct else None
+    return pair[0] if pair and valid(pair[0]) else None
+
+
+def review_ceiling_of(breakdown: dict) -> str | None:
+    """经证据复评的独立行动上限；没有理由或非法档次不认可。"""
+    cap = breakdown.get("复核行动上限")
+    why = breakdown.get("复核依据")
+    return cap if cap in ("不建议", "可以考虑") and isinstance(why, str) and why.strip() else None
+
+
+def verdict_of(score: float, skill: float, *, professional: int | None = None, review_ceiling: str | None = None) -> str:
+    """判词取「分数档」「技能天花板」「专业能力天花板」中最低的那个。
 
     天花板那条是补「传导」用的：总分里薪资占 25%，钱给够就能把技能 28 的岗
     抬到 60 分。04 举过三个实测例子，其中「技能 28 · 总分 60 · 值得投」那个
     的原话是**「值得投三个字会让人真的去投、去定制材料、去准备面试」**。
     """
-    return min(band_of(score), ceiling_of(skill), key=VERDICT_ORDER.index)
+    # 业务域对口并不意味着能承担这个岗位的主要职责。保留透明的
+    # 综合分和技能合成分；行动建议不可跨过有证据的专业能力档。
+    # 未记录/冲突的旧资料不把未知当零。
+    available = (skill, professional) if professional is not None else (skill,)
+    bands = [band_of(score), ceiling_of(min(available))]
+    if review_ceiling in ("不建议", "可以考虑"):
+        bands.append(review_ceiling)
+    return min(bands, key=VERDICT_ORDER.index)
 
 
 ADJUST_SUFFIX = ("减分", "加分")
@@ -272,7 +297,9 @@ def calculated_score(entry: dict, breakdown: dict, floor, expect, *, coarse: boo
         for key in ("强度与公司性质", "发展与风险"):
             dims[key] = snap_coarse(dims[key])
     score = composite(dims, adjust_of(breakdown), weights=weights)
-    return dims, score, verdict_of(score, dims["技能与经验"])
+    return dims, score, verdict_of(score, dims["技能与经验"],
+                                   professional=professional_of(breakdown),
+                                   review_ceiling=review_ceiling_of(breakdown))
 
 
 #: 依据里那句「……这一维给 NN」。数改了句子不改，两边就自相矛盾

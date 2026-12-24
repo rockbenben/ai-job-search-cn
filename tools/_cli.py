@@ -2610,8 +2610,9 @@ def sendable_state(user: str, seen: dict):
     ⚠️ **对不上职位库的不算「还能发」。** 不知道就说不知道，别乐观地算进去。
     """
     _SENDABLE_CALLS[0] += 1
-    by_url = {norm_url(e.get("url") or ""): e
-              for e in seen.values() if isinstance(e, dict) and e.get("url")}
+    by_url = {norm_url(e.get("url") or ""): (k, e)
+              for k, e in seen.items() if isinstance(e, dict) and e.get("url")}
+    overlay = load_user_state(ROOT / "users" / user / "job_scraper" / "seen_jobs.json")
     by_url_raw = {e.get("url"): e for e in seen.values()
                   if isinstance(e, dict) and e.get("url")}
     applied = set()
@@ -2626,12 +2627,13 @@ def sendable_state(user: str, seen: dict):
     applied = {u for u in applied if u in by_url_raw}
 
     def state(url: str) -> str:
-        e = by_url.get(norm_url(url or "")) if url else None
-        if e is None:
+        match = by_url.get(norm_url(url or "")) if url else None
+        if match is None:
             return "对不上职位库"
+        k, e = match
         if e.get("url") in applied:
             return "已经投出去了"
-        st = str(e.get("status") or "")
+        st = decided_status(e, overlay.get(k))
         if st == "expired":
             return "岗位已下线"
         if st == "skipped":

@@ -5281,8 +5281,9 @@ def check_verdict_matches_its_score(seen, details) -> list:
         if score is None or skill is None or core not in _VERDICT_ORDER:
             continue
         try:
-            allowed = min(_band_of(float(score)), _ceiling_of(float(skill)),
-                          key=_VERDICT_ORDER.index)
+            professional = _sc.professional_of(e.get("rank_breakdown") or {})
+            allowed = _sc.verdict_of(float(score), float(skill), professional=professional,
+                                     review_ceiling=_sc.review_ceiling_of(e.get("rank_breakdown") or {}))
         except (TypeError, ValueError):
             continue
         if _VERDICT_ORDER.index(core) > _VERDICT_ORDER.index(allowed):
@@ -5295,7 +5296,7 @@ def check_verdict_matches_its_score(seen, details) -> list:
     more = f"，另有 {len(bad) - 3} 个" if len(bad) > 3 else ""
     return [("warn", "结论比分数和天花板允许的还高",
              f"{len(bad)} 个岗的判词超卖了：{rows}{more}。判词取「分数档」与"
-             f"「技能与经验的天花板」里较低的那个（04 的两张表）。"
+             f"「技能与经验、专业能力的天花板」里最低的那个（04 的两张表）。"
              f"最常见的成因不是判错，是改了一处忘了另一处 —— 某一维事后校准过，"
              f"分数跟着变了，而结论那一行留在原处。"
              f"核它：/job-apply <职位链接>（重跑一遍深评，两个数一起出）")]

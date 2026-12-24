@@ -148,6 +148,7 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
     import build_dashboard as bd
     _apps = ROOT / "users" / user / "documents" / "applications"
     applications = bd.find_applications(_apps)
+    sendable = _cli.sendable_state(user, seen)
     out, skip = [], {"深评": 0, "粗筛": 0, "有深评文件": 0, "无分数/已出局": 0,
                      "要判断的三维不全": 0, "薪资信息缺失": 0,
                      "评估文件和库对不上": 0, "深评但没找到评估文件": 0}
@@ -167,7 +168,7 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
         if not deep and doc and doc.is_file():
             skip["有深评文件"] += 1
             continue
-        if scoring.is_scoreless(v):
+        if scoring.is_scoreless(v) or sendable(v.get("url")) != "还能发":
             skip["无分数/已出局"] += 1
             continue
         # **薪资那一维允许缺席** —— 它正是这个工具要算的东西。
