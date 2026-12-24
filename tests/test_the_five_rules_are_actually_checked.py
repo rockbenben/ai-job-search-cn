@@ -39,26 +39,26 @@ FIVE = ("开场铺垫", "钱", "到岗时间", "看不见的短处", "给短处�
 
 class TheTableStillHasFiveRows(unittest.TestCase):
     def test_each_row_is_still_there(self):
-        seg = TPL[TPL.index("### 铁律：这 200 字里不许出现的五类"):][:2600]
-        for w in FIVE:
-            with self.subTest(rule=w):
-                self.assertIn(w, seg, f"「{w}」那一行不见了")
+        import re
+        tables = re.findall(r"(?m)(?:^\|[^\n]+\|\n)+", TPL)
+        table, = [s for s in tables if "开场铺垫" in s and "到岗时间" in s]
+        labels = [row.split("|")[1].strip(" *") for row in table.splitlines()[2:]]
+        self.assertCountEqual(labels, FIVE)
 
     def test_they_only_bind_channel_one(self):
-        """邮件、网申自评、求职信里谈条件讲缺口是正常的。
-        这句要留着——没有它，检查范围会被扩到全部渠道，然后满屏假阳性。"""
-        self.assertIn("五条只管渠道 1", TPL)
+        from tests._rule_sections import section
+        rule = section(TPL, "开场铺垫", "看不见的短处", "渠道 2", depth=3)
+        self.assertRegex(rule, r"(?:只|仅).{0,5}渠道\s*1")
+        self.assertRegex(rule, r"邮件.{0,15}网申.{0,15}求职信.{0,8}(?:不受|不适用|除外)")
 
 
 class TheSelfCheckAsksForThem(unittest.TestCase):
-    """写的时候那一道。"""
-
     def _seg(self):
-        i = TPL.index("## 自检（不属于要发出去的内容")
-        return TPL[i:i + 1200]
+        from tests._rule_sections import outreach_check
+        return outreach_check(TPL)
 
     def test_the_line_exists(self):
-        self.assertIn("五类禁语逐条查过", self._seg(), "自检块里没这一行")
+        self.assertRegex(self._seg(), r"开场白.{0,10}禁语.{0,8}(?:逐条|逐项|逐类)")
 
     def test_it_names_all_five(self):
         seg = self._seg()
@@ -77,7 +77,9 @@ class TheSelfCheckAsksForThem(unittest.TestCase):
 
     def test_the_evidence_for_this_line_is_written_down(self):
         """五类禁语自检需有明确的执行机制说明，确保规则可执行。"""
-        seg = TPL[TPL.index("字数必须实际统计后填写"):][:1800]
+        seg = TPL.split(self._seg(), 1)[1]
+        self.assertRegex(seg, r"字数.{0,12}(?:统计|实测|计数)")
+        self.assertRegex(seg, r"(?:不|禁止).{0,3}估算")
         self.assertRegex(seg, r"自检|五类禁语", "没写自检机制")
 
 

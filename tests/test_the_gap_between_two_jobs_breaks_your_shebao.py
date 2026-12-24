@@ -72,7 +72,7 @@ class ItGradesTheCostInsteadOfShouting(unittest.TestCase):
 
     def test_the_heaviest_case_is_named(self):
         s = self._seg()
-        self.assertRegex(s, r"户口不在工作城市")
+        self.assertRegex(s, r"户口.{0,6}(?:不在|异于|不同于).{0,6}工作城市")
         self.assertRegex(s, r"连续缴纳满 N 年")
 
     def test_the_medical_case_is_separate(self):
@@ -86,7 +86,7 @@ class ItGradesTheCostInsteadOfShouting(unittest.TestCase):
 
     def test_it_reads_the_profile_value(self):
         """清单里别的条目也这么做 —— 把资料里那格念出来，不让他再去翻。"""
-        self.assertIn("{{`profile` 个人信息的「户口所在地」取值}}", OFFER)
+        self.assertRegex(gap(), r"\{\{[^}]*profile[^}]*户口所在地[^}]*\}\}")
 
     def test_the_profile_field_it_reads_actually_exists(self):
         """字段名对不上，这一条就是写给空气看的。"""
@@ -118,7 +118,8 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 
     def test_it_follows_the_sibling_pattern(self):
         """同一份文件里中留服那条是同一个形状 —— 两条要一致，不要各写各的。"""
-        self.assertIn("以中留服官网当期公告为准，别照抄任何转述", OFFER)
+        from tests._rule_sections import credential_source
+        credential_source(OFFER)
 
 
 class ItGivesHimSomethingToDo(unittest.TestCase):
@@ -129,23 +130,23 @@ class ItGivesHimSomethingToDo(unittest.TestCase):
         """「有风险」不是行动。而且这两件必须在谈入职日期时一起谈。"""
         s = self._seg()
         self.assertRegex(s, r"把入职日谈在\*\*离职当月内\*\*")
-        self.assertRegex(s, r"入职当月能不能缴当月社保？")
+        self.assertRegex(s, r"入职当月.{0,10}缴.{0,6}当月社保[？?]")
 
     def test_the_moves_are_tied_to_the_same_conversation(self):
         """谈完入职日期再想起来，就已经晚了。"""
-        self.assertRegex(self._seg(), r"都要在谈入职日期的时候一起谈")
+        self.assertRegex(self._seg(), r"谈入职日期.{0,12}(?:一起|同时|一并)谈")
 
     def test_it_forbids_the_shortcut_everyone_finds(self):
         """挂靠代缴是网上最容易搜到的答案，也是会反噬的那个。"""
         s = self._seg()
-        self.assertRegex(s, r"不要建议找第三方机构挂靠代缴")
+        self.assertRegex(s, r"(?:不要|禁止|不得).{0,10}第三方.{0,6}挂靠代缴")
         self.assertRegex(s, r"虚构劳动关系")
 
     def test_it_says_why_the_shortcut_backfires(self):
         """只说「不要」，他会照做别人说的。要说清代价。"""
         s = self._seg()
-        self.assertRegex(s, r"影响购房资格与落户")
-        self.assertRegex(s, r"牵连新东家的用工合规")
+        self.assertRegex(s, r"影响.{0,6}购房资格.{0,6}落户")
+        self.assertRegex(s, r"(?:牵连|影响|危及).{0,12}用工合规")
 
 
 class TheNeighboursSurvive(unittest.TestCase):

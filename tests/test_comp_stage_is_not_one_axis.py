@@ -50,14 +50,22 @@ def flat(s: str) -> str:
 
 
 def nature_table() -> str:
-    i = EVAL.index("**公司性质**（对国内求职者的实际含义差别极大）")
-    return EVAL[i:EVAL.index("#### 雇主匿名", i)]
+    from tests._rule_sections import raw_section
+    return raw_section(EVAL, "compStage", "所有权性质", "上市板块", "融资阶段")
+
+
+def nature_row(key):
+    rows = [line.strip("|").split("|") for line in nature_table().splitlines()
+            if line.startswith("|") and "compStage" in line]
+    row, = [cells for cells in rows if key in cells[0]]
+    return [s.strip().replace("**", "") for s in row]
 
 
 class TheFieldIsDescribedForWhatItIs(unittest.TestCase):
     def test_it_warns_that_the_name_lies(self):
         seg = flat(nature_table())
-        self.assertRegex(seg, r"它不是「融资阶段」，它混了三条轴")
+        self.assertRegex(seg, r"compStage.{0,24}不.{0,8}融资阶段")
+        self.assertRegex(seg, r"三条轴|三个维度|三类|三种")
 
     def test_all_three_axes_are_named(self):
         seg = flat(nature_table())
@@ -67,13 +75,9 @@ class TheFieldIsDescribedForWhatItIs(unittest.TestCase):
 
     def test_it_says_to_read_the_value_literally(self):
         """「假设它是个轮次」正是这次要治的那个动作。"""
-        self.assertRegex(flat(nature_table()),
-                         r"\*\*照字面读那个值，别假设它是一个轮次。\*\*")
-
-    def test_it_carries_the_measurement(self):
-        seg = flat(nature_table())
-        self.assertIn("照字面读那个值", seg)
-        self.assertIn("所有权性质", seg)
+        rule = flat(nature_table())
+        self.assertRegex(rule, r"字面|实际取值|字段原值")
+        self.assertRegex(rule, r"(?:别|不|禁止).{0,10}轮次")
 
 
 class EveryRealValueHasARow(unittest.TestCase):
@@ -91,56 +95,38 @@ class EveryRealValueHasARow(unittest.TestCase):
 
     def test_the_field_comes_first_and_the_name_is_the_fallback(self):
         """字段有值就用字段；空了才去看公司名 —— 顺序反了就是猜。"""
-        seg = self._rows()
-        self.assertRegex(seg, r"字段为空时看公司名/行业")
-        self.assertRegex(seg, r"字段为空时看行业与公司名")
-
-    def test_unlisted_private_has_its_own_row(self):
-        seg = self._rows()
-        self.assertIn("| 未上市民营 |", nature_table())
-        self.assertIn("「民营」「股份制企业」", seg)
-
-    def test_self_funded_has_its_own_row(self):
-        seg = self._rows()
-        self.assertIn("| 自负盈亏 |", nature_table())
-        self.assertIn("「不需要融资」", seg)
-
-    def test_neither_is_called_missing_information(self):
-        """这是整条改动的要点：它们有信息，只是不在融资那条轴上。"""
-        seg = self._rows()
-        self.assertRegex(seg, r"\*\*不是信息缺失\*\* —— 它说的是所有权")
-        self.assertRegex(seg, r"\*\*也不是信息缺失。\*\*")
-
-    def test_self_funded_says_which_risk_it_removes(self):
-        """只说「不是缺失」不够 —— 要说它到底排掉了什么。"""
-        seg = self._rows()
-        self.assertRegex(seg, r"它排掉的是\*\*现金流断档\*\*这一种风险")
-        self.assertRegex(seg, r"别把它和「融资未公开」并成一档")
-
-    def test_self_funded_does_not_become_a_free_bonus(self):
-        """反过来也不许当成好消息 —— 不烧钱也可能是不长。"""
-        self.assertRegex(self._rows(), r"\*\*不说明成长性\*\*")
-
-    def test_the_listed_row_says_the_board_matters(self):
-        seg = self._rows()
-        self.assertRegex(seg, r"\*\*板块本身是信息\*\*")
-
-    def test_the_genuinely_missing_row_narrowed(self):
-        """兜底那一行还在，但只兜真的空的 —— 别把有值的又扫回去。"""
-        seg = self._rows()
-        self.assertRegex(seg, r"\| 融资未公开 / 其他 / 空 \|")
-        self.assertRegex(seg, r"\*\*信息缺失，不要当成中性\*\*")
-
-    def test_the_funding_row_survives(self):
-        seg = self._rows()
-        self.assertRegex(seg, r"轮次越早风险越高")
+        for key in ("外企", "国企"):
+            with self.subTest(key=key):
+                _, source, _ = nature_row(key)
+                self.assertRegex(source, r"compStage.+(?:为空|缺失|无值)")
+                fallback = re.split(r"为空|缺失|无值", source)[-1]
+                self.assertIn("公司名", fallback)
+                self.assertIn("行业", fallback)
 
     def test_ownership_and_funding_are_different_rows(self):
-        rows = nature_table().splitlines()
-        for value, meaning in (("民营", "未上市民营"), ("不需要融资", "自负盈亏")):
-            row, = [r for r in rows if f"「{value}」" in r]
-            self.assertIn(meaning, row)
-            self.assertNotIn("稳定性好", row)
+        for key, values in (("未上市民营", ("民营", "股份制企业")), ("自负盈亏", ("不需要融资",))):
+            _, source, risk = nature_row(key)
+            for value in values:
+                self.assertIn(value, source)
+            self.assertRegex(risk, r"不.{0,5}信息缺失|非缺失")
+            self.assertNotIn("稳定性好", risk)
+        self.assertIn("所有权", nature_row("未上市民营")[2])
+
+    def test_self_funding_only_changes_cashflow_risk(self):
+        risk = nature_row("自负盈亏")[2]
+        self.assertRegex(risk, r"(?:排掉|排除|降低).{0,8}现金流断档")
+        self.assertRegex(risk, r"(?:别|不).{0,12}融资未公开.{0,8}(?:并|归)")
+        self.assertRegex(risk, r"不.{0,6}成长性")
+
+    def test_listed_missing_and_early_funding_have_distinct_evidence(self):
+        listed = nature_row("已上市民企")[2]
+        self.assertRegex(listed, r"板块.{0,12}(?:信息|依据|差异)")
+        key, source, risk = nature_row("融资未公开")
+        for item in ("其他", "空"):
+            self.assertIn(item, key)
+        self.assertIn("null", source)
+        self.assertRegex(risk, r"信息缺失.{0,12}不.{0,6}中性")
+        self.assertRegex(nature_row("融资期创业公司")[2], r"轮次.{0,6}早.{0,6}风险.{0,4}高")
 
 
 class TheDisplayLayerDoesNotCallItAFundingRound(unittest.TestCase):

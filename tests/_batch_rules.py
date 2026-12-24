@@ -54,6 +54,20 @@ def breakdown_example(text):
     return json.loads(block)["rank_breakdown"]
 
 
+def queue_note(block, command):
+    commands = re.split(r"(?m)^[ \t]*python tools/", block)
+    note, = [s for s in commands[1:] if re.match(re.escape(command) + r"(?=\s|$)", s)]
+    return re.sub(r"\s+", " ", note[len(command):].replace("*", "").replace("`", "")).strip()
+
+
+def reread_stamp(text):
+    pattern = r"重跑日期[：:]\s*YYYY-MM-DD"
+    stamps = re.findall(pattern, text)
+    if not stamps:
+        raise AssertionError("Missing machine-readable rerun date")
+    return stamps[0].replace("YYYY-MM-DD", "2030-01-01")
+
+
 def checklist(text):
     blocks = re.findall(r"(?ms)^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", text)
     block, = [b for b in blocks if "audit_pipeline.py --only" in b and "score.py" in b]

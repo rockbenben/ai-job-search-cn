@@ -47,11 +47,8 @@ OUTCOME = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
 
 
 def _table() -> str:
-    # 表头 2026-08-25 从「| 平台 |」改成「| 你手上有什么 |」—— 分的本来就不是
-    # 平台，是**你现在够得着他的那条路**（见本文件抬头）。
-    i = OUTCOME.index("| 你手上有什么 | 形态 | 长度 |")
-    m = re.search(r"^\d+\. ", OUTCOME[i:], re.M)
-    return OUTCOME[i:i + (m.start() if m else 2500)]
+    from tests._rule_sections import followup_table
+    return followup_table(OUTCOME)
 
 
 class TheAgencyRowComesFirst(unittest.TestCase):
@@ -63,13 +60,7 @@ class TheAgencyRowComesFirst(unittest.TestCase):
         self.assertIn("猎头", rows[2], "猎头那一档该是两行（有联系方式 / 只有会话）")
 
     def test_it_says_it_wins(self):
-        """并列的一行和「先看是不是猎头」是两回事。
-
-        措辞 2026-08-25 从「先按这一行」换成了「先看是不是猎头」——
-        猎头拆成两行之后，「这一行」指不到唯一的一行了。判的是**分流还在**，
-        不是那四个字还在。
-        """
-        self.assertRegex(_table(), r"分流仍然是「先看是不是猎头」")
+        self.assertRegex(_table(), r"先.{0,8}猎头|猎头优先")
 
     def test_the_platform_rows_are_scoped_to_direct_hire(self):
         """不标「直招」的话，那两行仍然会去抢猎头岗。"""
@@ -86,8 +77,8 @@ class TheAgencyRowComesFirst(unittest.TestCase):
     def test_the_ambiguity_is_written_down(self):
         """这一行看着像多余的表头，理由必须挨着写。"""
         seg = _table()
-        self.assertRegex(seg, r"不是并列的第五种渠道")
-        self.assertIn("容易落在这个二义上", seg)
+        self.assertRegex(seg, r"不.{0,8}并列|优先于平台")
+        self.assertRegex(seg, r"二义|歧义|同时命中|冲突")
 
     def test_unjudged_does_not_guess(self):
         seg = _table()
@@ -121,14 +112,20 @@ class TheJudgementIsNotReinvented(unittest.TestCase):
         seg = _table()
         self.assertIn("send_hint", seg, "没指向发送侧那份判据")
         # 结论也要对上：猎头那一档必须有「聊天框」这一支。
-        self.assertRegex(seg, r"猎头，只有平台会话")
+        self.assertRegex(seg, r"猎头.{0,12}(?:平台会话|聊天框)")
 
     def test_the_grouping_in_the_tool_already_splits_this_way(self):
-        """`followups.py` 的分组就是按猎头/直招分的 —— 文档跟它对齐，
-        而不是反过来让用户在终端看到一种分法、在文档里读到另一种。"""
-        src = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
-        self.assertIn("猎头代招 —— 催顾问", src)
-        self.assertIn("企业直招 —— 催 HR", src)
+        from datetime import date
+        import followups
+        url = "https://www.liepin.com/job/123.shtml"
+        row = dict(source=url, date="2025-01-01", status="applied")
+        for known in (True, False, None):
+            with self.subTest(agency=known):
+                mapping = {} if known is None else {url: known}
+                result = followups.assess(row, date(2025, 1, 21), 7, mapping)
+                self.assertIs(result["agency"], known)
+                self.assertTrue(result["due"])
+                self.assertIs(_cli.has_chat_box("猎聘", result["agency"]), known)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,49 @@ def setup_handoff(text):
     return raw_section(text, "profile/search-queries.md", "resume/main.typ", "/job-auto", depth=2)
 
 
+def followup_parts(text):
+    steps = re.split(r"(?m)^(?:\d+\.\s+|#{1,4}\s+)", text)
+    draft, = [s for s in steps if "contact_person" in s and "followups.py" in s and "rejected" in s and "closed" in s]
+    routing, = [s for s in steps if "agency_map" in s and "channel" in s and "send_hint" in s and "|" in s]
+    if steps.index(draft) >= steps.index(routing):
+        raise AssertionError("Choose questions before formatting the follow-up")
+    return draft, routing
+
+
+def followup_table(text):
+    routes = followup_parts(text)[1]
+    header, = re.finditer(r"(?m)^[ \t]*\|[^\n]+\|\s*\n[ \t]*\|[-: |]+\|", routes)
+    return routes[header.start():]
+
+
+def credential_source(text):
+    rule = section(text, "中留服官网", "学历认证", "境外", depth=2)
+    if not re.search(r"中留服官网.{0,6}(?:当期|最新|现行)公告.{0,8}(?:为准|优先)", rule):
+        raise AssertionError("Certification timing must follow the current official notice")
+    if not re.search(r"中留服官网[^。]*(?:别|禁止|不)[^。]*转述", rule):
+        raise AssertionError("Do not quote a second-hand processing time")
+
+
+def outreach_check(text):
+    # 自检是对外话术模板内的私有字段，不能拿模板外的讲解顶替。
+    template, = [s for s in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", text)
+                 if "## 自检" in s and "resume.pdf" in s]
+    return re.split(r"(?m)^##\s+自检[^\n]*\n", template)[1].split("\n## ", 1)[0]
+
+
+def style_groups(text):
+    # 逐项读取所有类别，不用检查器现有类别过滤新增的规则。
+    blocks = re.split(r"(?m)^##\s+.*$", text)
+    block, = [s for s in blocks if len(re.findall(r"(?m)^- \*\*[^*]+\*\*[：:]", s)) >= 4]
+    groups = {}
+    for key, body in re.findall(r"(?m)^- \*\*([^*]+)\*\*[：:]([^\n]+(?:\n[ \t]+[^\n]+)*)", block):
+        if key in groups:
+            raise AssertionError(f"Duplicate style category: {key}")
+        words = re.sub(r"（[^）]*）", "", body.split("——")[0])
+        groups[key] = {w.strip() for w in re.split(r"[、,/]", words) if w.strip()}
+    return groups
+
+
 def batch_prompt(rank):
     block = section(rank, "代理", "岗位名", "公司", "链接", "提示", "硬门", "年限")
     if not re.search(r"代理.{0,40}提示|提示.{0,40}代理", block):

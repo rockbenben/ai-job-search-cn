@@ -160,7 +160,16 @@ class ThresholdMatchesTheWorkflow(unittest.TestCase):
         text = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
         self.assertIn("followups.QUIET_DAYS", text)
         self.assertEqual(fu.QUIET_DAYS, 10)
-        self.assertIn("每次投递最多跟进两次", text)
+        import re
+        from datetime import date
+        cap, = re.findall(r"(?:每次|单次)投递.{0,8}(?:最多|上限).{0,6}([两二\d]+)次", text)
+        self.assertEqual(fu.MAX_FOLLOWUPS, 2 if cap in ("两", "二") else int(cap))
+        for count in range(fu.MAX_FOLLOWUPS + 2):
+            notes = "\n".join(f"followed up 2025-01-{n + 2:02d}" for n in range(count))
+            row = {"date": "2025-01-01", "status": "applied", "notes": notes}
+            rec = fu.assess(row, date(2025, 2, 1), fu.QUIET_DAYS)
+            self.assertEqual(rec["n_followups"], count)
+            self.assertEqual(rec["due"], count < fu.MAX_FOLLOWUPS)
 
 
 class TheDueListHasNoDanglingSeparator(unittest.TestCase):

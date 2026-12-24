@@ -50,50 +50,12 @@ AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 
 
 def ai_flavour_words() -> set:
-    """`03` 那一节里逐词列出来的黑话 / 空心动词 / 万能形容词。"""
-    i = WS.index("## 中文文案的 AI 味清单")
-    seg = WS[i:WS.index("**注意：中文里的破折号", i)]
-    # **先把续行接回去。** 三行里有两行是折行的（`顶层设计、生态位` 在下一行、
-    # `否则删掉` 在下一行）—— 只读第一行会漏掉每张表的最后一两个词，
-    # 而「表里多出来的词」那条断言就会把它们当成凭空发明的（第一版实测漏了 4 个）。
-    items = re.split(r"^(?=- \*\*)", seg, flags=re.M)
-    out = set()
-    for item in items:
-        # **类名从文档派生，不许写死。** 第一版这里是
-        # `(互联网黑话|空心动词|万能形容词)` —— 那是**拿要验证的答案去过滤
-        # 输入**：文档那一侧先被裁成代码已有的三类，第四类根本进不了
-        # `doc` 集合，于是「文档里有、表里没有」永远是空集。
-        #
-        # 实测代价（2026-08-31）：`03` 这一节列的是**四类**，
-        # 「求职套话」那一类整类没有检查器，而下面那条守卫一直绿着。
-        # 同一课本文件的 `_cap_bands` 记过一次（「第一版写成只保留
-        # 80/60/40」），换个地方又犯了一遍。
-        m = re.match(r"- \*\*([^*]+)\*\*[：:](.+)",
-                     " ".join(item.split()), re.S)
-        if not m:
-            continue
-        # `——` 后面是解释，不是词；括注同理。
-        body = re.split(r"——", m.group(2))[0]
-        body = re.sub(r"（[^）]*）", "", body)
-        # `/` 也是分隔符：文档里写「我深信/我坚信」是两个词。
-        out |= {w.strip() for w in re.split(r"[、,/]", body) if w.strip()}
-    return out
+    return set().union(*ai_flavour_categories().values())
 
 
 def ai_flavour_categories() -> dict:
-    """`03` 那一节的 `类名 -> {词}`。类名从文档读，不写死。"""
-    i = WS.index("## 中文文案的 AI 味清单")
-    seg = WS[i:WS.index("**注意：中文里的破折号", i)]
-    out = {}
-    for item in re.split(r"^(?=- \*\*)", seg, flags=re.M):
-        m = re.match(r"- \*\*([^*]+)\*\*[：:](.+)",
-                     " ".join(item.split()), re.S)
-        if not m:
-            continue
-        body = re.sub(r"（[^）]*）", "", re.split(r"——", m.group(2))[0])
-        out[m.group(1)] = {w.strip() for w in re.split(r"[、,/]", body)
-                           if w.strip()}
-    return out
+    from tests._rule_sections import style_groups
+    return style_groups(WS)
 
 
 def _all_banned_words() -> set:
@@ -276,16 +238,24 @@ class TheAuditNamesBothSources(unittest.TestCase):
 
 class TheDocumentSideIsIntact(unittest.TestCase):
     def test_the_section_still_exists(self):
-        self.assertIn("## 中文文案的 AI 味清单（出现即改写）", WS)
+        from tests._rule_sections import style_groups
+        groups = ai_flavour_categories()
+        self.assertGreaterEqual(len(groups), 4)
+        edited = re.sub(r"(?m)^## .*AI 味清单.*$", "## 需改写的词语", WS)
+        self.assertEqual(style_groups(edited), groups)
+        marker = next(iter(groups))
+        extra = edited.replace(f"- **{marker}**", f"- **新增类别**：测试短语\n- **{marker}**", 1)
+        self.assertEqual(style_groups(extra)["新增类别"], {"测试短语"})
 
     def test_the_dash_exemption_survives(self):
         """中文破折号不禁用 —— 这条不许被这次改动带进词表。"""
-        self.assertIn("中文里的破折号（——）是正常标点，不禁用", WS)
+        self.assertRegex(WS, r"中文.{0,6}破折号.{0,18}(?:不禁用|可用|允许)")
+        self.assertFalse(_cli.greeting_hits("我做过两类项目——搜索和推荐。"))
         table = {w for ws in _cli.STYLE_BANS.values() for w in ws}
         self.assertNotIn("——", table)
 
     def test_the_scope_line_still_covers_all_copy(self):
-        self.assertIn("本文件规定所有对外文案", WS)
+        self.assertRegex(WS, r"(?:所有|全部|各类)对外文案")
 
 
 if __name__ == "__main__":

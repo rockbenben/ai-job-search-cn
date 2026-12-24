@@ -71,62 +71,73 @@ class TheTemplateStoresIt(unittest.TestCase):
 
     def test_it_sits_in_the_education_section(self):
         """它是学历的属性，放别处 `/job-setup` 那一步就问不到它。"""
-        i = TPL.index("[CREDENTIAL_STATUS]")
-        self.assertLess(TPL.index("## 教育背景"), i)
-        self.assertLess(i, TPL.index("## 工作经历"))
+        self.assertRegex(TPL, r"(?m)^## 教育背景\s*\n(?:(?!^## )[\s\S])*\[CREDENTIAL_STATUS\]")
+
+    def _education(self):
+        block, = re.findall(r"(?ms)^## 教育背景\s*\n(.*?)(?=^## |\Z)", TPL)
+        return flat(block.split("[CREDENTIAL_STATUS]", 1)[1])
 
     def test_it_is_conditional_on_a_foreign_degree(self):
-        """内地学历的用户不该看到这一行 —— 凭空多一问就是噪音。"""
-        i = TPL.index("[CREDENTIAL_STATUS]")
-        seg = flat(TPL[i:i + 1200])
+        seg = self._education()
         self.assertRegex(seg, r"层次[^。]*境外院校[^。]*港澳台")
         self.assertRegex(seg, r"内地学历[^。]*(?:跳过|免填|不问)")
 
     def test_it_names_the_three_values(self):
         """取值不定死，下游读到的就是各写各的自由文本。"""
-        seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
+        seg = self._education()
         for v in ("已认证", "未办理", "不适用（内地学历）"):
             with self.subTest(v=v):
                 self.assertIn(v, seg)
 
     def test_it_says_why_it_deserves_a_line(self):
-        seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
+        seg = self._education()
         self.assertRegex(seg, r"学信网[^。]*(?:收录不到|不收录|查不到)")
         self.assertRegex(seg, r"周期|工作日|提前")
 
     def test_it_names_the_consumer(self):
         """没有消费者的字段会静静躺着 —— 这仓库为它付过学费。"""
-        seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
+        seg = self._education()
         self.assertIn("job-offer.md", seg)
 
     def test_it_is_marked_as_a_fact_not_an_exclusion(self):
         """写进「## 明确排除」就会变成一道硬门 —— 它不是。"""
-        seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
+        seg = self._education()
         self.assertRegex(seg, r"(?:不进|不作|不算)硬门[^。]*(?:别|不|禁止)[^。]*明确排除")
 
 
 class TheSetupAsksForIt(unittest.TestCase):
     def _seg(self) -> str:
-        section, = [s for s in re.split(r"(?m)^###\s+", SETUP)
-                    if re.match(r"Section\s+2\b", s) and "中留服" in s]
-        return flat(section).replace("*", "")
+        from tests._rule_sections import section
+        return section(SETUP, "中留服", "学校层次|境外院校", "学历认证", "毕业论文", depth=3)
 
     def test_it_asks_only_for_foreign_schools(self):
         seg = self._seg()
-        self.assertRegex(seg, r"境外[^。]*港澳台[^。]*中留服")
-        self.assertRegex(seg, r"(?:只|仅)[^。]*境外院校[^。]*问[^。]*内地学历[^。]*(?:别问|不问|跳过)")
+        self.assertRegex(seg, r"境外.{0,12}港澳台")
+        self.assertRegex(seg, r"(?:只|仅).{0,12}境外.{0,15}(?:问|确认)")
+        self.assertRegex(seg, r"内地学历.{0,8}(?:别问|不问|跳过|无需询问)")
+        self.assertNotRegex(seg, r"内地学历.{0,4}(?:也问|必问|也需认证)")
 
     def test_it_says_where_the_answer_goes(self):
-        """不说落点，答案问到了也没地方放。"""
         seg = self._seg()
-        self.assertRegex(seg, r"(?:写|填|记)[^。]*教育背景[^。]*学历认证")
+        self.assertRegex(seg, r"(?:写|填|记).{0,15}教育背景.{0,10}学历认证")
         for state in ("已认证", "未办理", "不适用（内地学历）"):
             self.assertIn(state, seg)
+            with self.subTest(state=state):
+                school = "普通本科" if "内地" in state else "境外院校"
+                with _profile(f"- 学校层次：{school}\n**学历认证：** {state}\n"):
+                    self.assertEqual(ap.check_foreign_degree_has_no_credential_row({}, {}), [])
+
+    def check_timing(self, rule):
+        self.assertRegex(rule, r"周期|工作日|排队|耗时|需要时间")
+        self.assertRegex(rule, r"入职.{0,10}(?:推迟|延期|延后|耽误)|(?:影响|推迟|耽误|延误).{0,8}入职")
+        self.assertNotRegex(rule, r"(?:不会|不|无需)(?:影响|推迟|耽误|延误)入职|入职不受影响")
 
     def test_it_says_why_it_is_worth_one_more_question(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"周期|工作日|排队")
-        self.assertRegex(seg, r"入职[^。]*(?:推|延|耽误)")
+        self.check_timing(self._seg())
+        self.check_timing("认证有办理周期，影响入职时间。")
+        for bad in ("办理耗时，不影响入职时间", "认证有办理周期", "可能推迟入职"):
+            with self.subTest(rule=bad), self.assertRaises(AssertionError):
+                self.check_timing(bad)
 
     def test_the_original_questions_survive(self):
         """这一段是插在中间的，别把原来那几问挤掉。"""
@@ -163,7 +174,8 @@ class TheOfferChecklistReadsIt(unittest.TestCase):
         （`NoOneQuotesALeadTime` 盯着「别处不许出现一个具体的数」）。
         """
         seg = self._seg()
-        self.assertRegex(seg, r"中留服官网[^。]*(?:当期|最新)[^。]*(?:别|禁止|不)[^。]*转述")
+        from tests._rule_sections import credential_source
+        credential_source(OFFER)
 
     def test_the_no_employer_case_is_covered(self):
         """上一家是自己的公司时，「离职证明能不能开」这一问答不出来。"""
@@ -274,9 +286,11 @@ class NoOneQuotesALeadTime(unittest.TestCase):
     def test_the_rule_itself_is_written_down_once(self):
         """性质挡得住新写的数，挡不住「下一个人不知道为什么」——
         所以那句解释要在，且只在一处。"""
-        n = sum(1 for _n, t in self._places()
-                if "以中留服官网当期公告为准" in t)
-        self.assertEqual(n, 1, f"那句话有 {n} 份 —— 正本只该有一份")
+        from tests._rule_sections import credential_source
+        credential_source(OFFER)
+        sources = [name for name, text in self._places()
+                   for _ in re.finditer(r"中留服官网.{0,8}(?:当期|最新|现行)公告", text)]
+        self.assertEqual(len(sources), 1, sources)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

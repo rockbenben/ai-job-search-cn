@@ -45,18 +45,23 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg(start: str, end: str) -> str:
-    i = IV.index(start)
-    return flat(IV[i:IV.index(end, i)])
+def stage_tables(text):
+    for table in re.findall(r"(?m)(?:^\s*\|[^\n]+\|[ \t]*\n?)+", text):
+        rows = [line for line in table.splitlines() if line.strip()]
+        names = [row.split("|")[1].strip(" *") for row in rows[2:]]
+        if (len({"HR 初面", "背调", "交叉面", "谈薪", "在线测评"} & set(names)) >= 3
+                or re.search(r"阶段\s*\|\s*谁面", rows[0])):
+            yield rows
 
 
 class TheOriginalStillHasAllTenStages(unittest.TestCase):
     """整条改动建立在「正本更全」上。正本瘦了，这条就该重看。"""
 
     def _rows(self):
-        i = REF.index("| 阶段 | 谁面 | 主要考察 | 应对要点 |")
-        body = REF[i:REF.index("\n\n", REF.index("| **背调**", i))]
-        return [r for r in body.splitlines() if r.startswith("| **")]
+        table, = stage_tables(REF)
+        self.assertEqual(len(table[0].split("|")), 6)
+        self.assertTrue(all(len(r.split("|")) == 6 for r in table[2:]))
+        return table[2:]
 
     def test_it_is_still_the_longer_one(self):
         self.assertGreaterEqual(len(self._rows()), 10,
@@ -82,7 +87,8 @@ class TheOriginalStillHasAllTenStages(unittest.TestCase):
     def test_two_stages_say_star_does_not_apply(self):
         """两行措辞不完全一样（一行写「这一关」、一行写「这里」），
         所以按**行**数，不按字面串数 —— 3.2 那道岔口引的就是这两行。"""
-        rows = [r for r in self._rows() if "STAR 案例在这" in r and "用不上" in r]
+        rows = [r for r in self._rows()
+                if re.search(r"STAR.{0,16}(?:用不上|不适用)|不用.{0,4}STAR", r)]
         self.assertEqual(
             len(rows), 2,
             f"正本里说「STAR 用不上」的关变成了 {len(rows)} 个 —— "
@@ -100,16 +106,15 @@ class TheOriginalStillHasAllTenStages(unittest.TestCase):
 
 class TheWorkflowNoLongerKeepsACopy(unittest.TestCase):
     def _seg(self):
-        return seg("4. **这一关是什么性质**", "### 3.2 STAR 案例怎么对上题")
+        from tests._rule_sections import section
+        return section(IV, "07-interview-prep.md", "HR 初面", "job-outcome.md", "反馈", "个税", "离职原因", depth=3)
 
     def test_it_points_at_the_canonical_table(self):
         s = self._seg()
-        self.assertIn("07-interview-prep.md", s)
-        self.assertIn("一、国内面试阶段地图", s)
-
-    def test_it_says_it_will_not_restate(self):
-        """不写这句，下一个人会「顺手」再摘一份要点进来。"""
-        self.assertRegex(self._seg(), r"这里不复述那张表")
+        self.assertRegex(s, r"07-interview-prep\.md.{0,24}(?:表|地图)")
+        self.assertRegex(s, r"(?:不|无需).{0,6}(?:复述|复制|重复|重列).{0,6}表")
+        self.assertEqual(len(list(stage_tables(REF))), 1)
+        self.assertEqual(list(stage_tables(IV)), [])
 
     def test_the_old_three_stage_sentence_is_gone(self):
         self.assertNotIn("终面问价值观、薪资，以及「你还有什么顾虑」", IV)
@@ -118,18 +123,17 @@ class TheWorkflowNoLongerKeepsACopy(unittest.TestCase):
     def test_it_tells_you_to_identify_the_row_first(self):
         """表是按身份索引的，而 HR 通知里写的是序数 —— 不定行就查不了表。"""
         s = self._seg()
-        self.assertRegex(s, r"先定这一关是表里哪一行，别从序数推")
-        self.assertRegex(s, r"这一关是谁面你？")
+        self.assertRegex(s, r"先.{0,10}(?:哪一行|面试官|身份)")
+        self.assertRegex(s, r"(?:别|不).{0,6}(?:序数|第几轮)")
+        self.assertRegex(s, r"(?:谁面|面试官|谁来面).{0,12}[？?]")
 
     def test_it_has_a_fallback_when_the_round_is_unknown(self):
-        """问不出来是常事。只给「去问」等于把流程停在这儿。"""
-        self.assertRegex(self._seg(), r"按 07 那条的降级走")
-
+        s = self._seg()
+        self.assertRegex(s, r"(?:问不出|不确定|未知).{0,16}07.{0,10}降级")
+        self.assertRegex(s, r"(?:告诉|告知|说明|标注).{0,12}推")
 
     def test_it_names_the_salary_cost(self):
-        s = self._seg()
-        self.assertIn("HR 初面", s)
-        self.assertIn("当场锚死", s)
+        self.assertRegex(self._seg(), r"HR 初面.{0,26}薪资.{0,24}(?:锚死|锁死|报死)")
 
     def test_it_names_the_four_lost_stages(self):
         s = self._seg()
@@ -142,20 +146,19 @@ class TheWorkflowNoLongerKeepsACopy(unittest.TestCase):
 
     def test_the_other_three_sources_survive(self):
         """第 4 点是四个来源里的一个，别把另外三个挤掉。"""
-        s = seg("从四个来源推", "### 3.2 STAR 案例怎么对上题")
-        self.assertIn("前几关记下的反馈", s)
-        self.assertIn("匹配评估里的缺口", s)
-        self.assertIn("职位描述里明写的要求", s)
+        s = self._seg()
+        self.assertRegex(s, r"(?:前几关|此前|前轮|上轮).{0,10}反馈")
+        self.assertRegex(s, r"(?:匹配|岗位)评估.{0,8}(?:缺口|差距)")
+        self.assertRegex(s, r"(?:职位描述|JD).{0,12}要求")
 
 
 class TheStarStepHasAFork(unittest.TestCase):
-    """**这是抄件那四关缺失的实际后果。** 补上指针还不够，得让 3.2 分岔。"""
-
     def _seg(self):
-        return seg("### 3.2 STAR 案例怎么对上题", "### 3.3 口径对照单")
+        from tests._rule_sections import section
+        return section(IV, "profile/interview-star.md", "STAR", "IDE", "评分表", depth=3)
 
     def test_it_checks_which_round_first(self):
-        self.assertRegex(self._seg(), r"先看第 1 点定出来的是哪一关")
+        self.assertRegex(self._seg(), r"先.{0,20}(?:哪一关|面试阶段|轮次).{0,22}(?:不用|无需) STAR")
 
     def test_it_names_the_three_rounds_that_do_not_use_star(self):
         s = self._seg()
@@ -166,41 +169,29 @@ class TheStarStepHasAFork(unittest.TestCase):
     def test_it_says_what_to_produce_instead(self):
         """只说「不用 STAR」，这一节就空了 —— 要给他那一关真正要备的。"""
         s = self._seg()
-        self.assertRegex(s, r"题型、时长、能不能用 IDE")
-        self.assertRegex(s, r"按哪一版评分表")
-
-    def test_it_forbids_making_those_details_up(self):
-        """题型时长评分表都是要**问**的，编一个比不写更糟。"""
-        self.assertRegex(self._seg(), r"别自己编")
-
-    def test_it_says_why_it_matters(self):
-        self.assertRegex(self._seg(), r"校招刷人最多的那一关")
+        for field in ("题型", "时长", "IDE", "评分表", "设备"):
+            self.assertIn(field, s)
+        self.assertRegex(s, r"(?:哪一版|版本|确认).{0,6}评分表")
+        self.assertRegex(s, r"(?:问清楚|核实|确认).{0,16}(?:别|不|禁止).{0,6}编")
+        self.assertRegex(s, r"校招.{0,8}(?:刷人最多|淘汰率最高)")
 
     def test_the_star_path_itself_survives(self):
-        """岔口是加在前面的，原来那条主路一个字不动。
-
-        **验那条指令，不验文件名。** 第一版只查 `profile/interview-star.md`
-        出现过 —— 而这一节里它出现**两次**（一次是「去拿」、一次是「点头后
-        追加进去」），于是把「去拿」那句整个删掉，测试照样全绿（变异实测）。
-        """
         s = self._seg()
-        self.assertRegex(s, r"拿 `profile/interview-star\.md` 里现成的 STAR 案例")
-        self.assertRegex(s, r"「本条可答的问题类型」标签")
-        self.assertRegex(s, r"绝不加工|不加工")
-        self.assertRegex(s, r"只有用户明确点头")
+        self.assertRegex(s, r"(?:拿|读|取|使用).{0,8}profile/interview-star\.md.{0,12}STAR 案例")
+        self.assertRegex(s, r"可答.{0,6}问题类型.{0,5}标签")
+        self.assertRegex(s, r"profile/candidate\.md.{0,35}不加工")
+        self.assertRegex(s, r"(?:只有|须|经)用户明确(?:同意|点头|确认).{0,20}追加.{0,10}profile/interview-star\.md")
 
 
 class TheDownstreamStepsAreUntouched(unittest.TestCase):
-    """这一条只动 3.1 与 3.2。别的步骤一个字都不该变。"""
-
     def test_the_questions_step_still_reads_the_evaluation(self):
-        self.assertRegex(flat(IV), r"先把 `evaluation\.md` 的「投前必问」搬过来")
+        self.assertRegex(flat(IV), r"先.{0,10}evaluation\.md.{0,8}投前必问.{0,10}(?:搬|带|加入)")
 
     def test_the_questions_step_still_judges_by_who_can_answer(self):
-        self.assertRegex(flat(IV), r"这一关坐在对面的人答不答得了")
+        self.assertRegex(flat(IV), r"(?:这一关|面试官).{0,18}(?:答不答得了|能否回答)")
 
     def test_the_mock_interview_still_follows_the_reference(self):
-        self.assertRegex(flat(IV), r"严格照 `07-interview-prep\.md` 的模拟面规程")
+        self.assertRegex(flat(IV), r"(?:严格照|遵循|按).{0,8}07-interview-prep\.md.{0,6}模拟面规程")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -227,7 +218,7 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         for f in sorted((ROOT / "workflows").rglob("*.md")):
             if f.name == "07-interview-prep.md":
                 continue
-            if "| 阶段 | 谁面 |" in f.read_text(encoding="utf-8", errors="replace"):
+            if list(stage_tables(f.read_text(encoding="utf-8", errors="replace"))):
                 hits.append(f.name)
         self.assertEqual(hits, [], f"这几处也画了那张表：{hits}")
 

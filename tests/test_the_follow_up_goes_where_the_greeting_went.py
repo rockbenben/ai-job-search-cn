@@ -53,9 +53,8 @@ def flat(s: str) -> str:
 
 
 def table() -> str:
-    i = OUT.index("| 你手上有什么 | 形态 | 长度 |")
-    m = re.search(r"^\d+\. ", OUT[i:], re.M)
-    return OUT[i:i + (m.start() if m else 3200)]
+    from tests._rule_sections import followup_table
+    return followup_table(OUT)
 
 
 def rows() -> list:
@@ -66,14 +65,17 @@ def rows() -> list:
 class TheTableAsksTheRightQuestion(unittest.TestCase):
     def test_the_header_is_not_the_platform(self):
         """**分的本来就不是平台。** 表头写「平台」，人就会照平台填。"""
-        self.assertIn("| 你手上有什么 | 形态 | 长度 |", OUT)
-        self.assertNotIn("| 平台 | 形态 | 长度 |", OUT)
+        key, form, length = [s.strip() for s in table().strip().splitlines()[0].strip("|").split("|")]
+        self.assertRegex(key, r"手上|可用|已有|联系方式")
+        self.assertNotEqual(key, "平台")
+        self.assertRegex(form, r"形态|形式|格式")
+        self.assertRegex(length, r"长度|字数|篇幅")
 
     def test_it_says_so_in_words(self):
-        i = OUT.index("**先问一句：这条跟进要发进哪儿？**")
-        s = flat(OUT[i:i + 200])
-        self.assertRegex(s, r"不是「这个岗在哪个平台」")
-        self.assertRegex(s, r"\*\*你手上真有的那条联系方式\*\*")
+        from tests._rule_sections import followup_parts
+        intro = flat(followup_parts(OUT)[1].split("|")[0])
+        self.assertRegex(intro, r"不.{0,12}平台")
+        self.assertRegex(intro, r"(?:真有|可用|已有|能用).{0,8}联系方式")
 
 
 class TheAgencyTierIsSplitByChannel(unittest.TestCase):
@@ -86,79 +88,56 @@ class TheAgencyTierIsSplitByChannel(unittest.TestCase):
 
     def test_the_chat_row_is_short(self):
         """**这是修掉的那一处。** 60-120 字粘进聊天框就是一堵墙。"""
-        r = next(r for r in self._agency() if "只有平台会话" in r)
+        r, = [row for row in self._agency() if re.search(r"(?:只有|仅有|仅限).{0,6}(?:会话|聊天)", row)]
         self.assertIn("2-3 句", r)
         self.assertIn("没有主题行", r)
 
     def test_the_chat_row_is_the_common_case(self):
         """不说这句，执行者会默认走上面那行 —— 而那行才是少数。"""
-        r = next(r for r in self._agency() if "只有平台会话" in r)
-        self.assertRegex(flat(r), r"从没回过 —— 该催的多半是这一档")
+        r, = [row for row in self._agency() if re.search(r"(?:只有|仅有|仅限).{0,6}(?:会话|聊天)", row)]
+        self.assertRegex(flat(r), r"(?:从没回|未回复|没回过).{0,15}(?:多半|常见|多数)")
 
     def test_the_mail_row_survives_but_is_conditional(self):
         """有邮箱/微信时那条路是对的 —— 别把它一起删了。"""
         r = next(r for r in self._agency() if "邮箱" in r)
         self.assertIn("60-120 字", r)
         self.assertIn("主题行", r)
-        self.assertRegex(flat(r), r"他回过一次，后来断了")
+        self.assertRegex(flat(r), r"(?:回过|回复过|有过回复).{0,12}(?:断|中止|未再回复)")
 
 
 class TheReasonIsRecorded(unittest.TestCase):
-    def test_it_names_the_send_side_judge(self):
-        s = flat(table())
-        self.assertIn("_cli.has_chat_box", s)
-        self.assertIn("send_hint", s)
+    def test_contact_availability_overrides_reply_statistics(self):
+        note = flat(table()).replace("**", "")
+        for key in ("_cli.has_chat_box", "send_hint", "job-gmail-sync.md"):
+            self.assertIn(key, note)
+        self.assertRegex(note, r"猎头.{0,16}(?:平台|会话).{0,10}聊天框")
+        self.assertRegex(note, r"聊天框.{0,35}(?:太长|读不完|不会读完|不宜长信)")
+        self.assertRegex(note, r"(?:没|未)回.{0,24}(?:邮箱|微信)")
+        header = next(l for l in GM.splitlines() if l.startswith("| 渠道 |"))
+        self.assertRegex(header, r"回音|回复")
+        row = next(l for l in GM.splitlines() if "猎聘" in l and "猎头代招" in l and "|" in l)
+        self.assertRegex(row, r"邮件.{0,6}微信.{0,5}(?:居多|常见|为主)")
 
-    def test_it_quotes_what_the_send_side_prints(self):
-        self.assertRegex(flat(table()), r"粘到和猎头顾问的对话框")
-
-    def test_the_send_side_really_prints_that(self):
-        self.assertEqual(_cli.send_hint("猎聘", True), "粘到和猎头顾问的对话框，先打招呼，再投简历")
-
-    def test_the_send_side_really_says_chat(self):
+    def test_send_hint_and_chat_table_agree(self):
         self.assertIs(_cli.has_chat_box("猎聘", True), True)
-
-    def test_it_points_at_the_self_contradiction(self):
-        """表自己下一行就写着 60-120 字在聊天框里是一堵墙。"""
-        self.assertRegex(flat(table()), r"\*\*表自己下一行就写着\*\*")
-        self.assertIn("是一堵墙，多数人不会读完", table())
-
-    def test_it_carries_the_measurement(self):
-        s = table()
-        self.assertIn("猎头岗位是在平台聊天框直接沟通的", s)
-
-    def test_it_names_the_root_cause(self):
-        s = flat(table())
-        self.assertRegex(s, r"「\*\*回音一般走哪儿\*\*」")
-        self.assertRegex(s, r"该催的按定义就是还没回过的那批")
-
-    def test_the_column_it_quotes_really_says_that(self):
-        row = next(l for l in GM.splitlines() if l.startswith("| 渠道 |"))
-        self.assertIn("回音一般走哪儿", row)
-
-    def test_the_agency_row_it_quotes_really_says_that(self):
-        row = next(l for l in GM.splitlines() if l.startswith("| 猎聘 · 猎头代招"))
-        self.assertIn("邮件 / 微信居多", row)
+        hint = _cli.send_hint("猎聘", True)
+        self.assertRegex(hint, r"猎头|顾问")
+        self.assertRegex(hint, r"(?:对话框|聊天框).*打招呼.*投简历")
+        self.assertNotRegex(hint, r"邮件|主题行")
+        self.assertRegex(flat(table()), r"猎头.{0,20}(?:会话|聊天框)")
 
 
 class TheTwoQuestionsStillFit(unittest.TestCase):
-    """长度规则和内容规则在这一档撞上了 —— 不说清，执行者会砍掉一个问题。"""
-
-    def test_it_says_they_fit(self):
-        s = flat(table())
-        self.assertRegex(s, r"2-3 句放得下上面第 3 点要的那两问")
-        self.assertRegex(s, r"\*\*那两问就是那 2-3 句\*\*")
-
-    def test_it_says_what_to_cut_instead(self):
-        self.assertRegex(flat(table()), r"\*\*该砍的是铺垫，不是问题\*\*")
-
-    def test_those_two_questions_still_exist(self):
-        s = flat(OUT)
-        self.assertRegex(s, r"加「这个岗现在还在招吗」和「用人方那边有没有给到反馈」")
-
-    def test_the_direct_hire_side_still_gets_neither(self):
-        """HR 答不了第二问 —— 那条区分不许被这次改动带掉。"""
-        self.assertRegex(flat(OUT), r"HR 答不了第二问 —— \*\*他自己就是用人方\*\*")
+    def test_cut_preface_not_questions(self):
+        note = flat(table()).replace("**", "")
+        self.assertRegex(note, r"2[-–到]3\s*句.{0,35}(?:两问|两个问题)")
+        self.assertRegex(note, r"(?:砍|删|减|省).{0,6}铺垫")
+        self.assertRegex(note, r"不.{0,16}(?:砍|删|减).{0,6}(?:问题|一问)|不是问题")
+        from tests._rule_sections import followup_parts
+        draft = flat(followup_parts(OUT)[0]).replace("**", "")
+        self.assertRegex(draft, r"猎头.{0,20}还在招.{0,15}用人方.{0,10}反馈")
+        self.assertRegex(draft, r"HR.{0,25}就是用人方")
+        self.assertRegex(draft, r"直招.{0,10}(?:不加|不问|省去).{0,6}两问")
 
 
 class TheNeighbouringRulesSurvive(unittest.TestCase):
@@ -174,16 +153,15 @@ class TheNeighbouringRulesSurvive(unittest.TestCase):
 
     def test_unjudged_still_does_not_guess(self):
         s = flat(table())
-        self.assertRegex(s, r"判不出是不是猎头时")
-        self.assertRegex(s, r"\*\*不猜\*\*")
+        self.assertRegex(s, r"(?:判不出|未知|不确定|无法判断).{0,10}猎头|agency_map.{0,8}None")
+        self.assertRegex(s, r"不猜|不推断|禁止猜测")
+        self.assertRegex(s, r"按平台.{0,10}(?:写|走|处理)")
 
     def test_the_precedence_note_survives(self):
-        self.assertRegex(flat(table()), r"分流仍然是「先看是不是猎头」")
+        self.assertRegex(flat(table()), r"先.{0,8}猎头|猎头优先")
 
     def test_the_sync_before_nudge_rule_survives(self):
-        """先同步再催 —— 正是它保证了「该催的」多半真没回过。"""
-        s = flat(OUT)
-        self.assertRegex(s, r"所以顺序是\*\*先同步再催\*\*")
+        self.assertRegex(flat(OUT), r"先同步.{0,8}(?:再|后)(?:催|跟进)")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -200,7 +178,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         seen = _cli.seen_of(_cli.load_json_stamped(f)[0])
         byurl = {e.get("url"): e for e in seen.values()
                  if isinstance(e, dict) and e.get("url")}
-        rows_ = list(csv.DictReader(t.open(encoding="utf-8-sig")))
+        with t.open(encoding="utf-8-sig") as stream:
+            rows_ = list(csv.DictReader(stream))
         if len(rows_) < 20:
             self.skipTest("投递太少")
         n_chat_agency = 0

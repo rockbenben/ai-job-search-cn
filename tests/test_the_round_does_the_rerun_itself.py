@@ -57,12 +57,11 @@ class TheRerunHappensInTheRound(unittest.TestCase):
 
     def test_the_closing_run_is_a_check_not_a_todo(self):
         """收尾那次的定位要写清是复查 —— 否则读的人会以为还有活没干。"""
-        seg = _closing_block()
-        i = seg.index("stale_materials.py")
-        note = seg[i:i + 300]
-        self.assertTrue(
-            re.search(r"复查|验收", note),
-            "收尾那条还写成待办清单的口气，而这一轮已经做过一遍了")
+        from tests._batch_rules import queue_note
+        closing = _closing_block()
+        before, _ = closing.split("stale_materials.py", 1)
+        self.assertRegex(before + queue_note(closing, "stale_materials.py"),
+                         r"复查|验收|复核|核对|再次检查")
 
     def test_it_does_not_hand_the_command_back_to_the_user(self):
         """全文不许再出现「要重跑，跑 /job-apply --stale」这类交回去的说法。
@@ -95,34 +94,31 @@ class TheRerunHappensInTheRound(unittest.TestCase):
 
 
 class TheQueueMustBeAbleToDrain(unittest.TestCase):
-    """**队列排不空比没有队列更糟。**
+    def check_rerun(self, note):
+        from tests._batch_rules import reread_stamp
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import stale_materials as sm
+        self.assertRegex(note, r"--no-browser.{0,28}(?:未能|未抓|待抓|需抓|缺|无法|没跑)")
+        self.assertRegex(note, r"--no-browser.{0,45}(?:下轮|下次|下一轮|后续|暂缓)")
+        self.assertRegex(note, r"已重跑|已重评|跑过了|完成重跑|重跑后")
+        self.assertRegex(note, r"(?:补|填|写|记).{0,30}(?:评估|evaluation\.md)|(?:评估|evaluation\.md).{0,18}(?:补|填|写|记)")
+        self.assertRegex(note, r"重复|再跑|再次重跑|反复|重新入队|每一轮")
+        self.assertNotRegex(note, r"(?:未重跑|未抓取|没跑).{0,5}(?:也|照样|直接)补")
+        self.assertNotRegex(note, r"(?:不必|不需|不要|禁止).{0,8}(?:补|填|写|记)")
+        self.assertTrue(sm._REREAD.search(reread_stamp(note)))
 
-    出队的唯一判据是重跑完留下的那行 `重跑日期：YYYY-MM-DD`，
-    而写它的是写手 —— 和「小节写全没有」同一个形状：一句给写手看的提示。
+    def test_only_completed_reruns_get_a_parseable_stamp(self):
+        from tests._batch_rules import queue_note
+        self.check_rerun(queue_note(_closing_block(), "stale_materials.py"))
 
-    2026-08-30 把这批并进轮内之后，忘了写的代价变了性质：
-    从「面板上那个数不降」变成 **每一轮的第 0 小步都把同样几个岗原样再跑
-    一遍**。它已经不是一条统计，是一个循环。
-
-    所以收尾那次复查不能只说「正常应该是 0」，还要说清不是 0 时是哪一种、
-    当场怎么办 —— 一道只报数的闸门等于没有闸门（同一课本文件上一条记过）。
-    """
-
-    def test_the_recheck_says_what_a_nonzero_means(self):
-        note, = [s for s in re.split(r"(?m)^\s*python tools/", _closing_block())
-                 if s.startswith("stale_materials.py")]
-        self.assertIn("重跑日期", note, "没说不是 0 多半是那行戳没写")
-        self.assertTrue(re.search(r"再跑一遍|每一轮|重复|再次重跑", note),
-                        "没说清不补的代价是下一轮重跑同样几个岗")
-
-    def test_it_separates_the_two_causes(self):
-        """`--no-browser` 挡下的那几个是正常留到下一轮，不该被当成漏写戳。"""
-        seg = _closing_block()
-        self.assertIn("--no-browser", seg)
-
-    def test_recheck_requires_a_structured_stamp(self):
-        self.assertRegex(_closing_block(), r"重跑日期[：:]\s*YYYY-MM-DD")
-        self.assertRegex(_closing_block(), r"(?:补进|补写|补上)[^。]*评估")
+    def test_rewording_cannot_hide_a_missing_route_or_a_bad_stamp(self):
+        note = ("--no-browser 未抓取的留到下轮。已重评的在 evaluation.md "
+                "记录重跑日期: YYYY-MM-DD，防止重新入队。")
+        self.check_rerun(note)
+        for term in ("--no-browser", "下轮", "已重评", "evaluation.md", "YYYY-MM-DD", "重新入队"):
+            with self.subTest(removed=term), self.assertRaises(AssertionError):
+                self.check_rerun(note.replace(term, ""))
 
 
 class TheToolStillOnlyReports(unittest.TestCase):

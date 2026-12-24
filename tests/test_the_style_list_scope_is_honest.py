@@ -86,25 +86,16 @@ class TheTablesThemselvesAreIntact(unittest.TestCase):
 
         ws = (ROOT / "workflows" / "reference"
               / "03-writing-style.md").read_text(encoding="utf-8")
-        i = ws.index("## 中文文案的 AI 味清单")
-        body = ws[i:ws.index("**注意：中文里的破折号", i)]
-        cats = set(re.findall(r"^- [*][*]([^*]+)[*][*][：:]", body, re.M))
-        self.assertGreaterEqual(len(cats), 4,
-                                f"从 03 只解析出 {len(cats)} 类，抽取式坏了")
-        both = ({w for v in _cli.STYLE_BANS.values() for w in v}
-                | {w for v in _cli.GREETING_BANS.values() for w in v})
-        for item in re.split(r"^(?=- [*][*])", body, flags=re.M):
-            m = re.match(r"- [*][*]([^*]+)[*][*][：:](.+)",
-                         " ".join(item.split()), re.S)
-            if not m or m.group(1) in _cli.STYLE_BANS:
-                continue
-            words = re.sub(r"（[^）]*）", "", re.split("——", m.group(2))[0])
-            un = [w.strip() for w in re.split(r"[、,/]", words)
-                  if w.strip() and not any(x in w for x in both)]
-            with self.subTest(m.group(1)):
-                self.assertEqual(
-                    un, [],
-                    f"03 的「{m.group(1)}」这一类，这几个词两张表都不查：{un}")
+        from tests._rule_sections import style_groups
+        groups = style_groups(ws)
+        self.assertGreaterEqual(len(groups), 4)
+        both = {w for bans in (_cli.STYLE_BANS, _cli.GREETING_BANS)
+                for words in bans.values() for w in words}
+        for category, words in groups.items():
+            with self.subTest(category=category):
+                self.assertTrue(words)
+                missing = {w for w in words if not any(token in w for token in both)}
+                self.assertEqual(missing, set())
 
     def test_the_greeting_check_still_uses_both_tables(self):
         hits = _cli.greeting_hits("您好，我做过赋能抓手。期望 40k。")

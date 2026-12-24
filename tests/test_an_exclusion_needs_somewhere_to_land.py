@@ -52,35 +52,35 @@ def flat(s: str) -> str:
 
 class TheTemplateGivesTheConclusionAHome(unittest.TestCase):
     def _seg(self) -> str:
-        # 锚在行首那个标题上 —— 「## 明确排除」这五个字在上面的注释里
-        # 也出现过（那正是这次加的指路），按裸串取会取到那一处。
-        i = TPL.index(chr(10) + "## 明确排除" + chr(10))
-        return flat(TPL[i:i + 1400])
-
-    def test_it_says_this_is_the_only_landing_place(self):
-        self.assertRegex(self._seg(), r"\*\*唯一落点\*\*")
+        from tests._rule_sections import section
+        return section(TPL, r"\[YOUR_EXCLUSION_1\]", "FAIL", depth=2)
 
     def test_it_separates_fact_from_conclusion(self):
-        """两者要分开写 —— 事实换个岗位可能只是减分，结论是一票否决。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"前面那些节写的是事实")
-        self.assertRegex(seg, r"这一节写的是\*\*结论\*\*：命中即 FAIL")
+        rule = self._seg()
+        self.assertRegex(rule, r"唯一落点|只写在这里|唯一写入")
+        self.assertRegex(rule, r"事实.{0,45}结论.{0,12}FAIL")
+        self.assertRegex(rule, r"FAIL.{0,10}不再打分|命中.{0,8}不打分")
 
-    def test_it_shows_the_right_and_wrong_shape(self):
-        """只说「写结论」不够 —— 得给一对正反例，否则照样写成「我不会什么」。"""
-        seg = self._seg()
-        self.assertIn("要求英语面试、英语口语沟通或日常英文会议的岗", seg)
-        self.assertRegex(seg, r"❌ 英语口语不行")
-        self.assertRegex(seg, r"这是事实，写在上面「语言」那行")
+    def test_examples_show_a_job_filter_and_reject_a_bare_language_fact(self):
+        rule = self._seg()
+        positive, = re.findall(r"✅\s*([^✅❌]*英语[^✅❌]*)", rule)
+        for signal in ("面试", "口语", "会议", "岗"):
+            self.assertIn(signal, positive)
+        self.assertRegex(rule, r"❌.{0,14}口语.{0,24}事实.{0,18}语言")
 
-    def test_it_asks_for_the_parenthesis(self):
-        """门名括号里那几个字是这道门唯一有用的信息。"""
-        self.assertIn("候选人明确排除（英语口语沟通）", self._seg())
+    def test_the_gate_label_preserves_the_specific_reason(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import _cli
+        label, = re.findall(r"候选人明确排除（[^）]+）", self._seg())
+        self.assertEqual(_cli.gate_of(label), "候选人明确排除")
+        self.assertRegex(label, r"口语|英语|英文")
+        self.assertNotEqual(_cli.gate_of("英语口语不行"), "候选人明确排除")
 
     def test_it_says_this_gate_is_the_one_he_can_change(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"唯一你自己能改的")
-        self.assertIn("/job-rank --all", seg)
+        rule = self._seg()
+        self.assertRegex(rule, r"唯一.{0,8}(?:自己|用户).{0,6}改")
+        self.assertIn("/job-rank --all", rule)
 
 
 class TheLanguageLinePointsAtIt(unittest.TestCase):
@@ -113,18 +113,41 @@ class TheLanguageLinePointsAtIt(unittest.TestCase):
 
 class TheQuestionnaireAsksTheFollowUp(unittest.TestCase):
     def _seg(self) -> str:
-        block, = [p for p in SETUP.split("\n\n") if "语言" in p and "## 明确排除" in p and "## 求职偏好" in p]
-        return flat(block).replace("*", "")
+        from tests._rule_sections import raw_section
+        body = raw_section(SETUP, "语言", "## 明确排除", "## 求职偏好", "现居地", depth=3)
+        return re.sub(r"[\s*`]+", "", body).replace("##", "## ")
 
     def test_it_asks_whether_to_exclude(self):
-        self.assertRegex(self._seg(), r"语言.*(?:追问|询问|确认).*(?:不投|排除)")
-        self.assertRegex(self._seg(), r"不行.*读写.*不会说")
+        seg = self._seg()
+        self.assertRegex(seg, r"语言.*(?:追问|询问|确认).*(?:不投|排除)")
+        for signal in ("不行|不擅长|能力不足", "读写|书面", "不会说|不能说|无法口语"):
+            self.assertRegex(seg, signal)
+
+    def check_routes(self, seg):
+        marker = r"(?:回答|选择|答)?[「“]?(不投|排除|看情况|视情况)[」”]?(?:→|：|:|」|”)"
+        parts = re.split(marker, seg)
+        routes = list(zip(parts[1::2], parts[2::2]))
+        hard, = [body for key, body in routes if key in ("不投", "排除")]
+        soft, = [body for key, body in routes if key in ("看情况", "视情况")]
+        self.assertIn("## 明确排除", hard)
+        self.assertNotIn("## 求职偏好", hard)
+        self.assertNotRegex(hard, r"不(?:写|列|记|填|设|纳入).{0,4}排除")
+        self.assertNotRegex(soft, r"(?:写入|记入|填入|列入)## 明确排除")
+        self.assertRegex(hard, r"岗位条件|什么样的岗|哪些岗|排除的岗")
+        self.assertRegex(hard, r"(?:不要|不|不得|禁止).{0,8}(?:写|记).{0,8}(?:英语口语|能力|语言事实)")
+        self.assertIn("## 求职偏好", soft)
+        self.assertRegex(soft, r"不(?:写|列|作|记|设|纳入).{0,4}排除")
+        self.assertRegex(soft, r"减分|降分|扣分")
+        self.assertNotRegex(soft, r"(?:直接|一律)淘汰|判FAIL")
 
     def test_both_answers_have_a_destination(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"不投[^。]*## 明确排除[^。]*岗[^。]*不投")
-        self.assertRegex(seg, r"看情况[^。]*不写排除[^。]*## 求职偏好")
-        self.assertRegex(seg, r"不要写成[^。]*英语口语")
+        self.check_routes(self._seg())
+        example = ("答「看情况」不列为排除，记入## 求职偏好并减分。"
+                   "答「不投」把岗位条件写入## 明确排除，不写个人能力。")
+        self.check_routes(example)
+        for wrong in ("## 明确排除", "## 求职偏好", "不写个人能力", "减分"):
+            with self.subTest(removed=wrong), self.assertRaises(AssertionError):
+                self.check_routes(example.replace(wrong, ""))
 
 
 class TheGateReadsWiderThanOneSection(unittest.TestCase):

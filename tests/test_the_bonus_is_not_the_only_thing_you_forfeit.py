@@ -92,27 +92,27 @@ class TheThreeAreTreatedDifferently(unittest.TestCase):
     def test_the_penalty_one_cannot_be_negotiated_away(self):
         """它是你欠对方的 —— 拿去谈签字费是把两笔账搞混。"""
         r = next(r for r in self._rows() if "违约金" in r)
-        self.assertRegex(flat(r), r"不能拿去谈签字费")
-        self.assertRegex(flat(r), r"必须先算进去")
+        self.assertRegex(flat(r), r"(?:不|禁止).{0,8}(?:谈|抵).{0,6}签字费")
+        self.assertRegex(flat(r), r"(?:必须|应|须)先.{0,6}(?:算|计入)")
 
     def test_the_penalty_one_can_flip_the_decision(self):
         r = next(r for r in self._rows() if "违约金" in r)
-        self.assertRegex(flat(r), r"直接改变这个 offer 值不值")
+        self.assertRegex(flat(r), r"(?:改变|影响).{0,12}offer.{0,8}(?:值|取舍|决策)")
 
     def test_equity_estimate_uses_actual_terms(self):
-        self.assertIn("按归属表和估值", seg())
+        self.assertRegex(next(r for r in self._rows() if "期权" in r), r"归属表.{0,10}估值.{0,12}签字费")
 
 
 class TheTimingIsSpelledOut(unittest.TestCase):
     def test_it_says_calculate_before_negotiating(self):
-        self.assertRegex(seg(), r"顺序是先算后谈")
+        self.assertRegex(seg(), r"先.{0,4}算.{0,12}(?:后|再)谈")
 
     def test_it_says_when_the_leverage_disappears(self):
-        self.assertIn("提离职前先核对损失、可结算项和实际支出", seg())
+        self.assertRegex(seg(), r"离职前.{0,12}损失.{0,8}结算.{0,8}实际支出")
 
     def test_the_ordering_rule_it_leans_on_survives(self):
         """「先拿纸再提离职」是这一节最贵的一条，这一条建立在它上面。"""
-        self.assertRegex(flat(OFFER), r"书面 offer 到手、背调过了，再提离职")
+        self.assertRegex(flat(OFFER), r"书面 offer.{0,8}(?:到手|收到|落实).{0,5}背调.{0,6}过.{0,6}再.{0,4}离职")
 
 
 class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
@@ -120,8 +120,8 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 
     def test_it_points_at_his_own_paperwork(self):
         s = seg()
-        self.assertRegex(s, r"一律以你手上的协议原文为准")
-        self.assertRegex(s, r"别照抄任何转述（含本文）")
+        self.assertRegex(s, r"(?:本人|你|自己).{0,8}协议原文.{0,5}为准")
+        self.assertRegex(s, r"(?:别|不|禁止).{0,10}转述.{0,6}本文")
 
     def test_it_names_which_documents(self):
         """只说「看协议」他不知道翻哪一份。"""
@@ -133,12 +133,13 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
     def test_it_states_no_vesting_schedule_as_fact(self):
         """「四年归属」是行业常见做法，不是他那份协议的条款。"""
         s = seg()
-        self.assertIn("核对离职时未归属的那部分是否作废", s)
+        self.assertRegex(s, r"离职.{0,6}未归属.{0,10}(?:是否|会不会)作废")
         self.assertNotRegex(s, r"你的期权(会|将|按)")
 
     def test_it_follows_the_sibling_pattern(self):
         """同一份文件里中留服、社保断缴两条是同一个形状 —— 三处要一致。"""
-        self.assertIn("以中留服官网当期公告为准，别照抄任何转述", OFFER)
+        from tests._rule_sections import credential_source
+        credential_source(OFFER)
         self.assertRegex(flat(OFFER), r"以工作城市社保局当期口径\s*为准，别照抄任何转述")
 
     def test_the_legal_caveat_line_still_follows_it(self):
@@ -149,14 +150,14 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 class TheNeighboursSurvive(unittest.TestCase):
     def test_the_bonus_item_is_intact(self):
         s = flat(OFFER)
-        self.assertIn("核对发放时间、是否要求**发放时仍在职**", s)
-        self.assertRegex(s, r"已经离职、或现单位本来就没有年终奖的人")
+        self.assertRegex(s, r"发放时间.{0,12}是否.{0,10}发放.{0,6}在职")
+        self.assertRegex(s, r"已.{0,3}离职.{0,15}(?:没有|无)年终奖")
 
     def test_the_base_salary_item_is_intact(self):
         self.assertRegex(flat(OFFER), r"\*\*基本工资占薪资总额的多少。\*\*")
 
     def test_the_social_insurance_item_is_intact(self):
-        self.assertRegex(flat(OFFER), r"离职日到入职日中间有没有空一个自然月")
+        self.assertRegex(flat(OFFER), r"离职日.{0,6}入职日.{0,12}(?:空|断).{0,6}自然月")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

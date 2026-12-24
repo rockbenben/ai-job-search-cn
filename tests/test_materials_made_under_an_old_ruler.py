@@ -210,7 +210,8 @@ class TheQueueCanBeDrained(unittest.TestCase):
                 self.assertIsNone(sm._REREAD.search(t))
 
     def test_apply_records_the_stamp_in_the_evaluation(self):
-        self.assertRegex(APPLY, r"重跑日期[：:]\s*YYYY-MM-DD")
+        from tests._batch_rules import reread_stamp
+        self.assertTrue(sm._REREAD.search(reread_stamp(APPLY)))
 
 
 class TheRetractedConditionStaysRetracted(unittest.TestCase):
@@ -392,10 +393,13 @@ class TheAutoRunReportsIt(unittest.TestCase):
             import jd_store
             with (patch.object(build_dashboard, "find_applications", return_value=[dict(url=url, dir="job")]),
                   patch.object(jd_store, "load") as load):
+                from tests._batch_rules import reread_stamp
                 for status, stamp, count in (("live", "", 1), ("applied", "", 0),
                                              ("skipped", "", 0), ("expired", "", 0),
                                              ("live", "重跑日期：待补", 1),
-                                             ("live", "重跑日期：2030-01-01", 0)):
+                                             ("live", "重跑日期：2030-01-01", 0),
+                                             ("live", reread_stamp(AUTO), 0),
+                                             ("live", reread_stamp(APPLY), 0)):
                     with self.subTest(status=status, stamp=stamp):
                         snapshot.write_text(json.dumps({"jobs": [{"url": url, status: True}]}), encoding="utf-8")
                         evaluation.write_text(text + stamp, encoding="utf-8")
@@ -405,6 +409,17 @@ class TheAutoRunReportsIt(unittest.TestCase):
                             self.assertEqual([row["url"] for row in rows], [url] * count)
                             self.assertEqual([row["jdReady"] for row in rows], [jd_store.has_body(cached)] * count)
                             self.assertEqual(evaluation.read_text(encoding="utf-8"), text + stamp)
+
+                # 日期仅消除漏读的入队原因。库中分数或档位仍不同，必须保留差异。
+                evaluation.write_text(text + reread_stamp(APPLY), encoding="utf-8")
+                for score, verdict, flip in ((68, "值得投", False), (72, "跳过", True)):
+                    with self.subTest(score=score, verdict=verdict):
+                        entry.update(rank_score=score, rank_verdict=verdict)
+                        jobs.write_text(json.dumps({"seen": {"id": entry}}), encoding="utf-8")
+                        rows, _ = sm.plan("demo", out_urls=set())
+                        self.assertEqual([(r["url"], r["blind"], r["flip"]) for r in rows],
+                                         [(url, 0, flip)])
+                        self.assertEqual(sm.plan("demo", out_urls={sm._cli.norm_url(url)})[0], [])
 
 
 if __name__ == "__main__":

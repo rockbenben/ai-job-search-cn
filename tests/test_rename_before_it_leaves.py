@@ -25,16 +25,15 @@ TPL = (ROOT / "workflows" / "reference"
 
 
 def _general() -> str:
-    """「通用要求」那一节。"""
-    i = TPL.index("## 通用要求")
-    return TPL[i:TPL.index("\n## ", i + 4)]
+    from tests._rule_sections import raw_section
+    return raw_section(TPL, r"resume\.pdf", "网申", "聊天", "## 自检", depth=2)
 
 
 class TheRuleIsChannelAgnostic(unittest.TestCase):
     def test_it_lives_in_the_general_requirements(self):
         """挂在某一个渠道底下，就只有走那条渠道的人看得到。"""
-        self.assertRegex(_general(), r"有文件要离开这台机器",
-                         "改名那条还只挂在某个渠道底下")
+        self.assertRegex(_general(), r"文件.{0,12}(?:离开|外发|交出|发送).{0,12}改.{0,2}名")
+        self.assertLess(TPL.index(_general()), TPL.index("### 主动联系"))
 
     def test_the_trigger_is_the_file_not_the_channel(self):
         seg = _general()
@@ -44,8 +43,8 @@ class TheRuleIsChannelAgnostic(unittest.TestCase):
 
     def test_it_still_forbids_putting_it_in_the_message(self):
         """这句是给用户的操作备注 —— 写进话术小节就会被整段粘给对方。"""
-        self.assertRegex(_general(), r"只许写在\s*`## 自检`\s*里",
-                         "没挡住把操作备注粘给对方")
+        self.assertRegex(_general(), r"(?:只|仅).{0,8}`## 自检`")
+        self.assertRegex(_general(), r"源文件|原路径")
 
     def test_the_measurement_is_recorded(self):
         """确认改名规范写明了自检要求。"""
@@ -54,16 +53,17 @@ class TheRuleIsChannelAgnostic(unittest.TestCase):
 
 class TheSelfCheckLineAdaptsToTheCase(unittest.TestCase):
     def test_the_line_no_longer_says_email_only(self):
-        i = TPL.index("## 自检（不属于要发出去的内容")
-        seg = TPL[i:i + 900]
-        self.assertNotIn("发邮件前把附件改名", seg, "自检那一行还写着「发邮件前」")
-        self.assertIn("有文件要交出去时", seg, "自检那一行没改成按文件判")
+        from tests._rule_sections import outreach_check
+        rule = outreach_check(TPL)
+        self.assertRegex(rule, r"(?:有|需).{0,4}文件.{0,40}改名")
+        for channel in ("邮件", "网申", "聊天"):
+            self.assertIn(channel, rule)
+        self.assertNotRegex(rule, r"(?:仅|只在|发)邮件前.{0,6}改名")
+        self.assertRegex(rule, r"resume\.pdf.*<姓名>-<岗位>-简历\.pdf")
 
     def test_it_says_to_drop_the_line_when_unused(self):
-        """一条用不上的提醒留在那儿，下次真用得上时他也不会看了。"""
-        i = TPL.index("## 自检（不属于要发出去的内容")
-        self.assertRegex(TPL[i:i + 900], r"没有文件要交出去就删掉这一行",
-                         "没说清用不上时要删掉")
+        from tests._rule_sections import outreach_check
+        self.assertRegex(outreach_check(TPL), r"(?:没有|无|不交).{0,5}文件.{0,12}(?:删|省略|去掉)")
 
     def test_the_target_name_shape_is_unchanged(self):
         """`<姓名>-<岗位>-简历.pdf` 是国内的写法，别在改判据时顺手改掉它。"""

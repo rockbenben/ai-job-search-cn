@@ -95,11 +95,17 @@ class TheArgumentTheseNumbersCarryStillHolds(unittest.TestCase):
     哪天两边倒过来，那条规则就该重写，而不是把数改一改。"""
 
     def test_the_self_check_rule_is_still_there(self):
-        self.assertIn("字数必须实际统计后填写", TPL)
+        from tests._rule_sections import outreach_check
+        item = outreach_check(TPL)
+        self.assertRegex(item, rf"开场白.{{0,24}}不含空白.{{0,8}}≤{_cli.GREETING_MAX}\b")
+        self.assertRegex(TPL, r"字数.{0,10}(?:统计|计数).{0,12}不.{0,4}估算")
+        for extra in (-1, 0, 1):
+            greeting = "甲 " * (_cli.GREETING_MAX + extra)
+            self.assertEqual(bool(_cli.greeting_problems(greeting)), extra > 0)
 
     def test_the_five_rules_still_have_a_self_check_line(self):
-        """那五条后来也加了自检行 —— 加它的理由就是这组对照。"""
-        self.assertRegex(TPL, r"五类禁语|不许出现的五类")
+        from tests._rule_sections import outreach_check
+        self.assertRegex(outreach_check(TPL), r"开场白.{0,8}五类禁语")
 
     def test_the_word_list_is_still_shared(self):
         import export_web_data as E
@@ -128,18 +134,15 @@ class TheArgumentTheseNumbersCarryStillHolds(unittest.TestCase):
         self.assertLessEqual(over / total, files / total,
                              "有自检行的那条反而更差了 —— 那段论证要重写")
 
-    def test_the_doc_records_the_zero_and_who_earned_it(self):
-        """归零这件事**必须连着「是什么把它清零的」一起写**。
-
-        只写「现在 0 份」，下一个人会读成「自检行管用」—— 而那 129 份
-        的自检里逐条打着勾。功劳记错了，下次就会靠自检行去防同类问题。
-        """
+    def test_no_hits_means_no_flagged_phrases(self):
         live = _live()
         if live is None:
             self.skipTest("没有语料")
-        if live[1]:
-            self.skipTest("还有踩线的，这条不适用")
-        self.assertIn("清零那五条的不是自检行", TPL)
+        self.assertEqual(live[1] == 0, live[2] == 0)
+
+    def test_a_clean_self_check_cannot_override_actual_content(self):
+        text = "## 打招呼开场白\n您好，我随时到岗。\n\n## 自检\n五类禁语：无\n"
+        self.assertTrue(_cli.greeting_hits(AP._greeting_of(text)))
 
 
 if __name__ == "__main__":

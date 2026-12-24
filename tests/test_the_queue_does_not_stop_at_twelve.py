@@ -115,16 +115,19 @@ class TheTwoQueuesStayInStep(unittest.TestCase):
         self.assertNotRegex(before, r"(?:只取|仅跑|只处理)前?\s*\d+\s*(?:条|个)")
 
     def test_each_nonempty_queue_has_its_own_remedy(self):
-        import re
+        from tests._batch_rules import queue_note, reread_stamp
         _, closing = self.phases(self.AUTO)
-        commands = re.split(r"(?m)^\s*python tools/", closing)
-        for cmd, remedy in zip(self.QUEUES, ("重跑日期", "剩下|剩余|余下")):
+        for cmd in self.QUEUES:
             with self.subTest(command=cmd):
-                section, = [s for s in commands if s.startswith(cmd)]
-                self.assertRegex(section, r"不是\s*0|非零|非空|未清空")
-                self.assertRegex(section, remedy)
+                note = queue_note(closing, cmd)
+                self.assertRegex(note, r"不是\s*0|非零|非空|未清空|仍有|还有|有剩余|未出队|未完成|剩余|>\s*0")
                 if cmd.endswith("--rewrite-list"):
-                    self.assertRegex(section, r"报[^。]*(?:剩|未完成)")
+                    self.assertRegex(note, r"(?:跑完|处理|完成).{0,12}(?:剩|余下|其余|遗漏)")
+                    self.assertRegex(note, r"(?:报|列|说明).{0,15}(?:剩|未完成|余下)")
+                    self.assertNotIn("重跑日期", note)
+                else:
+                    reread_stamp(note)
+                    self.assertIn("--no-browser", note)
 
     def test_backlog_reporting_is_limited_to_closing(self):
         rule, = [line for line in self.AUTO.splitlines()

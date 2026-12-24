@@ -447,13 +447,41 @@ class SubmissionMaterialsAreDecidedPerJob(unittest.TestCase):
         self.assertRegex(self.rule, r"JD[^。]*没写[^。]*问用户")
 
     def test_missing_material_distinguishes_required_and_preferred(self):
-        row, = [line for line in self.rule.splitlines() if line.startswith("|") and "rank_score: null" in line]
-        self.assertRegex(row, r"没有.*必须[^。]*FAIL[^。]*优先[^。]*FLAG")
+        import build_dashboard as dashboard
+        row, = [line for line in self.rule.splitlines()
+                if line.startswith("|") and re.search(r"rank_score\s*:\s*null", line)]
+        self.assertRegex(row, r"没有|缺少|缺失")
+        for condition, expected in ((r"必须|必交|必需", "FAIL"), (r"优先|加分", "FLAG")):
+            outcome = re.search(rf"(?:{condition})[^。|]*?\b(FAIL|FLAG)\b", row)
+            self.assertIsNotNone(outcome)
+            self.assertEqual(outcome[1], expected)
         self.assertRegex(row, r"(?:不|禁止)[^。]*报通过")
         self.assertRegex(row, r"FAIL.*evaluation\.md.*不满足硬性条件")
+        verdict = re.search(r"不满足硬性条件[^」|。]*", row)[0]
+        self.assertTrue(dashboard.is_gate_fail("### 结论：" + verdict))
+        self.assertFalse(dashboard.is_gate_fail("### 结论：值得投\n仅缺加分项"))
+
+    def check_inventory(self, doc):
+        # 所有要求必须在同一个核对项里；不能从前面的规则说明拼出验收条件。
+        items = re.findall(r"(?m)^- \[ \] (.*(?:\n[ \t]+.+)*)", doc)
+        selected = [s for s in items if "材料" in s and re.search(r"每件|每一件|所有|全部|逐项|逐件", s)]
+        self.assertEqual(len(selected), 1)
+        item = selected[0]
+        self.assertNotRegex(item, r"(?:不用|无需|不必|不需要|不再).{0,8}(?:核对|区分|检查|排序|选序)")
+        for required in (r"已就位|已备齐|已备好|已准备", r"按.{0,8}(?:JD|岗位).{0,6}(?:选序|排序|排列)",
+                         r"缺失|缺少|缺什么|未备|没有", r"硬性条件|必交|必需", r"加分项|优先项|可选"):
+            self.assertRegex(item, required)
+        self.assertNotRegex(item, r"(?:缺失|缺少|缺件).{0,15}(?:照常通过|一律通过|均为加分项)")
 
     def test_checklist_accounts_for_every_material(self):
-        self.assertRegex(self.doc, r"(?m)^- \[ \] [^\n]*(?:每一件|每件|所有|全部)材料[^。]*已就位[^。]*硬性条件[^。]*加分项")
+        self.check_inventory(self.doc)
+
+    def test_inventory_allows_line_breaks_but_not_partial_acceptance(self):
+        item = "- [ ] 逐项核对材料。已备齐的按岗位排序。\n  缺失项区分必交和可选。"
+        self.check_inventory(item)
+        for term in ("逐项", "已备齐", "按岗位排序", "必交", "可选"):
+            with self.subTest(term=term), self.assertRaises(AssertionError):
+                self.check_inventory(item.replace(term, "") + "\n- [ ] " + term)
 
 
 class LicencesHaveExpiryAndScope(unittest.TestCase):
@@ -471,23 +499,17 @@ class LicencesHaveExpiryAndScope(unittest.TestCase):
 
     EVAL = ROOT / "workflows" / "reference" / "04-job-evaluation.md"
 
+    def _qualification(self):
+        from tests._rule_sections import section
+        return section(self.EVAL.read_text(encoding="utf8"), "有效期", "适用范围", "准入", "水平评价")
+
     def test_the_gate_checks_more_than_the_name(self):
-        t = self.EVAL.read_text(encoding="utf-8")
-        i = t.find("「有这个证」不等于")
-        self.assertNotEqual(i, -1, "资格门还是只判名字对不对")
-        seg = t[i:i + 2200]
-        for kw in ("有效期", "适用范围", "准入", "水平评价"):
-            with self.subTest(topic=kw):
-                self.assertIn(kw, seg, f"资格门没覆盖「{kw}」")
+        self.assertRegex(self._qualification(), r"证照|资格|持有")
 
     def test_unknown_expiry_is_a_flag_not_a_pass(self):
-        """资料里没写到期日 → 不许当成通过。静默 PASS 会让人到证件核验那天才知道。"""
-        t = self.EVAL.read_text(encoding="utf-8")
-        i = t.find("「有这个证」不等于")
-        self.assertNotEqual(i, -1, "框架里找不到资格门那一节，锚点变了")
-        seg = t[i:i + 2200]
-        self.assertIn("没写", seg)
-        self.assertIn("FLAG", seg, "缺日期/范围时没有降级为 FLAG")
+        rule = self._qualification()
+        self.assertRegex(rule, r"(?:没写|未知|未填|未提供).{0,10}(?:到期日|有效期).{0,8}范围.{0,18}FLAG")
+        self.assertNotRegex(rule, r"(?:没写|未知|未填).{0,18}范围.{0,8}(?:直接|默认)PASS")
 
     def test_setup_actually_asks_for_them(self):
         """评估端要用的字段，采集端得问——否则又是「评估端知道、采集端没问」。

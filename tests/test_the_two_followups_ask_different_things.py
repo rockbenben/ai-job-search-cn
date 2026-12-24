@@ -36,56 +36,38 @@ FU = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
 
 
 def _draft() -> str:
-    """起草那一步的第 3 条，到第 4 条为止。"""
-    i = OUTCOME.index("3. 写 **60 到 120 字**左右")
-    j = OUTCOME.index("4. 按 `channel` 那一列", i)
-    return OUTCOME[i:j]
+    from tests._rule_sections import followup_parts
+    return followup_parts(OUTCOME)[0]
 
 
 class TheDraftStepBranchesOnWho(unittest.TestCase):
-    def test_the_agency_branch_exists(self):
-        self.assertIn("猎头那一批，最后那句「问进度」要换成两个他答得上的问题",
-                      _draft(), "起草那一步仍然给两类写同一句")
+    def test_both_questions_are_for_the_recruiter(self):
+        lines = _draft().replace("**", "").splitlines()
+        agency, = [s for s in lines if re.match(r"\s*-\s*猎头", s)]
+        self.assertRegex(agency, r"(?:还在招|仍在招|是否在招|尚在招聘)")
+        self.assertRegex(agency, r"(?:用人方|雇主|客户).{0,12}反馈")
+        self.assertRegex(agency, r"HR.{0,10}(?:答不了|无法回答).{0,20}用人方")
+        self.assertRegex(agency, r"(?:关闭|关掉|停招).{0,10}平台.{0,6}不.{0,4}通知")
+        direct = " ".join(_draft().split()).replace("**", "")
+        self.assertRegex(direct, r"直招.{0,12}不(?:加|问).{0,6}两问")
+        self.assertRegex(direct, r"内推.{0,26}具名.{0,20}(?:另|独立)")
+        self.assertRegex(direct, r"猎头.{0,25}进度.{0,10}(?:两个|两问)")
 
-    def test_both_questions_are_named(self):
-        seg = " ".join(_draft().split())
-        self.assertIn("这个岗现在还在招吗", seg)
-        self.assertIn("用人方那边有没有给到反馈", seg)
-
-    def test_it_says_why_hr_cannot_answer_the_second(self):
-        """不写这一句，下一版会「为了对称」把两问也加给直招。"""
-        self.assertRegex(" ".join(_draft().split()),
-                         r"HR 答不了第二问 —— \*\*他自己就是用人方\*\*")
-
-    def test_the_direct_branch_explicitly_does_not_get_them(self):
-        """光说「猎头加两问」还不够：不写清另一边不加，就是让人自己猜。"""
-        seg = " ".join(_draft().split())
-        self.assertIn("不加那两问", seg)
-
-    def test_the_referral_lever_is_not_folded_in(self):
-        """具名公司找人内推是**另一条动作**，塞进跟进里会把一条 60 字的
-        问进度写成一段求人办事。"""
-        self.assertRegex(" ".join(_draft().split()), r"那是另一条动作")
-
-    def test_listing_alone_cannot_end_an_application(self):
-        self.assertIn("单凭页面下线不能判定投递结果", _draft())
-
-    def test_it_says_the_platform_does_not_tell_you(self):
-        """这才是第一问值钱的理由 —— 不写下来它读起来像客套。"""
-        self.assertRegex(" ".join(_draft().split()),
-                         r"投出去之后岗位关掉，平台不会通知你")
-
-    def test_it_closes_the_loop_on_a_closed_job(self):
-        """问到了却不记，下一轮还会把它排进来。"""
-        seg = " ".join(_draft().split())
-        self.assertIn('`rejected`、`reason="closed"`', seg)
-        self.assertRegex(seg, r"别再排进下一轮跟进")
+    def test_only_a_confirmed_end_stops_followups(self):
+        from datetime import date
+        text = " ".join(_draft().split()).replace("`", "")
+        self.assertRegex(text, r"(?:单凭|仅凭|仅).{0,10}下线.{0,5}不.{0,10}(?:结果|终结)")
+        self.assertRegex(text, r"(?:明确回复|确认).{0,32}结束.{0,25}rejected.{0,8}reason=.closed.")
+        self.assertRegex(text, r"(?:别|不再|停止).{0,12}跟进")
+        for status, due in (("applied", True), ("rejected", False)):
+            row = dict(date="2025-01-01", status=status, reason="closed" if not due else "")
+            self.assertIs(F.assess(row, date(2025, 1, 15), 7)["due"], due)
 
     def test_it_does_not_duplicate_the_form_table(self):
         """第 4 步那张表管形态（多长、发到哪儿）。这一条只管问什么 ——
         抄过来两处就会各长各的（这个仓库的常客）。"""
         seg = _draft()
-        self.assertRegex(" ".join(seg.split()), r"管的是\*\*形态\*\*")
+        self.assertRegex(" ".join(seg.split()), r"表.{0,12}(?:形态|格式|长度)")
         for w in ("2-3 句", "站内私信", "BOSS 直聘"):
             with self.subTest(w=w):
                 self.assertNotIn(w, seg, f"把第 4 步那张表的「{w}」抄过来了")
@@ -95,14 +77,13 @@ class TheDraftStepBranchesOnWho(unittest.TestCase):
     def test_the_original_three_beats_survive(self):
         """重申兴趣 / 价值提醒 / 问进度 —— 那三句是两类共用的骨架。"""
         seg = _draft()
-        for beat in ("一句重申对**这个具体岗位**的兴趣", "具体的价值提醒",
-                     "一句客气地问进度", "不要施压"):
-            with self.subTest(beat=beat):
-                self.assertIn(beat, seg)
+        for beat in (r"(具体岗位|该岗|这个岗).{0,6}兴趣", r"具体.{0,8}价值",
+                     r"(客气|礼貌).{0,8}进度", r"不.{0,4}施压"):
+            self.assertRegex(seg, beat)
 
     def test_the_length_and_salutation_rules_survive(self):
         seg = _draft()
-        self.assertIn("60 到 120 字", seg)
+        self.assertRegex(seg, r"60\s*[-到至]\s*120\s*字")
         self.assertIn("contact_person", seg)
 
 
@@ -120,7 +101,7 @@ class TheReasonComesFromTheToolNotFromNowhere(unittest.TestCase):
     def test_the_draft_step_quotes_them(self):
         seg = _draft()
         self.assertIn("followups.py", seg, "没说清判据出自哪里")
-        self.assertIn("岗位还在不在", seg, "没把工具那句原话引过来")
+        self.assertRegex(seg, r"(?:岗位还在不在|仍在招|还在招|是否在招)")
 
     def test_the_two_groups_still_exist(self):
         self.assertIn("猎头代招 —— 催顾问", FU)

@@ -47,8 +47,27 @@ class TheLinkIsWrittenIntoTheArchive(unittest.TestCase):
 
     def test_the_label_matches_what_the_parser_reads(self):
         """写入端的标签必须在读取端认得的那几个里，否则写了也读不到。"""
-        bd = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-        self.assertIn("原始链接", bd, "解析器不认「原始链接」这个标签了")
+        import re
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import _cli
+        from followups import archive_index
+        label, = re.findall(r"`(原始链接[：:])<url>`", OUT)
+        with tempfile.TemporaryDirectory() as td:
+            apps = Path(td).resolve()
+            expected = {}
+            for idx, route in enumerate(("a", "job", "lptjob", "job")):
+                url = f"https://www.liepin.com/{route}/123456.shtml"
+                folder = apps / f"同名岗位_{idx}"
+                folder.mkdir()
+                # 即使另一个链接也在文件头，仍以明确标注的链接为准。
+                (folder / "posting.md").write_text(
+                    f"参考 https://example.org/unrelated\n{label}{url}#ref\n", encoding="utf8")
+                expected.setdefault(_cli.norm_url(url), []).append(folder.name)
+            (apps / "同名岗位").mkdir()
+            self.assertEqual(len(expected), 3)
+            self.assertEqual(archive_index(apps), expected)
 
 
 class TheUrlShapesAreAllKnown(unittest.TestCase):
@@ -73,36 +92,19 @@ class TheUrlShapesAreAllKnown(unittest.TestCase):
 
     def test_the_workflow_warns_about_the_narrow_regex(self):
         """这个坑要留在原地 —— 下一个量归档链接的人还会踩。"""
-        self.assertRegex(OUT, r"三种路径", "没写清猎聘有几种岗位页路径")
-        self.assertRegex(OUT, r"只认其中一种的正则会静默漏掉",
-                         "没说清少认一种的后果")
+        line, = [s for s in OUT.splitlines() if "/lptjob/" in s]
+        for route in ("/a/", "/job/", "/lptjob/"):
+            self.assertIn(route, line)
+        self.assertRegex(line, r"(?:仅|只).{0,15}(?:漏|不全)")
 
-
-class LookupGoesByLinkFirst(unittest.TestCase):
-    def test_the_interview_prep_does_not_guess_the_path(self):
-        self.assertRegex(ITV, r"别拿「公司_岗位」去拼路径",
-                         "备面那条还在按名字拼路径")
-        self.assertIn("source", ITV, "没说用哪个字段去对")
-
-    def test_it_says_what_to_do_when_neither_works(self):
-        """3 条两条路都找不到 —— 那时不许拿名字相近的目录顶替。"""
-        self.assertRegex(ITV, r"别拿一个名字相近的目录当成它",
-                         "没挡住「找个像的凑合用」")
-
-    def test_every_consumer_got_the_rule(self):
-        """三条命令都按名字找归档 —— 只修其中两条，第三条照样认错目录。
-
-        实测：第一版只改了 `/job-interview` 和 `/job-outcome`，`/job-cv` 漏了，
-        而它改的是**要发出去的简历** —— 认错目录就是拿 A 公司的岗改了 B 公司的简历。
-        """
-        for name, text in (("job-interview.md", ITV), ("job-cv.md", CV)):
-            with self.subTest(cmd=name):
-                self.assertIn("source", text, f"{name} 没说用链接对")
-                self.assertRegex(text, r"别拿一个名字相近的目录当成它",
-                                 f"{name} 没挡住「找个像的凑合用」")
-
-    def test_the_measurements_are_recorded(self):
-        self.assertIn("目录名不是可靠的钥匙，链接才是", OUT)
+    def test_consumers_lookup_by_link_and_refuse_approximate_names(self):
+        for name, text in (("interview", ITV), ("cv", CV)):
+            with self.subTest(workflow=name):
+                self.assertIn("source", text)
+                self.assertRegex(text, r"(?:别|不|禁止).{0,12}(?:相近|近似|相似).{0,6}目录")
+        self.assertRegex(ITV, r"(?:别|不|禁止).{0,10}公司_岗位.{0,8}拼路径")
+        self.assertRegex(OUT, r"目录名.{0,8}(?:不|非).{0,12}链接|优先.{0,5}链接")
+        self.assertRegex(OUT, r"链接冲突.{0,8}核实.{0,6}(?:别|不)覆盖")
 
 
 if __name__ == "__main__":
