@@ -379,9 +379,9 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
 
     def _loop_block(self) -> list:
         t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        i = t.index("## 循环")
-        seg = t[i:t.index("### 每批都要跑的机械步骤", i)]
-        return seg.splitlines()
+        section, = [s for s in re.split(r"(?m)^## ", t)
+                    if "/job-rank --auto --no-apply" in s and "/job-scrape --no-rank" in s]
+        return section.splitlines()
 
     def test_target_is_checked_before_the_refill_branch(self):
         from auto_progress import next_step, progress, round_progress
@@ -395,9 +395,9 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
         lines = "\n".join(self._loop_block())
         self.assertIn("/job-scrape --no-rank", lines)
         self.assertIn("/job-rank --auto --no-apply", lines)
-        self.assertIn("先完成当前轮的评分，再跳出循环", lines)
+        self.assertRegex(lines, r"(?:完成|评完)[^。\n]*评分[^。\n]*(?:跳出|退出|结束)循环")
         rank = RANK.read_text(encoding="utf-8")
-        self.assertIn("收到 `--no-apply` 时，写回、刷新总览和报告照常完成", rank)
+        self.assertRegex(rank, r"--no-apply[^。\n]*写回[^。\n]*刷新[^。\n]*报告[^。\n]*(?:完成|继续|照常)")
 
     def test_the_stop_table_still_lists_target(self):
         """停手条件表里那一行也要在 —— 两处说的是同一件事，缺一处就又对不上。"""

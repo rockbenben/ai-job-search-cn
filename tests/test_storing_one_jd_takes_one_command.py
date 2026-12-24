@@ -1,26 +1,8 @@
-# -*- coding: utf-8 -*-
-"""落库这条规则一直没人执行，因为执行它要造一个文件。
-
-`job-rank.md` 写着「读到的 JD 正文当场存进详情库，不要读完就扔」。但在
-2026-08-26 之前，落库只有 `--import-from <目录>` 一条路：读页面的人手上只有
-一段正文，为了存它得先拼出详情 JSON、写到某个临时目录、再收一次。
-
-全库实测（2026-08-26）：**191 个**岗的判词写着读过 JD 正文而详情库里查不到
-（猎聘 113、BOSS 48、智联 14、前程 10）。同一天一轮 `/job-auto` 评了 13 个岗，
-落库 4 个 —— 正好是当轮要出材料的那 4 个，其余 9 个照旧只读不存。
-
-**摩擦大的规则不会被执行**，写多少遍都一样。所以修的不是文档，是那条路：
-`--save <职位链接>`，正文从标准输入进，一步到位。
-
-## 两处「看起来成功」的陷阱，这里都钉着
-
-- **标题不让调用方给。** 库里的键是 `stable_id(url, title)`，标题差一个字，
-  存进去的这份就再也读不回来 —— 而它写了盘、有文件、不报错。所以标题从
-  `seen_jobs.json` 那条取，链接对不上就停。
-- **正文太短的不收。** 判据与 `--import-from` 同源（`has_body`）。几十个字的
-  占位收进来，`/job-rank` 会以为抓过了，然后拿那一句话去打分——比没有更糟。
-"""
+"""Store a JD from stdin without a separate JSON file, using the original library key."""
+import io
 import json
+import re
+from contextlib import redirect_stdout
 import sys
 import unittest
 from pathlib import Path
@@ -109,11 +91,12 @@ class OneCommandStoresIt(unittest.TestCase):
 
 class TheTwoSilentFailuresAreRefused(unittest.TestCase):
     def test_an_unknown_link_stops_and_says_what_to_type(self):
-        with _Bench():
+        with _Bench() as b:
             with self.assertRaises(SystemExit) as cm:
                 st.save_from_text("u", "https://example.com/nope", BODY, apply=True)
             msg = str(cm.exception)
-            self.assertIn("职位库里没有这条链接", msg)
+            self.assertRegex(msg, "没有|不存在|找不到|未找到")
+            self.assertIsNone(b.stored())
             self.assertIn("/job-scrape", msg, "没给该敲的那条命令")
 
     def test_the_caller_cannot_pass_a_title(self):
@@ -126,32 +109,39 @@ class TheTwoSilentFailuresAreRefused(unittest.TestCase):
         with _Bench() as b:
             with self.assertRaises(SystemExit) as cm:
                 st.save_from_text("u", URL, "就一句话", apply=True)
-            self.assertIn("以为抓过", str(cm.exception))
+            self.assertIn(str(st._cli.JD_MIN_BODY), str(cm.exception))
             self.assertIsNone(b.stored(), "拒了却还是写了盘")
 
     def test_the_threshold_is_the_shared_one(self):
         """判据与 `--import-from` 同源，不许在这里另写一个数。"""
-        src = (ROOT / "tools" / "jd_store.py").read_text(encoding="utf-8")
-        i = src.index("def save_from_text(")
-        body = src[i:src.index("\ndef ", i + 10)]
-        self.assertIn("has_body(", body, "没走共用的判据")
-        self.assertNotIn("len(body) <", body, "自己又写了一个长度阈值")
+        minimum = st._cli.JD_MIN_BODY
+        with _Bench() as b, mock.patch.object(st, "has_body", wraps=st.has_body) as shared:
+            with self.assertRaises(SystemExit):
+                st.save_from_text("u", URL, "字" * (minimum - 1), apply=True)
+            self.assertTrue(shared.called)
+            self.assertIsNone(b.stored())
+            shared.reset_mock()
+            st.save_from_text("u", URL, "字" * minimum, apply=True)
+            self.assertTrue(shared.called)
+            self.assertEqual(len(b.stored()["description"]), minimum)
 
 
 class TheWorkflowNamesTheCommand(unittest.TestCase):
-    """`AGENTS.md`：凡是告诉用户接下来做什么的地方，都要写出该敲的命令。"""
+    def test_both_save_sites_select_stdin_for_browser_text(self):
+        sections = re.split(r"(?m)^#{2,3} +", RANK)
+        capture, = [s for s in sections if "fetch_details.py --missing" in s]
+        batch, = [s for s in sections if "--import-from" in s and "deferred" in s]
+        save = r"python tools/jd_store\.py --save <[^>]+> --apply"
+        self.assertRegex(capture, rf"(?:当场|立即|马上)[^。]*(?:存|写入)[\s\S]*?{save}\s*<<")
+        self.assertRegex(batch, rf"--import-from [^。\n]*--apply[^。]*浏览器[^。]*{save}[^。]*(?:标准输入|stdin)")
 
-    def test_the_rule_carries_a_runnable_line(self):
-        i = RANK.index("读到的 JD 正文当场存进详情库")
-        self.assertIn("jd_store.py --save", RANK[i:i + 700],
-                      "规则还在，命令没跟上 —— 这正是它 191 次没被执行的原因")
-
-    def test_the_second_site_names_it_too(self):
-        i = RANK.index("本步新抓到的 JD 一律存进详情库")
-        self.assertIn("--save", RANK[i:i + 400])
-
-    def test_the_incident_is_on_record(self):
-        self.assertRegex(RANK, r"摩擦大的规则(不[易会被]|难)")
+    def test_single_command_from_workflow_round_trips_without_json(self):
+        args, = re.findall(r"(?m)^python tools/jd_store\.py (--save <[^>]+> --apply) <<", RANK)
+        flags = re.sub(r"<[^>]+>", URL, args).split()
+        with _Bench() as b, redirect_stdout(io.StringIO()), mock.patch("sys.stdin", io.StringIO(BODY)):
+            self.assertEqual(st.main(["--user", "u", *flags]), 0)
+            self.assertEqual(b.stored()["description"], BODY)
+            self.assertEqual(b.stored()["title"], "AI产品经理")
 
 
 if __name__ == "__main__":

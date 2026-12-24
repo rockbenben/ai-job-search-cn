@@ -29,7 +29,6 @@
 """
 import json
 import pathlib
-import re
 import sys
 import unittest
 
@@ -38,14 +37,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_dashboard as bd  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
 EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 def ps(**over):
@@ -87,29 +79,17 @@ class ItFiresOnlyWhenItMatters(unittest.TestCase):
             [{"name": "甲", "enabled": False, "everSellable": 5},
              {"name": "乙", "enabled": True, "everSellable": 1}]))
 
-    def test_it_judges_by_the_cumulative_count(self):
-        """**拿「现在还剩」判会把最该开回来的那家判成最没用的。**"""
-        i = EX.index("def off_supply(portals: list):")
-        body = EX[i:EX.index("def portal_rows(", i)]
-        self.assertIn("everSellable", body)
-        self.assertNotIn('"sellable"', body)
+    def test_cumulative_share_is_reported_without_changing_the_switch(self):
+        rows = ps(猎聘={"sellable": 0}, BOSS={"sellable": 16})
+        before = [dict(r) for r in rows]
+        self.assertEqual(ex.off_supply(rows)[:3], ("猎聘", 104, 84))
+        self.assertEqual(rows, before)
 
-    def test_the_reason_is_recorded(self):
-        i = EX.index("def off_supply(portals: list):")
-        seg = flat(EX[i:EX.index("def portal_rows(", i)])
-        # 首行也要钉：它说清了返回值是什么、以及触发条件。只钉正文的话，
-        # 把首行换成「关掉的渠道里贡献最大的那家。」照样绿（变异实测）。
-        self.assertRegex(seg, r"如果它占了可投供给的大头 → \(名字, 个数, 占比\)")
-        self.assertRegex(seg, r"贡献了 83% 可投岗的那家是关着的")
-        self.assertRegex(seg, r"拿到的会是应有的三分之一")
-        self.assertRegex(seg, r"不替他决定开不开")
-        self.assertIn("2026-08-24", seg)
-
-    def test_the_threshold_says_why_it_is_not_always_on(self):
-        i = EX.index("OFF_SUPPLY_SHARE = ")
-        seg = flat(EX[max(0, i - 500):i])
-        self.assertRegex(seg, r"不是每次都说")
-        self.assertRegex(seg, r"报它是噪音")
+    def test_sample_size_and_majority_are_independent(self):
+        for total, off, expected in [(9, 8, False), (10, 5, False), (10, 6, True)]:
+            rows = [dict(name="甲", enabled=False, everSellable=off),
+                    dict(name="乙", enabled=True, everSellable=total-off)]
+            self.assertEqual(bool(ex.off_supply(rows)), expected)
 
 
 class TheSentenceIsUsable(unittest.TestCase):
@@ -127,18 +107,18 @@ class TheSentenceIsUsable(unittest.TestCase):
 
     def test_it_states_the_consequence(self):
         """「你关了一家」不是行动依据 —— 要说清照建议做会少拿多少。"""
-        self.assertRegex(self._n(), r"不开回来，这一轮补到的会少一大半")
+        self.assertRegex(self._n(), r"(?:不开|未开)[^。]*少[^。]*半")
 
     def test_it_says_where_to_switch_it_back(self):
         """`AGENTS.md`：每一处引导都要写出该怎么动手。"""
-        self.assertRegex(self._n(), r"在这一页的「招聘网站」那一段点一下")
+        self.assertRegex(self._n(), r"(?:这|当)一?页[^。]*招聘网站[^。]*(?:点|勾|开)")
 
     def test_a_chinese_name_gets_no_spaces(self):
         """一律加空格会印出「你把 猎聘 关掉了」。"""
-        self.assertIn("你把猎聘关掉了", self._n())
+        self.assertRegex(self._n(), r"[一-鿿]猎聘[一-鿿]")
 
     def test_a_latin_name_does_get_spaces(self):
-        self.assertIn("你把 BOSS 关掉了", bd.off_supply_note(("BOSS", 40, 60)))
+        self.assertIn(" BOSS ", bd.off_supply_note(("BOSS", 40, 60)))
 
     def test_no_markdown_or_jargon(self):
         n = self._n()
@@ -152,11 +132,11 @@ class TheSentenceIsUsable(unittest.TestCase):
         n = self._n()
         self.assertNotRegex(n, r"应该开|必须开|把它开回来吧")
 
-    def test_the_reason_is_recorded(self):
-        i = BD.index("def off_supply_note(")
-        seg = flat(BD[i:BD.index("def season_note(", i)])
-        self.assertRegex(seg, r"这里不重判")
-        self.assertRegex(seg, r"此前它们\s*从不照面")
+    def test_presentation_does_not_recalculate_the_share(self):
+        for share in (32, 65):
+            note = bd.off_supply_note(("智联", 8, share))
+            self.assertIn(f"{share}%", note)
+            self.assertIn("智联", note)
 
 
 class ItReachesBothPiecesOfAdvice(unittest.TestCase):
@@ -164,31 +144,25 @@ class ItReachesBothPiecesOfAdvice(unittest.TestCase):
 
     SLACK = [7, 7, 8, 8, 8]
 
-    def test_the_season_line_carries_it(self):
+    def test_the_season_line_keeps_the_advice_and_appends_the_cost(self):
         import datetime as dt
-        got = bd.season_note(self.SLACK, dt.date(2026, 8, 24), "在职",
-                             ready=60, off_supply=("猎聘", 104, 84))
-        self.assertIn("旺季用来补新的", got)
-        self.assertIn("你把猎聘关掉了", got)
-
-    def test_the_season_line_is_unchanged_without_it(self):
-        import datetime as dt
-        got = bd.season_note(self.SLACK, dt.date(2026, 8, 24), "在职",
-                             ready=60)
-        self.assertIn("旺季用来补新的", got)
-        self.assertNotIn("关掉了", got)
+        args = (self.SLACK, dt.date(2026, 8, 24), "在职")
+        base = bd.season_note(*args, ready=60)
+        cost = ex.off_supply(ps())
+        with_note = bd.season_note(*args, ready=60, off_supply=cost)
+        self.assertRegex(base, "旺季[^。]*补")
+        self.assertIn(base, with_note)
+        self.assertIn(bd.off_supply_note(cost), with_note)
+        self.assertNotIn("猎聘", base)
 
     def test_the_restock_branch_carries_it(self):
-        """锚点那句 2026-10-14 改过（「跑一轮补货」→「跑一轮 /job-auto 补货」）。
-
-        **锚点跟着文案走，判据没变**：要验的还是「关掉了一家主力渠道时，
-        补货那条建议会把这件事说出来」，而不是那句文案长什么样。
-        原来那句「跑一轮补货，抓完会自动评分排序」是 2026-08-13 写的，
-        而同一支的命令当天就已经该是 `/job-auto`（它抓完不出材料）——
-        2026-10-14 一并改对。
-        """
-        i = BD.index("越少越不该停下找岗")
-        self.assertIn("off_supply_note", BD[i:i + 400])
+        counts = dict(interviewing=0, ranked=3, applied=0)
+        for cost in (None, ex.off_supply(ps())):
+            note, command = bd.next_step(dict(counts, off_supply=cost), True, n_sellable=0)
+            self.assertEqual(command, "/job-auto")
+            self.assertEqual("猎聘" in note, bool(cost))
+            if cost:
+                self.assertIn(bd.off_supply_note(cost), note)
 
     def test_the_exporter_feeds_it(self):
         self.assertIn('counts["off_supply"] = off_supply(_portals)', EX)

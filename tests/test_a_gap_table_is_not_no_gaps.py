@@ -37,7 +37,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 
@@ -112,8 +111,6 @@ class TheTableShapeIsRead(unittest.TestCase):
         got = ex.parse_gaps(TABLE)
         self.assertNotIn("*", got[0]["kind"])
         self.assertIn("决定性", got[0]["kind"])
-        i = EX.index('sev = plain(')
-        self.assertLess(EX.index("def parse_gaps("), i)
 
     def test_the_how_column_becomes_the_detail(self):
         got = ex.parse_gaps(TABLE)
@@ -183,73 +180,42 @@ class BothShapesInOneSectionAreBothKept(unittest.TestCase):
     def test_nothing_is_counted_twice(self):
         self.assertEqual(len(ex.parse_gaps(self.BOTH)), 2)
 
-    def test_the_reason_is_at_the_code(self):
-        i = EX.index("def parse_gaps(")
-        seg = " ".join(EX[i:EX.index("\ndef ", i + 10)].replace("#", " ").split())
-        self.assertRegex(seg, r"不提前返回")
-        self.assertRegex(seg, r"不会重复计数")
+    def test_table_and_bullet_preserve_distinct_values(self):
+        self.assertEqual(ex.parse_gaps(self.BOTH), [
+            dict(claim="表格来的", detail="说法", kind="中"),
+            dict(claim="项目符号来的", detail="实情", kind=""),
+        ])
 
 
 class TheTableBranchUsesTheSharedTableReader(unittest.TestCase):
-    """表头认法不许再写一套 —— `parse_gates` 已经有一份。"""
+    def test_results_follow_shared_table_reader_and_column_resolution(self):
+        from unittest.mock import patch
+        with patch.object(ex, "parse_table", return_value=(
+                ["说明", "程度", "差距"], [["原文|说明", "**低**", "新增缺口"]])) as table, \
+                patch.object(ex, "_col", wraps=ex._col) as col:
+            got = ex.parse_gaps(TABLE)
+        table.assert_called_once()
+        self.assertGreaterEqual(col.call_count, 3)
+        self.assertEqual(got, [dict(claim="新增缺口", kind="低", detail="原文|说明")])
 
-    def _body(self) -> str:
-        i = EX.index("def parse_gaps(")
-        return EX[i:EX.index("\ndef ", i + 10)]
-
-    def test_it_calls_parse_table(self):
-        self.assertIn("parse_table(", self._body())
-
-    def test_it_uses_the_shared_column_matcher(self):
-        self.assertIn("_col(header,", self._body())
-
-    def test_it_does_not_hand_roll_a_pipe_split(self):
-        self.assertNotIn('.split("|")', self._body(),
-                         "又手写了一遍表格切分")
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _doc(self) -> str:
-        i = EX.index("def parse_gaps(")
-        return " ".join(EX[i:EX.index("    lines = text.splitlines()", i)].split())
-
-    def test_it_names_the_dangerous_class(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"把「上游丢了数据」 说成「核对过没问题」"
-                              r"|把「上游丢了数据」说成「核对过没问题」")
-        self.assertRegex(seg, r"它就在这个函数自己身上发生了")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"\*\*52 份写成了表格\*\*")
-        self.assertRegex(seg, r"\*\*137 条缺口\*\*一条都没进面板")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_who_is_off_spec_this_time(self):
-        """和 `parse_quality` 那次方向相反 —— 不写清会被当成同一件事。"""
-        seg = self._doc()
-        self.assertRegex(seg, r"这次跑偏的是写手，不是解析器")
-
-    def test_it_justifies_accepting_the_off_spec_shape(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"已经写在盘上了")
-        self.assertRegex(seg, r"比 bullet 多一列")
-
-    def test_it_says_why_kind_is_safe_to_share(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"719 条缺口的 `kind` 全是空的")
-        self.assertRegex(seg, r"不编造分类")
+    def test_all_column_orders_preserve_the_full_row(self):
+        from itertools import permutations
+        cells = {"说明": "如实说明", "程度": "**高**", "差距": "经验不足"}
+        for order in permutations(cells):
+            with self.subTest(order=order):
+                body = "## 缺口\n|" + "|".join(order) + "|\n|---|---|---|\n|"
+                body += "|".join(cells[k] for k in order) + "|\n"
+                self.assertEqual(ex.parse_gaps(body),
+                                 [dict(claim="经验不足", detail="如实说明", kind="高")])
 
     def test_the_spec_still_prescribes_a_bullet(self):
-        """规格给的仍是 bullet（表格那一支是写手长出来的，不是规格）。
-
-        2026-08-25 那一行加了个尾巴（`；能说清不能写成什么就带上……`）——
-        **加尾巴可以，把 bullet 换成表格不行**。所以这里不再钉整行原文，
-        钉的是「以 `- ...（如实写，不美化` 开头」这个形状。
-        """
-        i = EVAL.index("### 缺口")
-        seg = EVAL[i:EVAL.index("### 职位真伪信号", i)]
-        self.assertRegex(seg, r"(?m)^- \.\.\.（如实写，不美化[；)）]")
+        body = re.split(r"(?m)^### ", EVAL.split("### 缺口\n", 1)[1])[0]
+        body = re.sub(r"(?s)<!--.*?-->", "", body).strip()
+        self.assertRegex(body, r"^- \.\.\.")
+        self.assertRegex(body, r"如实|真实")
+        self.assertRegex(body, r"不美化|不得美化|禁止美化")
+        self.assertEqual(ex.parse_gaps("### 缺口\n" + body.split("...")[0] + "经验不足——两年"),
+                         [dict(claim="经验不足", detail="两年", kind="")])
 
 
 if __name__ == "__main__":

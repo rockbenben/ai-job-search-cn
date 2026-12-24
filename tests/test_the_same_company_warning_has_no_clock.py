@@ -55,10 +55,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from _live import user_or_skip  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 JR = (ROOT / "web" / "src" / "components"
       / "JobReadout.tsx").read_text(encoding="utf-8")
-TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
 
 
 def flat(s: str) -> str:
@@ -147,122 +145,43 @@ class TheNumberHasExactlyOneHome(unittest.TestCase):
                 self.assertNotIn("sentSameCompany",
                                  (ROOT / f).read_text(encoding="utf-8"))
 
-    def test_the_reason_is_recorded_on_the_constant(self):
-        i = EX.index("SAME_COMPANY_DAYS = ")
-        seg = flat(EX[max(0, i - 1400):i])
-        self.assertRegex(seg, r"别让措辞跑在数字前面")
-        self.assertRegex(seg, r"碰巧")
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"3~6 个月）的\*\*下限\*\*")
-        # 实测那两个数是这一条全部的分量 —— 「碰巧对」不写出来就只是个断言
-        self.assertRegex(seg, r"85 条投递全落在 3~14 天内")
-        self.assertRegex(seg, r"一条都没出窗口")
-
-    def test_it_says_why_the_date_matters_more_than_the_number(self):
-        i = EX.index("SAME_COMPANY_DAYS = ")
-        seg = flat(EX[max(0, i - 1400):i])
-        self.assertRegex(seg, r"不用替我的 90 背书")
-
-
-class TheDatesActuallyGetCollected(unittest.TestCase):
-    def test_the_exporter_keeps_dates_not_just_a_count(self):
-        # 锚在声明那一行，不是裸「_sent_at」（它在这个文件里有三处，
-        # `index()` 会取到注释里的那一处 —— `test_test_anchors_are_unambiguous` 拦过）
-        i = EX.index("_sent_at: dict[str, list[str]]")
-        seg = EX[i:EX.index("_now = _dt.date.today()", i)]
-        self.assertNotIn("collections.Counter", seg,
-                         "又退回只计数了 —— 那就说不出「短期内」是真是假")
-        self.assertIn('_a.get("date")', seg)
-
-    def test_it_parses_dates_through_the_canonical_helper(self):
-        """台账是人手填的，正本 `_days_since` 认四种写法。"""
-        i = EX.index("_note = same_company_note(")
-        self.assertIn("_days_since(", EX[max(0, i - 400):i])
-
-    def test_it_reports_the_most_recent_one(self):
-        """投过 5 个岗、最早那个在去年 —— 要紧的是**最近**那次。"""
-        i = EX.index("_note = same_company_note(")
-        self.assertIn("min(_ago)", EX[i:i + 200])
-
-
-class TheTypeSaysWhereTheSentenceIsBuilt(unittest.TestCase):
-    def test_it_is_a_string_now(self):
-        self.assertIn("sameCompanyWarn?: string;", TYPES)
-
-    def test_it_points_at_the_builder(self):
-        i = TYPES.index("sameCompanyWarn?: string;")
-        seg = flat(TYPES[max(0, i - 900):i])
-        self.assertIn("same_company_note", seg)
-        self.assertRegex(seg, r"窗口内外说的话不一样")
+    def test_warning_tracks_a_changed_window_without_changing_the_reported_age(self):
+        from unittest.mock import patch
+        self.assertEqual(ex.SAME_COMPANY_DAYS, 90)
+        for limit in (6, 7, 8):
+            with self.subTest(limit=limit), patch.object(ex, "SAME_COMPANY_DAYS", limit):
+                message = ex.same_company_note(2, 7)
+                self.assertIn("7 天前", message)
+                self.assertEqual("在刷屏" in message, limit >= 7)
+                self.assertEqual("重复候选人" in message, limit >= 7)
+                self.assertIsInstance(message, str)
 
 
 class TheDrafterCanActuallyReadIt(unittest.TestCase):
-    """**上游写了、下游读不到** —— 这个仓库排第一的缺陷形状。
+    def test_the_greeting_uses_the_exported_warning_after_identifying_the_contact(self):
+        text = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^#{2,3} ", text)
+        index, = [i for i, s in enumerate(blocks) if "sameCompanyWarn" in s]
+        self.assertRegex(blocks[index - 1], r"^1\.5b\b")
+        self.assertRegex(blocks[index + 1], r"^第\s*1\.6\s*步")
+        section = flat(blocks[index]).replace("**", "")
+        self.assertRegex(section, r"^1\.5c\b")
+        for rule in (
+            r"快照[^。]*sameCompanyWarn",
+            r"(?:没有|缺少|无)[^。]{0,12}字段[^。]*跳过",
+            r"(?:只|仅)[^。]*渠道\s*1[^。]*开场白",
+            r"(?:不许|禁止|不得|不能)[^。]*(?:第一次|首次)接触",
+            r"(?:不许|禁止|不得|不能)[^。]*主动[^。]*(?:投过|投递记录)",
+            r"(?:针对|为什么是|匹配)[^。]*(?:这个岗|本岗)",
+            r"(?:后台|对方)[^。]*(?:看得见|可见|能看到)[^。]*投递",
+            r"(?:海投|广撒网)",
+            r"isHeadhunter:\s*true[^。]*(?:确认|核对)[^。]*报备",
+            r"(?:重复候选人|重复推荐|撞单)",
+            r"(?:隔多久|无论多久|窗口外|隔了这么久)[^。]*(?:不等于可以提|不提|不主动提|不得提)",
+        ):
+            with self.subTest(rule=rule):
+                self.assertRegex(section, rule)
 
-    面板在他按下「复制开场白」那一刻说这句话，可写那段开场白的是
-    `/job-apply`，而它此前对这件事一无所知：全文搜「同一家 / 重复投 /
-    撞单 / 报备」，只搜得到「同一个岗的多个挂法」和内推那条
-    「同一家公司只找一个人」—— 都不是这件事。
-
-    接口用的是**第 0 步已经打开的那份 `data.json`**，不新加一次查表：
-    `isHeadhunter` 就在隔壁一步（1.5b）以同样的方式取，1.5c 是它的同族。
-    """
-
-    APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-
-    def _seg(self) -> str:
-        i = self.APPLY.index("### 1.5c 这家你之前投过没有")
-        return flat(self.APPLY[i:self.APPLY.index("## 第 1.6 步", i)])
-
-    def test_the_step_exists(self):
-        self.assertIn("### 1.5c 这家你之前投过没有", self.APPLY)
-
-    def test_it_reads_the_field_the_exporter_writes(self):
-        """字段名对不上，这一步就是写给空气看的。"""
-        self.assertIn("sameCompanyWarn", self._seg())
-
-    def test_it_sits_next_to_the_sibling_lookup(self):
-        """`isHeadhunter` 在 1.5b 以同样方式取 —— 同一份快照，不新加查表。"""
-        a = self.APPLY.index("### 1.5b 对话方是谁")
-        b = self.APPLY.index("### 1.5c 这家你之前投过没有")
-        self.assertLess(a, b)
-        self.assertLess(b, self.APPLY.index("## 第 1.6 步"))
-
-    def test_it_forbids_both_halves(self):
-        """**两头都不许碰**，只说一头等于把人推到另一头。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"不许写成第一次接触")
-        self.assertRegex(seg, r"也不许主动交代")
-
-    def test_it_says_what_to_write_instead(self):
-        """只给禁令，执行者还是得写点什么 —— 要给他那条路。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"比平常更针对这个岗")
-        self.assertRegex(seg, r"为什么是这个岗")
-
-    def test_it_says_why_each_half_is_wrong(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"后台里看得见你上几条投递记录")
-        self.assertRegex(seg, r"把「海投」这个结论现成递过去")
-
-    def test_the_headhunter_case_gets_its_extra_step(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"先确认这家没被别的\s*顾问报备过你")
-        self.assertRegex(seg, r"撞成重复候选人")
-
-    def test_the_out_of_window_case_is_not_a_loophole(self):
-        """**字段自己会说「重投不算刷屏」** —— 执行者会顺着那句话放行。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"那也不等于可以提上次")
-        self.assertRegex(seg, r"隔多久都一样")
-
-    def test_it_scopes_the_consequence_to_one_channel(self):
-        """渠道 2/3 是网申自评框，那里没有「第一次接触」这回事。"""
-        self.assertRegex(self._seg(), r"只落在\*\*渠道 1")
-
-    def test_no_field_means_skip(self):
-        """没投过这家的岗占绝大多数 —— 不写这句，每个岗都要多想一遍。"""
-        self.assertRegex(self._seg(), r"没有这个字段就跳过整节")
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算：这批数据里真的有同一家投过多个的，而日期真的解析得出来。"""

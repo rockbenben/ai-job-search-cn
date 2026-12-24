@@ -81,13 +81,14 @@ class ItStillRefusesWhatIsNotAPair(unittest.TestCase):
         self.assertIsNone(gs.read_pair({"rank_breakdown": {"四维": "说不清"}}))
 
 
-class TheReasonIsWrittenNextToIt(unittest.TestCase):
-    def test_the_comment_records_the_half_fix(self):
-        src = (ROOT / "tools" / "gap_split.py").read_text(encoding="utf-8")
-        seg = src[max(0, src.index("FORMULA = re.compile(") - 1400):
-                  src.index("FORMULA = re.compile(")]
-        self.assertIn("2026-08-27", seg, "实测数没带日期")
-        self.assertIn("分隔符", seg, "没写清上一轮只放宽了词、没放宽分隔符")
+class ThePrintedPairRoundTrips(unittest.TestCase):
+    def test_input_and_display_values_agree_at_boundaries(self):
+        for stack, domain in ((0, 100), (100, 0), (72, 35)):
+            for label in ("专业能力", "技术栈"):
+                raw = f"{label}{stack}×0.6+业务域{domain}×0.4"
+                for value in (raw, ex.strip_weights(raw), f"{label} {stack} · 行业经验 {domain}"):
+                    with self.subTest(value=value):
+                        self.assertEqual(gs.read_pair({"rank_breakdown": {"四维": value}}), (stack, domain))
 
 
 if __name__ == "__main__":

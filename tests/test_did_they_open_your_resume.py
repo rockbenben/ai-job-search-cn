@@ -42,7 +42,6 @@ import _cli  # noqa: E402
 import build_dashboard as bd  # noqa: E402
 import doctor  # noqa: E402
 
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
 DR = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
 EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 SRV = (ROOT / "tools" / "serve.py").read_text(encoding="utf-8")
@@ -211,13 +210,18 @@ def selfcheck(**over):
 
 
 class TheReasonIsRecordedOnce(unittest.TestCase):
-    def test_the_original_carries_the_why(self):
-        i = BD.index("VIEWED_BAD_SHARE = ")
-        seg = flat(BD[max(0, i - 1600):i])
-        self.assertRegex(seg, r"只写在那一个工作流里")
-        self.assertRegex(seg, r"查一次忘一次")
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"猎头那组的「已查看」是顾问看了")
+    def test_only_decided_direct_applications_with_known_view_state_count(self):
+        import export_web_data as ex
+        for agency in (True, False, None):
+            for viewed in (True, False, None):
+                for status in ("rejected", "applied"):
+                    with self.subTest(agency=agency, viewed=viewed, status=status):
+                        app = {"status": status}
+                        job = dict(viaHeadhunter=agency, hrViewed=viewed, applied=app)
+                        counts = ex.outcome_stats([job], [app])
+                        eligible = agency is False and status == "rejected"
+                        self.assertEqual(counts["viewedDirect"], int(eligible and viewed is True))
+                        self.assertEqual(counts["unviewedDirect"], int(eligible and viewed is False))
 
     def test_the_copy_is_gone(self):
         """`doctor.py` 里那份抄件删了 —— 它服务的那一支已经撤了。
@@ -232,10 +236,10 @@ class TheReasonIsRecordedOnce(unittest.TestCase):
 
     def test_the_workflow_points_at_the_button(self):
         """那张表原来只说「去平台看一眼」，看完无处可落。"""
-        i = OUTCOME.index("大多**未查看**")
-        seg = flat(OUTCOME[i:i + 1400])
-        self.assertRegex(seg, r"对方点开简历了吗")
-        self.assertRegex(seg, r"没标过 ≠ 没打开")
+        line, = [p for p in OUTCOME.split("\n\n") if "点开了" in p and "还没点开" in p]
+        self.assertRegex(line, r"(?:简历|查看)[^。]*按钮")
+        adjacent = OUTCOME.split(line, 1)[1].strip().split("\n\n", 1)[0]
+        self.assertRegex(adjacent, r"(?:未查|没标|未标)[^。]*(?:未知|≠|不等于)")
 
 
 if __name__ == "__main__":

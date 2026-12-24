@@ -49,26 +49,29 @@ def _line(site, data=None, off=()):
 
 
 class TheFootnoteSaysTheBlockHasCleared(unittest.TestCase):
-    def test_it_says_so(self):
-        """不说这一句，他没有理由回去把勾打开 —— 他记得的是「这家被拦了」。"""
-        self.assertIn("当初拦它的已经解了", _line("猎聘", off={"猎聘"}))
+    def test_release_notice_requires_a_disabled_site_and_a_cleared_hold(self):
+        release = r"(?:已|现已).{0,6}(?:解除|解了|恢复|解封)"
+        for site in PB.HOME:
+            with self.subTest(site=site):
+                data = {}
+                PB.block(data, site, "验证", NOW)
+                blocked = _line(site, data, {site})
+                self.assertRegex(blocked.split("←")[-1], r"关闭|关掉|未勾选")
+                self.assertNotRegex(blocked, release)
+                PB.clear(data, site, NOW)
+                normal = _line(site, data)
+                self.assertNotIn("←", normal)
+                self.assertNotRegex(normal, release)
+                disabled = _line(site, data, {site})
+                self.assertTrue(disabled.startswith(normal))
+                self.assertRegex(disabled.split("←")[-1], release)
+                self.assertRegex(_line(site, off={site}).split("←")[-1], release)
 
-    def test_it_does_not_claim_that_while_still_blocked(self):
+    def test_legacy_site_hold_also_suppresses_release(self):
         data = {"猎聘": {"blocked_until": (NOW + dt.timedelta(hours=5)).isoformat()}}
-        ln = _line("猎聘", data, off={"猎聘"})
-        self.assertIn("你在总览页关掉了这家", ln)
-        self.assertNotIn("已经解了", ln, "还封着就说拦解了")
-
-    def test_the_verdict_column_is_deliberately_untouched(self):
-        """**两道门不合并**（`test_the_two_gates_mention_each_other`）。
-        这一条盯着别有人（包括下一轮的我）又去改第一列。"""
-        self.assertIn("可以抓", _line("猎聘", off={"猎聘"}),
-                      "判词列被开关改掉了 —— 那就是合并了两道门")
-
-    def test_a_ticked_portal_gets_no_footnote(self):
-        ln = _line("BOSS")
-        self.assertNotIn("关掉了这家", ln)
-        self.assertNotIn("已经解了", ln)
+        note = _line("猎聘", data, {"猎聘"}).split("←")[-1]
+        self.assertRegex(note, r"关闭|关掉|未勾选")
+        self.assertNotRegex(note, r"已.{0,6}(?:解|恢复)")
 
     def test_every_portal_still_gets_exactly_one_line(self):
         """每个平台恰好一行平台行 —— 少一家就等于那家的状态没人报。
@@ -135,7 +138,7 @@ class TheAutoLoopLooksBeforeItDigs(unittest.TestCase):
                 lines = PB.status_lines({}, NOW, {site})
                 self.assertEqual([line for line in lines if needle in line], [_line(site, off={site})])
                 self.assertNotIn(needle, _line(site))
-                self.assertIn(_line(site, off={site}).split("←")[-1].split("；")[0].strip(), command)
+                self.assertIn(needle, _line(site, off={site}).split("←")[-1])
 
     def test_only_complete_rounds_can_exhaust_a_scope(self):
         from auto_progress import round_progress
@@ -164,7 +167,7 @@ class TheAutoLoopLooksBeforeItDigs(unittest.TestCase):
 
     def test_switch_is_the_users_choice(self):
         seg = self._seg()
-        self.assertRegex(seg, r"(?:别|不可|禁止|不得)[^。]*?(?:替|自动|自行)[^。]*?(?:开|勾)")
+        self.assertRegex(seg, r"(?:别|不可|禁止|不得|不应|不能|不)[^。]*?(?:替|自动|自行)[^。]*?(?:开|勾)")
         self.assertRegex(seg, r"(?:不勾|关闭|未勾)[^。]*(?:照常跑|继续|照跑)")
         self.assertRegex(AUTO, r"portals\.json[^。]*勾选[^。]*(?:唯一|决定)")
 

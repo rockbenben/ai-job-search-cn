@@ -40,12 +40,6 @@ TPL = (ROOT / "workflows" / "reference"
 RESUME = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 class TheJudgeIsAboutEvidenceNotDigits(unittest.TestCase):
     """**这条判据的全部要害**：工龄是数字，却不是证据。"""
 
@@ -221,31 +215,22 @@ class TheJudgeIsAboutEvidenceNotDigits(unittest.TestCase):
         got = self._run(self.tmp, "独立开发者，全程一人跑通")
         self.assertIn("/job-resume", got[0][2])
 
-    def test_the_overturned_first_judge_is_recorded(self):
-        """**判据被自己的数据推翻过** —— 不写下来，下一个人会再写一次「有没有数字」。"""
-        doc = flat(ap.check_the_lead_advantage_points_at_something.__doc__ or "")
-        self.assertIn("工龄", doc)
-        self.assertIn("2026-08-25", doc)
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("_LEAD_METRIC = ")
-        seg = flat(src[max(0, i - 700):i])
-        self.assertIn("带数字的那两份恰恰是最弱的", seg)
+    def test_changing_the_unit_changes_the_evidence(self):
+        for n in (3, 10, 15):
+            with self.subTest(n=n):
+                self.assertTrue(self._run(self.tmp, f"有 {n} 年工作经验"))
+                self.assertFalse(self._run(self.tmp, f"作品累计 {n} 万注册用户"))
 
 
 class TheSpecSaysIt(unittest.TestCase):
-
-    def test_the_section_exists(self):
-        self.assertIn("### 「个人优势」第一条：要指得到一件对方能自己点开的东西", TPL)
-
-    def test_it_says_why_that_line_is_expensive(self):
-        i = TPL.index("### 「个人优势」第一条")
-        seg = flat(TPL[i:i + 1800])
-        self.assertIn("整份简历第二贵的位置", seg)
-
-    def test_it_warns_that_tenure_backfires(self):
-        i = TPL.index("### 「个人优势」第一条")
-        seg = flat(TPL[i:i + 1800])
-        self.assertIn("它证明的是**转过岗**".replace("**", ""), seg.replace("**", ""))
+    def test_the_lead_claim_requires_evidence(self):
+        section, = [s for s in re.split(r"(?m)^### ", TPL)
+                    if "个人优势" in s and "工龄" in s and "audit_pipeline.py" in s]
+        self.assertRegex(section, r"第一(?:条|句)")
+        self.assertRegex(section, r"工龄[^。]*(?:不算|不能|不足)")
+        self.assertRegex(section, r"作品名[^。]*(?:成绩数|指标|数据)")
+        self.assertRegex(section, r"(?:不管|不查|不检查|不决定)[^。]*排序")
+        self.assertRegex(section, r"(?:转过岗|转型|转岗)")
 
     def test_same_line_needs_a_matching_project(self):
         import tempfile
@@ -255,18 +240,11 @@ class TheSpecSaysIt(unittest.TestCase):
             self.assertFalse(check(pathlib.Path(d), statement, "Some Open Toolkit"))
             self.assertTrue(check(pathlib.Path(d), statement, "另一个项目"))
 
-    def test_it_does_not_claim_to_judge_ordering(self):
-        """排序按什么排是判断不是机械题 —— 这一条别越界。"""
-        i = TPL.index("### 「个人优势」第一条")
-        seg = flat(TPL[i:i + 2400])
-        self.assertIn("这一条不管排序该按什么排", seg)
-
     def test_the_section_order_rule_survives(self):
-        """别把隔壁那条「章节顺序定一次」挤掉了。"""
-        self.assertIn("### 章节顺序按行业定**一次**，之后不再动", TPL)
+        self.assertRegex(TPL, r"章节顺序[^。]*行业[^。]*一次[^。]*(?:不再动|固定|不变)")
 
     def test_the_audit_step_asks_for_it(self):
-        self.assertIn("「个人优势」第一条指不指得到一件对方能自己点开的东西", RESUME)
+        self.assertRegex(RESUME, r"个人优势[^。]*第一条[^。]*作品名[^。]*成绩数")
 
 
 if __name__ == "__main__":

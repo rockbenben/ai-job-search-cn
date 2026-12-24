@@ -43,7 +43,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import tracker as tk  # noqa: E402
 
 GM = (ROOT / "workflows" / "job-gmail-sync.md").read_text(encoding="utf-8")
-TRK = (ROOT / "tools" / "tracker.py").read_text(encoding="utf-8")
 
 
 def flat(s: str) -> str:
@@ -78,13 +77,19 @@ class TheReasonExists(unittest.TestCase):
     def test_no_reason_still_sits_first(self):
         self.assertEqual(tk.REASONS[0][0], "no_reason")
 
-    def test_the_reason_is_recorded(self):
-        i = TRK.index('("talent_pool"')
-        seg = flat(TRK[max(0, i - 1300):i])
-        self.assertRegex(seg, r"国内最常见的那种「不算拒绝的拒绝」")
-        self.assertRegex(seg, r"为什么不并进「简历没过」")
-        self.assertRegex(seg, r"也不并进「岗位关了」")
-        self.assertIn("2026-08-24", seg)
+    def test_rejection_reasons_round_trip_without_reclassification(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "tracker.csv"
+            reasons = ("talent_pool", "resume", "closed")
+            for i, reason in enumerate(reasons):
+                job = dict(title=f"岗位{i}", company="测试公司", url=f"https://example.org/{i}")
+                self.assertTrue(tk.set_status(path, None, job, "rejected", "2025-01-02", reason)["ok"])
+            _, rows = tk.load(path)
+            self.assertCountEqual([row["outcome_reason"] for row in rows], reasons)
+            for row in rows:
+                self.assertEqual(row["status"], "rejected")
+                self.assertIn(tk.REASON_LABEL[row["outcome_reason"]], row["notes"])
 
     def test_the_panel_does_not_hardcode_it(self):
         """前端那份下拉来自 `tracker.REASONS` —— 加一档不该要改前端。"""

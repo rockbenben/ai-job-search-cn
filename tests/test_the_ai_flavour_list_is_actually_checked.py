@@ -195,46 +195,20 @@ class TheTwoTablesStaySeparate(unittest.TestCase):
         self.assertEqual(sorted(a & b), [],
                          "同一个词进了两份表 —— 会被报两次，也说不清判据在哪")
 
-    def test_the_provenance_is_written_down(self):
-        i = CLI.index("STYLE_BANS = {")
-        seg = " ".join(CLI[max(0, i - 1500):i].split())
-        self.assertRegex(seg, r"和上面那份不是同一份，别合并")
-        # **要那句「正本是 03」，不是文件名出现过。** 窗口开头那行标题里就带着
-        # 文件名，光验文件名的话，把「这一份的正本是 03」删掉照样绿（变异实测）。
-        self.assertRegex(seg, r"这一份的正本是 `03`")
-        self.assertRegex(seg, r"`GREETING_BANS` 抄的是 `06`")
+    def test_shared_words_are_checked_once_even_when_lists_have_different_owners(self):
+        for word in ("贵司平台", "深受吸引"):
+            with self.subTest(word=word):
+                self.assertIn(word, _cli.GREETING_BANS["套话开头"])
+                self.assertNotIn(word, _cli.STYLE_BANS["求职套话"])
+                hits = _cli.greeting_problems(f"您好，{word}。")
+                self.assertEqual(sum(word in hit for hit in hits), 1)
 
-    def test_the_shared_words_are_explained_away(self):
-        """两张表在「套话」上重合了两个词，注释要把**重合到什么程度**说清。
-
-        这条原来的说明是「`03` 的求职套话和 `06` 的套话开头**是同一批词**，
-        不重复搬」，钉的是 `_cli` 里那句「没有搬过来」。
-        **那个前提是错的：8 个词里只重合 2 个**（`贵司平台` / `深受吸引`），
-        另外六个两张表都没有，于是整整一类「出现即改写」的词没有检查器。
-
-        判据跟着改成钉**现在的事实**：重合的那两个留在 `GREETING_BANS`
-        （不重复登记，否则开场白上报两遍），其余六个补进 `STYLE_BANS`，
-        注释要说清这个分工。
-        """
-        flat = " ".join(CLI.split())
-        self.assertRegex(flat, r"8 个词里 只重合 2 个|只重合 2 个",
-                         "注释没说清重合到什么程度")
-        self.assertIn("求职套话", _cli.STYLE_BANS,
-                      "那六个没被任何一张表收")
-        for w in ("贵司平台", "深受吸引"):
-            with self.subTest(w):
-                self.assertNotIn(
-                    w, _cli.STYLE_BANS["求职套话"],
-                    f"`{w}` 同时进了两张表 —— 开场白会报两遍")
-
-    def test_the_measured_number_is_recorded(self):
-        i = CLI.index("STYLE_BANS = {")
-        seg = " ".join(CLI[max(0, i - 1500):i].split())
-        # **日期要挨着那个数。** 上面 `GREETING_BANS` 的注释里也有一个
-        # 2026-08-23（记的是词表分叉那件事）—— 全窗口找日期的话，
-        # 把这里的日期删掉照样绿（变异实测）。
-        self.assertRegex(
-            seg, r"实测活动用户 2026-08-23：236 份可粘贴开场白里 \*\*17 份（7%）\*\*命中")
+    def test_each_style_group_fires_in_an_otherwise_clean_greeting(self):
+        for group, words in _cli.STYLE_BANS.items():
+            with self.subTest(group=group):
+                self.assertTrue(words)
+                for word in words:
+                    self.assertTrue(any(word in p for p in _cli.greeting_problems(f"您好，{word}。")), word)
 
     def test_the_coverage_gap_is_stated(self):
         """只查了四条渠道里的一条。不说出来就成了沉默的截断。"""
@@ -275,10 +249,8 @@ class TheAuditNamesBothSources(unittest.TestCase):
     def test_it_still_cites_the_first_source(self):
         self.assertIn("06-outreach-templates.md 渠道 1 那张表", self._msg())
 
-    def test_the_reason_is_recorded(self):
-        seg = " ".join(AUDIT[AUDIT.index("**两份词表，两个出处"):
-                             AUDIT.index("_style = set(")].split())
-        self.assertRegex(seg, r"它当场就成了错话")
+    def test_clean_greeting_has_no_style_or_opening_warning(self):
+        self.assertEqual(_cli.greeting_problems("您好，想了解一下这个岗位的合作对象。"), [])
 
     def test_the_existing_advice_survives(self):
         """**这条原来守的是一句已经被推翻的话。**
@@ -297,8 +269,9 @@ class TheAuditNamesBothSources(unittest.TestCase):
                          "这句话 2026-08-25 已撤（四分之三的文件已投出/已下线）")
         self.assertIn("还发得出去的只有", seg, "总数之外要给出能动的那一格")
         self.assertIn("第一行是会话列表里唯一看得见的那行", seg)
-        self.assertIn("2026-08-17 裁定两边都不写", seg)
-        self.assertIn("2026-08-17 裁定两边都不写", seg)
+        self.assertRegex(seg, r"期望薪资[^。]*到岗时间[^。]*(?:不写|不主动|避免)")
+        for phrase in ("我期望薪资是面议", "我随时到岗"):
+            self.assertTrue(_cli.greeting_problems("您好，" + phrase + "。"), phrase)
 
 
 class TheDocumentSideIsIntact(unittest.TestCase):

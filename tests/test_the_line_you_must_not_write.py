@@ -127,10 +127,13 @@ class TheTailIsParsedOffTheDetail(unittest.TestCase):
         self.assertEqual(EX.count("_overclaim_of("), 3,
                          "定义一次 + 两支各调一次 —— 多出来的那次多半是抄的")
 
-    def test_the_reason_is_recorded(self):
-        doc = flat(ex._overclaim_of.__doc__ or "")
-        self.assertIn("面板把它划红单独排", doc)
-        self.assertIn("2026-08-25", doc)
+    def test_table_and_list_recover_the_same_actionable_tail(self):
+        suffix = "写过脚本（别写成：「熟练开发」）"
+        table = "| 缺口 | 严重程度 | 怎么讲 |\n|---|---|---|\n| 开发 | 中 | " + suffix + " |"
+        for text in (table, "- 开发——" + suffix):
+            got = one(text)
+            self.assertEqual(got["detail"], "写过脚本")
+            self.assertEqual(got["overclaim"], "熟练开发")
 
 
 class TheSpecNowAsksForIt(unittest.TestCase):
@@ -150,54 +153,29 @@ class TheSpecNowAsksForIt(unittest.TestCase):
         i = seg.rindex("-->") + 3 if "-->" in seg else 0
         return seg[i:].lstrip()
 
-    def test_the_line_format_shows_the_tail(self):
-        self.assertIn("（别写成：「xxx」）", self._bullet(),
-                      "正文那一行没给格式 —— 说明块里举过例子不算，"
-                      "执行者照着写的是正文那一行")
+    def test_the_visible_bullet_teaches_a_parseable_tail(self):
+        line = self._bullet().splitlines()[0]
+        self.assertNotIn("<!--", line)
+        self.assertTrue(line.startswith("- "))
+        self.assertRegex(line, r"如实[^。]*不美化")
+        suffix = re.search(r"（(?:别|不要|不能)写成：「([^」]+)」）", line)
+        self.assertIsNotNone(suffix)
+        result = one("- 要求——事实" + suffix[0])
+        self.assertEqual(result["overclaim"], suffix[1])
+        self.assertEqual(result["detail"], "事实")
 
-    def test_the_comment_is_not_what_satisfies_it(self):
-        """对照用例：切出来的那截真的不含说明块。"""
-        self.assertNotIn("<!--", self._bullet())
-        first = next(l for l in self._bullet().splitlines() if l.strip())
-        self.assertTrue(first.startswith("- "),
-                        f"切歪了 —— 切出来的第一行该是那条 bullet，实际是：{first[:40]}")
-
-    def test_it_says_why_that_bracket_is_the_point(self):
+    def test_the_tail_is_optional_and_not_invented(self):
         seg = flat(self._seg())
-        self.assertIn("那个括号是这一节唯一的落地动作", seg)
-        self.assertIn("别写『熟练 Python』", seg)
+        self.assertRegex(seg, r"写不出[^。]*(?:不写|省略)")
+        self.assertRegex(seg, r"(?:别|不得|禁止)[^。]*编")
+        self.assertNotIn("overclaim", one("- 要求——事实"))
 
-    def test_it_forbids_filling_the_format_for_its_own_sake(self):
-        """**写不出来就不写。** 不然会冒出一批他根本不会写的假禁令。"""
-        seg = flat(self._seg())
-        self.assertIn("写不出来就不写这个括号", seg)
-        self.assertIn("别为了填格式编一句他根本不会写的话", seg)
-
-    def test_it_names_the_profile_rule_it_grounds(self):
-        seg = flat(self._seg())
-        self.assertIn("绝不含糊或夸大", seg)
-        self.assertIn("绝不可写/说的表述", seg)
-
-    def test_that_profile_rule_really_exists(self):
-        """引的是模板里的原话 —— 它没了这两句就成了无源之谈。
-
-        第一版引成了「绝不可在材料中含糊或夸大」，那是**活动用户自己**那份
-        资料里的措辞（gitignore 的），模板里根本没有。引一份看不见的文件，
-        换个用户就落空了。
-        """
-        tpl = (ROOT / "profile.example" / "candidate.md").read_text(encoding="utf-8")
-        self.assertIn("绝不含糊或夸大", tpl)
-        self.assertIn("**绝不可写/说的表述：**", tpl)
-        self.assertIn("## 明确的能力边界", tpl)
-
-    def test_it_records_that_the_chain_was_dead(self):
-        seg = flat(self._seg())
-        self.assertIn("258 个有缺口的岗里", seg)
-        self.assertIn("只在示例数据里活着", seg)
-
-    def test_the_bullet_line_still_says_the_old_rule(self):
-        """「如实写，不美化」是这一节的本分，别被新格式挤掉。"""
-        self.assertIn("如实写，不美化", self._seg())
+    def test_profile_and_evaluation_both_exclude_overstatements(self):
+        tpl = (ROOT / "profile.example/candidate.md").read_text(encoding="utf-8")
+        for segment in (self._seg(), tpl):
+            self.assertIn("## 明确的能力边界", segment)
+            self.assertRegex(segment, r"(?:不|禁止)[^。]*夸大")
+            self.assertRegex(segment, r"(?:不可|不能|禁止)[^。]*写[^。]*表述")
 
 
 class ThePanelEndOfTheChainIsIntact(unittest.TestCase):

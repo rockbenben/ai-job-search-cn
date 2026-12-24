@@ -36,15 +36,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_dashboard as bd  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def fenced(path: str, anchor: str) -> str:
     """`workflows/…` 里以 `anchor` 开头的那个围栏块的正文。"""
     t = (ROOT / path).read_text(encoding="utf-8")
@@ -129,37 +120,20 @@ class TheAllQuoteBodyIsStillRescued(unittest.TestCase):
     def test_it_does_not_come_back_empty(self):
         self.assertTrue(bd._strip_wordcount("> 只有一行，整段是引用").strip())
 
-    def test_the_ordering_reason_is_still_recorded(self):
-        seg = flat(BD[BD.index("def _strip_wordcount("):][:2600]
-                   .replace("#", " "))
-        self.assertRegex(seg, r"③ 必须在 ② 之后")
-        self.assertRegex(seg, r"一行一行 把正文全吃光|一行一行把正文全吃光")
+    def test_quoted_bodies_preserve_comparisons_line_by_line(self):
+        for count in (1, 2, 5):
+            lines = [f"第{i}次转化率 > 3%" for i in range(count)]
+            quoted = "\n".join("> " + s for s in lines)
+            self.assertEqual(bd._strip_wordcount(quoted), "\n".join(lines))
 
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = BD.index("尾部引用行（自检备注）")
-        return flat(BD[max(0, i - 1400):i].replace("#", " "))
-
-    def test_it_says_the_newline_is_mandatory(self):
-        self.assertRegex(self._seg(), r"\*\*换行不是可选的。\*\*")
-
-    def test_it_shows_the_damage(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"会被削成 `转化率 3%`，一句话从中间断掉")
-        self.assertRegex(seg, r"\*\*直接粘进聊天框发给 HR 的\*\*")
-
-    def test_it_admits_there_is_no_live_case(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"245 个要发出去的小节里只有 1 个含尖括号")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_dropping_the_quantifier_is_safe(self):
-        """「那整段引用怎么办」是审这段改动时第一个会问的问题。"""
-        self.assertRegex(self._seg(), r"在上面第 ② 步已经处理过")
-
-    def test_it_points_at_this_test(self):
-        self.assertIn("test_a_greater_than_is_not_a_quote_line.py", self._seg())
+    def test_the_outreach_and_audit_keep_the_same_body(self):
+        import audit_pipeline as audit
+        for body in ("转化率 3% > 目标", "结果>3%", "<正文>", "1 > 0 > -1"):
+            for end in ("", "\n> 字数校验：80字", "\n\n> 自检\n> 字数校验：80字"):
+                with self.subTest(body=body, end=end):
+                    text = "## 打招呼开场白\n" + body + end
+                    self.assertEqual(bd.parse_outreach(text)["greeting"], body)
+                    self.assertEqual(audit._greeting_of(text), body)
 
 
 class EveryPrescribedTemplateParses(unittest.TestCase):

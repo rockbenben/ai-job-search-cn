@@ -1,14 +1,6 @@
-# -*- coding: utf-8 -*-
-"""扫过的「词 × 平台」必须留痕，否则下一轮会把它当新大陆重扫。
-
-`query_yield.py` 从 `seen_jobs.json` 的 `found_by` 反推每个词在每个平台的产出。
-**没入库的岗它看不见**——于是「这个格子扫过、全是低薪、一个没要」这件事无处记录。
-
-2026-08-13 `/job-auto` 实测：智联扫 3 个词共 43 个岗、前程无忧扫 38 个，
-因为全在薪资底线以下没入库，跑完产出表照旧显示那 6 个格子是空的。
-下一轮的「优先补空格子」清单会原样再列一遍。
-"""
-
+"""Record rejected jobs as observed supply, without counting them as waiting."""
+import sys
+import re
 import unittest
 from pathlib import Path
 
@@ -16,26 +8,35 @@ ROOT = Path(__file__).resolve().parent.parent
 WF = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
 
 
+sys.path.insert(0, str(ROOT / "tools"))
+import doctor
+import query_yield as qy
+
+
 class SweptCellsAreRecorded(unittest.TestCase):
+    def test_rejects_remove_only_the_observed_cell_without_adding_backlog(self):
+        q = "自动化测试"
+        seen = {"reject": dict(found_by=q, portal="boss-browser",
+                               status="ranked", rank_verdict="粗筛：不建议")}
+        by, have, miss = qy.collect(seen)
+        self.assertEqual((have, miss), (1, 0))
+        self.assertEqual(doctor.n_waiting(seen), 0)
+        self.assertEqual(doctor.n_waiting({"fresh": dict(status="new")}), 1)
+        keep = [(q,)]
+        before = set(qy.next_cells({}, keep))
+        self.assertIn((q, "BOSS"), before)
+        self.assertEqual(set(qy.next_cells(by, keep)), before - {(q, "BOSS")})
+        by, have, miss = qy.collect({"reject": dict(seen["reject"], found_by="")})
+        self.assertEqual((have, miss), (0, 1))
+        self.assertEqual(set(qy.next_cells(by, keep)), before)
 
-    def test_the_rule_is_written_down(self):
-        self.assertIn("扫过的格子必须留痕", WF)
-        self.assertIn("没入库的岗它看不见", WF)
-
-    def test_it_says_to_store_the_rejects(self):
-        """光说「要留痕」不够，得写清怎么留：入库并落已结案状态。"""
-        self.assertIn("按薪资/方向筛掉的岗也要入库", WF)
-        self.assertIn("粗筛：不建议", WF)
-
-    def test_it_distinguishes_rejects_from_backlog(self):
-        """必须解释清楚它和 Step 0.5 防的「积压」不是一回事，
-        否则下一个读的人会以为两条规则打架，然后随便挑一条执行。"""
-        self.assertIn("它们**不是积压**", WF)
-        self.assertIn("Step 0.5", WF)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_recording_order_and_backlog_agree_with_the_workflow(self):
+        section, = [s for s in re.split(r"(?m)^### ", WF)
+                    if "python tools/query_yield.py --apply" in s and "found_by" in s]
+        self.assertRegex(section, r"薪资[^。]*方向[^。]*(?:也要|仍需|必须|照常)入库")
+        self.assertRegex(section, r"先[^。]*(?:记录|入库)[^。]*再[^。]*(?:预筛|评分)")
+        self.assertRegex(section, r"(?:结案|不建议)[^。]*不[^。]*积压")
+        self.assertRegex(section, r"(?:积压|Step 0\.5)[^。]*待评")
 
 
 class EveryDriverNameLandsInAColumn(unittest.TestCase):
@@ -76,3 +77,7 @@ class EveryDriverNameLandsInAColumn(unittest.TestCase):
         """反例：编一个没登记的后缀，必须落到「其它」——说明这条检测有效。"""
         portal_of, PORTALS = self._portal_of()
         self.assertNotIn(portal_of("boss-carrierpigeon"), PORTALS)
+
+
+if __name__ == "__main__":
+    unittest.main()

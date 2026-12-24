@@ -65,27 +65,11 @@ def flat(s: str) -> str:
 
 
 class TheRuleItLeansOnIsStillWritten(unittest.TestCase):
-    def test_the_table_still_calls_it_a_daily_thing(self):
-        """这一整条建立在它上面 —— 它没了，这条就成了我们自己发明的规矩。"""
-        seg = flat(RESUME)
-        self.assertRegex(seg, r"这是这张表里唯一一件\*\*每天都要做\*\*的事")
-
-    def test_the_threshold_comes_from_that_sentence(self):
-        """两周这个数是那句话里的，不是另立的。"""
-        self.assertRegex(flat(RESUME), r"两周没登录的简历，HR 翻不到第几页就停了")
+    def test_refresh_cadence_and_staleness_are_distinct(self):
+        row, = [line for line in RESUME.splitlines() if line.startswith("|") and "最近刷新" in line]
+        self.assertRegex(row, r"每天|每日|每天一次")
+        self.assertRegex(row, r"(?:两周|14\s*天)[^。]*(?:翻不到|靠后|看不到|曝光)")
         self.assertEqual(ex.RESUME_STALE_DAYS, 14)
-
-    def test_the_original_records_why(self):
-        i = EX.index("RESUME_STALE_DAYS = ")
-        seg = flat(EX[max(0, i - 1500):i])
-        self.assertRegex(seg, r"唯一一件每天都要做")
-        self.assertRegex(seg, r"校准不了")
-        self.assertRegex(seg, r"升级不了")
-        self.assertIn("2026-08-24", seg)
-
-    def test_the_copy_points_at_the_original(self):
-        i = DR.index("RESUME_STALE_DAYS = ")
-        self.assertIn("export_web_data.RESUME_STALE_DAYS", DR[max(0, i - 400):i])
 
     def test_the_thresholds_match(self):
         self.assertEqual(ex.RESUME_STALE_DAYS, doctor.RESUME_STALE_DAYS)
@@ -304,6 +288,21 @@ class TheSelfcheckSaysItWhenItMatters(unittest.TestCase):
                 (u / "job_scraper" / "resume_refresh.json").write_text(
                     json.dumps({"BOSS": day}, ensure_ascii=False), encoding="utf-8")
             return doctor.resume_refresh_note(u, {"BOSS": on})
+
+    def test_refresh_warning_is_per_platform_and_never_writes_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            u = pathlib.Path(tmp)
+            file = u / "job_scraper" / "resume_refresh.json"
+            file.parent.mkdir()
+            today = datetime.date.today()
+            old = (today - datetime.timedelta(days=ex.RESUME_STALE_DAYS)).isoformat()
+            payload = json.dumps({"BOSS": old, "猎聘": today.isoformat(), "智联": old})
+            file.write_text(payload, encoding="utf-8")
+            note = doctor.resume_refresh_note(u, {"BOSS": True, "猎聘": True, "智联": False})
+            self.assertIn("BOSS", note)
+            self.assertNotIn("猎聘", note)
+            self.assertNotIn("智联", note)
+            self.assertEqual(file.read_text(encoding="utf-8"), payload)
 
     def test_it_stays_quiet_when_fresh(self):
         self.assertEqual(self._note(1), "")

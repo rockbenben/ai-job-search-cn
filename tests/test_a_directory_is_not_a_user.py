@@ -190,22 +190,29 @@ class DoctorKeepsAnHonestCopy(unittest.TestCase):
 
 
 class ThePanelIsDeliberatelyNarrower(unittest.TestCase):
-    def _why(self) -> str:
-        i = EXPORT.index('"allUsers"')
-        return flat(EXPORT[i - 1500:i].replace("#", " "))
-
-    def test_the_filter_is_still_there(self):
-        seg = EXPORT[EXPORT.index('"allUsers"'):]
-        self.assertIn('"candidate.md"', seg[:400])
-
-    def test_the_reason_is_written_down(self):
-        seg = self._why()
-        self.assertRegex(seg, r"\*\*这里比终端那份少。\*\*")
-        self.assertRegex(seg, r"切到空壳是死胡同")
-        self.assertRegex(seg, r"判据的正本是 `_cli.all_users`")
-
-    def test_it_carries_the_measurement(self):
-        self.assertRegex(self._why(), r"2026-08-24：终端 10 个、这里 8 个")
+    def test_panel_only_exposes_names_of_initialized_users(self):
+        import json
+        from unittest.mock import patch
+        import export_web_data as ex
+        from tests.test_dup_grouping import _mk
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            _mk(root, {}, {})
+            fake_repo(root, ("甲", True), ("空壳", False))
+            personal = root / "users/甲/profile/candidate.md"
+            personal.write_text("private-sentinel", encoding="utf-8")
+            out = root / "panel"
+            with (patch.object(ex, "ROOT", root), patch.object(ex, "OUT_DIR", out),
+                  patch.object(ex, "PDF_DIR", out / "pdf")):
+                for filled in (True, False):
+                    if not filled:
+                        personal.unlink()
+                    users = dict(_cli.all_users(root))
+                    self.assertEqual(users, {"甲": filled, "空壳": False, "张三": True})
+                    self.assertEqual(ex.main(show_next_step=False), 0)
+                    raw = (out / "data.json").read_text(encoding="utf-8")
+                    self.assertNotIn("private-sentinel", raw)
+                    self.assertEqual(json.loads(raw)["allUsers"], sorted(k for k in users if users[k]))
 
     def test_the_no_leak_rule_is_untouched(self):
         """只报名字这条底线不能因为加注释就松了。"""
@@ -253,17 +260,24 @@ class ABudgetFileCannotInventAUser(unittest.TestCase):
                 pb.ROOT = old
         self.assertIn("budget=", str(cm.exception))
 
-    def test_the_incident_is_recorded(self):
-        src = (ROOT / "tools" / "portal_budget.py").read_text(encoding="utf-8")
-        # 只锚函数名，不锚完整签名 —— 加一个参数（`expect`）不该让这条红。
-        seg = flat(src[src.index("def save("):][:1800])
-        self.assertRegex(seg, r"13 个 URL 一个都没发出去")
-        self.assertRegex(seg, r"那修的是\*\*那一个调用方\*\*")
+    def test_injected_budget_runs_a_batch_without_creating_a_user(self):
+        from unittest.mock import patch
+        import fetch_details as fd
+        jobs = [dict(url=f"https://example.org/{i}") for i in range(3)]
+        calls = []
 
-    def test_the_injection_escape_hatch_still_exists(self):
-        """堵死写盘不能把 `fetch_details` 的注入口一起堵了。"""
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        self.assertIn("_persist = budget is None", src)
+        def fetch(runtime, url):
+            calls.append(url)
+            return {"error": True, "code": "NOT_FOUND"}
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            with (patch.object(pb, "ROOT", root), patch.object(fd, "ROOT", root),
+                  patch.object(fd, "find_runtime", return_value=[])):
+                result = fd.run("空壳", jobs, True, fetch=fetch, sleep=lambda _: None, budget={})
+            self.assertEqual(calls, [j["url"] for j in jobs])
+            self.assertEqual(result["attempted"], len(jobs))
+            self.assertEqual(list(root.iterdir()), [])
 
 
 if __name__ == "__main__":

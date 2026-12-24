@@ -75,18 +75,12 @@ class TheCountIsProduced(unittest.TestCase):
         ages = {j["title"]: (j["queuedDays"], j["queuedLong"]) for j in snapshot["jobs"]}
         self.assertEqual(ages, {"销售": (ex.STALE_POSTING_DAYS + 1, True), "研发": (0, False)})
 
-    def test_the_two_ages_are_distinguished(self):
-        i = EX.index('"ready_old": sum(')
-        seg = " ".join(EX[max(0, i - 900):i].split())
-        self.assertRegex(seg, r"和 `staleDays` 不是一回事")
-        self.assertRegex(seg, r"它在我手上排了多久")
-
-    def test_the_measurement_is_recorded(self):
-        i = EX.index('"ready_old": sum(')
-        seg = " ".join(EX[max(0, i - 900):i].split())
-        self.assertRegex(seg, r"≤7 天 2/27、8-14 天 2/95、>14 天 8/34（23%）")
-        self.assertIn("2026-08-23", seg)
-
+    def test_posting_age_is_independent_of_first_seen(self):
+        from datetime import date
+        today = date(2025, 3, 21)
+        for first in ("2024-05-01", "2025-03-21"):
+            self.assertEqual(ex.posting_age(dict(first_seen=first, date="2025-03-14"), today), 7)
+            self.assertIsNone(ex.posting_age(dict(first_seen=first), today))
 
 class TheGuidanceSaysWhichToSendFirst(unittest.TestCase):
     def test_it_adds_the_clause(self):
@@ -134,16 +128,13 @@ class TheGuidanceSaysWhichToSendFirst(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertNotIn("**", bd._ready_text(*args))
 
-    def test_the_caller_passes_it(self):
-        self.assertIn('counts.get("ready_old") or 0', BD,
-                      "算出来了却没传进去")
-
-    def test_the_reason_is_in_the_docstring(self):
-        i = BD.index("def _ready_text(")
-        seg = " ".join(BD[i:BD.index("def _tail()", i)].split())
-        self.assertRegex(seg, r"≤7 天 2/27、8-14 天 2/95、>14 天 8/34（23%）")
-        self.assertRegex(seg, r"判词分档回答「该不该发」，岗龄回答「先发哪个」")
-
+    def test_the_caller_passes_the_age_and_tier_independently(self):
+        for old in (0, 7, 18):
+            counts = dict(interviewing=0, applied=1, ready=40, ready_strong=9, ready_old=old)
+            advice, command = bd.next_step(counts, True)
+            self.assertIn(bd._ready_text(40, 9, old), advice)
+            self.assertEqual(command, "/job-outcome <公司>")
+            self.assertEqual("两周" in advice, bool(old))
 
 class TheClauseHasOneHome(unittest.TestCase):
     """**这句话只许有一个住址：`_ready_text`。**
@@ -306,15 +297,11 @@ class TheNeighbouringRulesAreIntact(unittest.TestCase):
     def test_the_stale_threshold_is_still_fourteen(self):
         self.assertEqual(ex.STALE_POSTING_DAYS, 14)
 
-    def test_the_posting_age_field_still_means_something_else(self):
-        i = EX.index("def posting_age(")
-        seg = " ".join(EX[i:i + 900].split())
-        self.assertRegex(seg, r"抓到它那天，它上一次刷新在多久以前")
-
-    def test_the_tier_split_reason_survives(self):
-        """「63 个里 59 个是可以考虑」那次实测是分档的理由。"""
-        self.assertRegex(" ".join(BD.split()), r"\*\*59 个是「可以考虑」\*\*")
-
+    def test_tier_totals_survive_when_older_items_include_both_tiers(self):
+        advice = bd._ready_text(73, 19, 26)
+        self.assertRegex(advice, r"19\s*个[^。]*值得投")
+        self.assertRegex(advice, r"54\s*个[^。]*可以考虑")
+        self.assertEqual(advice.count("26 个"), 1)
     def test_the_expired_unsent_note_survives(self):
         """「材料做出来了、岗却先关了」那句是同一件事的另一半。"""
         self.assertRegex(" ".join(BD.split()), r"在你发出去之前就下线了")

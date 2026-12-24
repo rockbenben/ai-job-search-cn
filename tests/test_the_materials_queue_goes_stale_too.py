@@ -46,12 +46,6 @@ DR = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
 BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def snap(tmp, jobs):
     """在临时树里放一份面板快照，`ready_age` 读的就是它。"""
     u = tmp / "users" / "甲"
@@ -85,12 +79,11 @@ class TheThresholdComesFromThePanel(unittest.TestCase):
                          "副本又回来了 —— 读 `queuedLong` 就不需要它")
         self.assertNotIn("READY_STALE_DAYS = ", DR)
 
-    def test_it_says_why_the_copy_is_gone(self):
-        i = DR.index("这里不再留副本")
-        seg = flat(DR[max(0, i - 200):i + 600])
-        self.assertRegex(seg, r"\*\*两个副本相等，不如只有一个。\*\*")
-        self.assertRegex(seg, r"直接读快照里的 `queuedLong`")
-
+    def test_snapshot_flag_wins_even_when_the_number_suggests_the_opposite(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for days, flag in ((1, True), (300, False)):
+                row = job(queuedDays=days, staleDays=days, queuedLong=flag)
+                self.assertEqual(doctor.ready_age(snap(pathlib.Path(tmp), [row]))["old"], int(flag))
     def test_the_original_still_exists(self):
         """判据搬走了，不是没了 —— 面板那一份必须还在。"""
         self.assertEqual(ex.STALE_POSTING_DAYS, 14)
@@ -232,14 +225,14 @@ class TheSelfcheckPrintsIt(unittest.TestCase):
         _end = DR.find(chr(10) + "def ", i + 10)
         self.assertNotIn("ready_note", DR[i:_end if _end > 0 else len(DR)])
 
-    def test_the_reason_is_recorded(self):
-        i = DR.index("def ready_age(")
-        seg = flat(DR[i:DR.index("def ready_note(", i)])
-        self.assertRegex(seg, r"而且更贵")
-        self.assertRegex(seg, r"材料全是白做的")
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"自检这边一个字没有")
-
+    def test_snapshot_distinguishes_lost_from_waiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = [job(queuedLong=True), job(expired=True, queuedLong=True),
+                    job(expired=True, applied={"date": "2025-01-01"})]
+            home = snap(pathlib.Path(tmp), rows)
+            counts = doctor.ready_age(home)
+            self.assertEqual((counts["n"], counts["old"], counts["lost"]), (1, 1, 1))
+            self.assertIn("下线", doctor.ready_note(home))
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算一遍：这批材料真的在变旧，而且真的有白做的。"""

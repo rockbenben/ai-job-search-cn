@@ -159,42 +159,44 @@ class ItReportsOnlyWhatCannotBeDerived(unittest.TestCase):
             self.skipTest("没有触发")
         self.assertNotIn("tracker.py", got[0][2])
 
-    def test_one_reader_is_not_enough(self):
-        """一个消费方还称不上「规则从来没跑过」，报它是噪音。"""
-        i = AUDIT.index("def check_tracker_columns_nobody_fills(")
-        self.assertIn("len(readers) < 2", AUDIT[i:i + 3500])
-
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("DERIVABLE_TRACKER_COLS = {")
-        seg = flat(AUDIT[max(0, i - 900):i])
-        self.assertRegex(seg, r"别喊狼来了")
-        self.assertRegex(seg, r"7 列是 100% 空的")
-        self.assertIn("2026-08-24", seg)
+    def test_only_empty_non_derivable_columns_with_two_readers_are_reported(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(ap, "ROOT", type(ROOT)(td)), \
+                patch.object(ap._cli, "pick_user", return_value="demo"):
+            path = ap.ROOT / "users/demo/job_search_tracker.csv"
+            path.parent.mkdir(parents=True)
+            fields = "contact_person," + ",".join(ap.DERIVABLE_TRACKER_COLS)
+            path.write_text(fields + "\n,\n", encoding="utf-8")
+            for name in ("tools/audit_pipeline.py", "tools/tracker.py", "workflows/job-scrape.md",
+                         "tools/reader.py", "workflows/consumer.md"):
+                src = ap.ROOT / name
+                src.parent.mkdir(exist_ok=True)
+                src.write_text(fields, encoding="utf-8")
+                if name != "workflows/consumer.md":
+                    self.assertEqual(ap.check_tracker_columns_nobody_fills({}, {}), [])
+            report, = ap.check_tracker_columns_nobody_fills({}, {})
+            self.assertEqual(report[0], "warn")
+            for item in ("contact_person", "reader.py", "consumer.md", "/job-outcome"):
+                self.assertIn(item, report[2])
+            path.write_text(fields + "\n王,\n", encoding="utf-8")
+            self.assertEqual(ap.check_tracker_columns_nobody_fills({}, {}), [])
 
 
 class ThereIsFinallyAProducer(unittest.TestCase):
     """报出来还不够 —— 得有一步真的去问。"""
 
     def _seg(self) -> str:
-        i = OUT.index("### 顺手把对方的姓名记下来")
-        return flat(OUT[i:OUT.index("## Step 5", i)])
-
-    def test_the_section_exists(self):
-        self.assertIn("### 顺手把对方的姓名记下来（`contact_person` 列）", OUT)
-
-    def test_it_sits_where_the_row_is_already_being_written(self):
-        """Step 4 本来就在改这一行 —— 另起一步等于多一次读写。"""
-        a = OUT.index("## Step 4：更新投递记录")
-        b = OUT.index("### 顺手把对方的姓名记下来")
-        self.assertLess(a, b)
-        self.assertLess(b, OUT.index("## Step 5"))
+        step, = [s for s in re.split(r"(?m)^## ", OUT) if re.match(r"Step 4\b", s)]
+        contact, = [s for s in re.split(r"(?m)^### ", step)
+                    if "contact_person" in s and "recruiterSurname" in s]
+        return flat(contact).replace("*", "")
 
     def test_it_does_not_ask_twice(self):
-        self.assertRegex(self._seg(), r"已经有值就跳过，别重复问")
-
-    def test_it_says_where_to_look(self):
-        """不说去哪看，这一问就变成「你还记得吗」。"""
-        self.assertRegex(self._seg(), r"会话顶栏就写着")
+        seg = self._seg()
+        self.assertRegex(seg, r"recruiterSurname[^。]*(?:直接填|自动填)[^。]*(?:不要问|不问|免问)")
+        self.assertRegex(seg, r"(?:已有|已经有|已填)[^。]*(?:跳过|不再问|别重复问)")
+        self.assertRegex(seg, r"(?:会话|聊天)[^。]*(?:顶栏|顶部|标题)")
 
     def test_it_names_the_three_consumers(self):
         """不说下游谁在用，这一问读起来就是为了填一个格子。"""
@@ -205,24 +207,24 @@ class ThereIsFinallyAProducer(unittest.TestCase):
 
     def test_it_says_what_is_actually_gained(self):
         seg = self._seg()
-        self.assertRegex(seg, r"「群发」和「专门找我」的分界")
+        self.assertRegex(seg, r"(?:具体|按姓|直接).*称呼")
 
     def test_it_asks_for_the_minimum(self):
         """全名、电话、微信号记进文件没有用途，只多一份泄露面。"""
         seg = self._seg()
-        self.assertRegex(seg, r"只记姓 \+ 称呼就够")
-        self.assertRegex(seg, r"不要全名、不要电话")
+        self.assertRegex(seg, r"(?:只记|只存|仅记)姓.*称呼")
+        self.assertRegex(seg, r"(?:不要|禁止|不记录).*全名.*电话.*微信")
 
     def test_it_forbids_inventing_one(self):
         """编一个称呼错了比没有更糟 —— 而降级路径本来就写好了。"""
         seg = self._seg()
-        self.assertRegex(seg, r"留空，别编")
+        self.assertRegex(seg, r"留空[^。]*(?:别编|不要编|不猜|不得编)")
 
     def test_it_stays_optional(self):
         """他是来记结果的。把一个可选补充变成必答题会让人不想跑这条命令。"""
         seg = self._seg()
-        self.assertRegex(seg, r"这一步不许改 `status`")
-        self.assertRegex(seg, r"答不答都往下走")
+        self.assertRegex(seg, r"(?:不许|不得|禁止|不要)[^。]*改[^。]*`status`")
+        self.assertRegex(seg, r"(?:答不答|不答|不回复)[^。]*(?:往下走|继续)")
 
     def test_it_records_the_measurement(self):
         seg = self._seg()
@@ -231,7 +233,7 @@ class ThereIsFinallyAProducer(unittest.TestCase):
     def test_it_says_why_the_other_six_are_not_asked(self):
         """不写这句，下一个人会「顺手」把另外六列也做成问句。"""
         seg = self._seg()
-        self.assertIn("另外 6 个空列不在这里问", seg)
+        self.assertRegex(seg, r"空列[^。]*(?:不在这里问|不问|无需问)")
         self.assertIn("compIndustry", seg)
 
     def test_the_original_step_survives(self):

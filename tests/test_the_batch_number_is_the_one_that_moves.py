@@ -30,7 +30,6 @@
 在统计上说不出任何东西，读起来却像个结论 —— 宁可不说。
 """
 import pathlib
-import re
 import sys
 import unittest
 
@@ -38,15 +37,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import audit_pipeline as ap  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 class TheDateParsesEitherWay(unittest.TestCase):
@@ -65,12 +57,11 @@ class TheDateParsesEitherWay(unittest.TestCase):
         self.assertEqual(ap._eval_date("生成日期：2026-08-17"), "")
         self.assertEqual(ap._eval_date("2026-08-17"), "")
 
-    def test_the_widening_is_recorded(self):
-        i = AUDIT.index("_EVAL_DATE = re.compile(")
-        seg = flat(AUDIT[max(0, i - 1200):i])
-        self.assertRegex(seg, r"列表符是可选的")
-        self.assertRegex(seg, r"两份是当天照 04 的格式写的")
-        self.assertIn("2026-08-24", seg)
+    def test_optional_list_markers_match_both_colon_forms(self):
+        for marker in ("", "- ", "* "):
+            for colon in (":", "："):
+                line = f"{marker}评估日期{colon}2032-12-31"
+                self.assertEqual(ap._eval_date(line), "2032-12-31")
 
 
 class TheSpecNowAsksForIt(unittest.TestCase):
@@ -113,9 +104,11 @@ class TheBatchNoteSaysTheRightThing(unittest.TestCase):
         self.assertIn("2026-08-25", got)
         self.assertIn("20 份）里 0 份", got)
 
-    def test_it_says_why_this_number_and_not_the_other(self):
-        got = ap.batch_note([("2026-08-17", True)] * 40)
-        self.assertIn("全库那个数只会随产量涨", got)
+    def test_earlier_and_undated_rows_do_not_change_latest_rate(self):
+        recent = [("2032-01-01", True)] * 2 + [("2032-01-01", False)] * 6
+        earlier = [("2031-12-31", True), ("", False)] * 20
+        self.assertEqual(ap.batch_note(recent), ap.batch_note(earlier + recent))
+        self.assertRegex(ap.batch_note(recent), r"8\s*份.*2\s*份")
 
     def test_no_markdown_reaches_the_terminal(self):
         self.assertNotIn("**", ap.batch_note([("2026-08-17", True)] * 40))
@@ -123,36 +116,34 @@ class TheBatchNoteSaysTheRightThing(unittest.TestCase):
     def test_the_threshold_is_adjustable(self):
         self.assertTrue(ap.batch_note([("2026-08-19", True)] * 3, min_size=3))
 
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("def batch_note(")
-        seg = flat(AUDIT[i:AUDIT.index("def _eval_date(", i)])
-        self.assertRegex(seg, r"唯一能回答「它生效了没有」的是「最近一批还犯不犯」")
-        self.assertRegex(seg, r"手写两遍就会有第三遍写不出来")
-        self.assertRegex(seg, r"太小的批次不报")
+    def test_default_threshold_and_fallback(self):
+        sample = [("2030-02-03", False)] * 7
+        self.assertEqual(ap.batch_note(sample), "")
+        self.assertTrue(ap.batch_note(sample + sample[:1]))
 
 
 class ItHasRealConsumers(unittest.TestCase):
-    """只有一个消费方的辅助函数就是过度设计 —— 本仓库已经手写过两遍。"""
-
-    def test_at_least_two_checks_use_it(self):
-        n = AUDIT.count("batch_note(rows)")
-        self.assertGreaterEqual(n, 2, f"只有 {n} 处在用它")
-
-    def test_the_jargon_check_uses_it(self):
-        i = AUDIT.index('f"{label}正文里有框架词"')
-        self.assertIn("batch_note(rows)", AUDIT[i:i + 800])
-
-    def test_the_missing_gates_check_uses_it(self):
-        i = AUDIT.index('"深评漏判硬性条件"')
-        self.assertIn("batch_note(rows)", AUDIT[i:i + 700])
-
-    def test_the_denominator_is_kept(self):
-        """**每份都要记一笔，不管有没有命中** —— 只记命中的，分母就丢了。"""
-        i = AUDIT.index("rows.append((_eval_date(_dated_text(f)), bool(words)))")
-        seg = AUDIT[max(0, i - 400):i]
-        self.assertIn("不管有没有命中", seg)
-        # 记录那一行必须在 `continue` **之前**
-        self.assertLess(i, AUDIT.index("if not words:\n                continue"))
+    def test_checks_include_both_clean_and_problem_files_in_denominator(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)), \
+                patch.object(ap._cli, "pick_user", return_value="u"):
+            for i in range(8):
+                folder = pathlib.Path(tmp) / f"users/u/documents/applications/{i}"
+                folder.mkdir(parents=True)
+                body = "判词" if i < 2 else "正常"
+                (folder / "evaluation.md").write_text("评估日期：2031-01-01\n" + body, encoding="utf8")
+                (folder / "outreach.md").write_text("# 岗位\n## 打招呼开场白\n" + body, encoding="utf8")
+            for check, count, failed in ((ap.check_every_gate_is_judged, 1, 8),
+                                         (ap.check_documents_speak_chinese_to_the_user, 2, 2)):
+                with patch.object(ap, "batch_note", wraps=ap.batch_note) as batch:
+                    reports = check({}, {})
+                    self.assertEqual(len(reports), count)
+                    self.assertTrue(batch.called)
+                    for call in batch.call_args_list:
+                        self.assertCountEqual(call.args[0], [("2031-01-01", i < failed) for i in range(8)])
+                    for _, _, message in reports:
+                        self.assertRegex(message, rf"2031-01-01.*8\s*份.*{failed}\s*份")
 
     def test_outreach_borrows_the_date_from_its_evaluation(self):
         """话术文件自己没有「评估日期」那一行 —— 同一次跑产的两个文件，日期是同一个。
@@ -180,11 +171,6 @@ class ItHasRealConsumers(unittest.TestCase):
             lone.mkdir()
             (lone / "outreach.md").write_text("# 话术" + nl, encoding="utf-8")
             self.assertEqual(ap._dated_text(lone / "outreach.md"), "")
-
-    def test_the_borrowing_is_explained(self):
-        i = AUDIT.index("def _dated_text(")
-        seg = flat(AUDIT[i:AUDIT.index("def batch_note(", i)])
-        self.assertRegex(seg, r"话术文件自己没有「评估日期」那一行")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

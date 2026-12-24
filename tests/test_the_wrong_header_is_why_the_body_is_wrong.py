@@ -51,11 +51,6 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def fallout_src() -> str:
-    i = AUDIT.index("def _addressee_fallout")
-    return AUDIT[i:AUDIT.index("\n\ndef ", i)]
-
-
 class TheOverlapIsTracked(unittest.TestCase):
     def test_the_three_sets_exist(self):
         for name in ("_dir_wrong_kind", "_dir_wrong_who", "_dir_right_kind"):
@@ -72,35 +67,18 @@ class TheOverlapIsTracked(unittest.TestCase):
         i = AUDIT.index("_dir_right_kind.add(f.parent.name)")
         self.assertIn('elif real == "猎头":', AUDIT[max(0, i - 200):i])
 
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("_dir_wrong_kind, _dir_wrong_who, _dir_right_kind")
-        seg = flat(AUDIT[max(0, i - 900):i])
-        self.assertRegex(seg, r"是同一件事的因和果")
-        self.assertRegex(seg, r"\*\*而报出去的两条消息里一个字都没有\*\*")
-        self.assertRegex(seg, r"下次重跑照样写错")
-
-
 class TheComparisonIsAgainstAControlGroup(unittest.TestCase):
-    def test_it_reports_both_rates(self):
-        b = fallout_src()
-        self.assertIn("ra, rb =", b)
-        self.assertIn("而抬头写对的", b)
-
-    def test_it_says_why_a_single_rate_is_not_enough(self):
-        b = flat(fallout_src())
-        self.assertRegex(b, r"只报\*\*比例差\*\*，不报单边的数")
-        self.assertRegex(b, r"差出一个量级才说得上是因果")
-
-    def test_it_stays_quiet_on_tiny_samples(self):
-        """样本小的时候比例是噪音。"""
-        b = fallout_src()
-        self.assertIn("if len(wrong) < 10 or len(right) < 10:", b)
-
-    def test_it_stays_quiet_when_the_rates_are_close(self):
-        """**没拉开差距就别把巧合说成因果。**"""
-        b = fallout_src()
-        self.assertIn("if ra <= rb * 2:", b)
-        self.assertRegex(flat(b), r"别把巧合说成因果")
+    def test_both_samples_need_ten_and_the_wrong_rate_must_exceed_double(self):
+        for a, b, hits, expected in [(9, 10, 5, False), (10, 9, 5, False),
+                                     (10, 10, 2, False), (10, 10, 3, True),
+                                     (10, 20, 2, True)]:
+            wrong, right = set(range(a)), set(range(100, 100+b))
+            with self.subTest(a=a, b=b, hits=hits):
+                msg = ap._addressee_fallout(wrong, right, set(range(hits)) | {100, 999})
+                self.assertEqual(bool(msg), expected)
+                if expected:
+                    self.assertIn(f"{hits*100//a}%", msg)
+                    self.assertIn(f"{100//b}%", msg)
 
     def test_a_clear_signal_speaks(self):
         wrong = {f"w{i}" for i in range(20)}
@@ -132,19 +110,11 @@ class TheComparisonIsAgainstAControlGroup(unittest.TestCase):
                                      {f"w{i}" for i in range(8)})
         self.assertIn("猎头岗的开场白对着顾问说「贵司」", said)
 
-    def test_it_carries_the_measurement(self):
-        b = fallout_src()
-        self.assertIn("2026-08-25", b)
-        # 两行都要钉：只钉一行时，删掉另一行照样绿（变异实测）
-        self.assertIn("抬头写反（说直招） 28 份 → 正文对错了人 6 份（21%）", b)
-        self.assertIn("抬头写对（说猎头） 42 份 → 正文对错了人 1 份（2%）", b)
-
-    def test_the_measurement_names_the_judge_it_used(self):
-        """手搜「贵司」会少算 —— 那条正本还收「你们」「咱们」这类。
-        不写清用的是哪一把尺，下一个人复算会得到别的数（我就得到过 8）。"""
-        b = flat(fallout_src())
-        self.assertRegex(b, r"按 `_WRONG_ADDRESSEE` 这条正本判")
-        self.assertRegex(b, r"手工只搜「贵司」会少算")
+    def test_address_errors_use_the_shared_judge_for_both_labels(self):
+        self.assertIs(ap._WRONG_ADDRESSEE, _cli.WRONG_ADDRESSEE)
+        for phrase in ("贵司", "贵公司", "你们团队", "你们公司", "贵团队"):
+            self.assertIsNotNone(ap._WRONG_ADDRESSEE.search(phrase))
+        self.assertIsNone(ap._WRONG_ADDRESSEE.search("请问客户的团队招几位？"))
 
 
 class BothSidesCarryTheLink(unittest.TestCase):
@@ -254,25 +224,9 @@ class BothSidesCarryTheLink(unittest.TestCase):
 class TheCausalClaimIsAlreadyInTheSpec(unittest.TestCase):
     """这一条不是新立规矩，是把一条早写下的因果接到报告上。"""
 
-    def test_the_docstring_already_said_it(self):
-        """**锚在那句话本身，不是函数前的一个窗口。**
-
-        它前面刚插进一个新函数，3000 字的窗口当场切歪 —— 这一轮第三次栽在
-        「按窗口切」上。
-        """
-        self.assertIn("照着「直招」写，就会对着顾问讲「贵司如何如何」", AUDIT)
-        import ast
-        function = next(node for node in ast.walk(ast.parse(AUDIT))
-                        if isinstance(node, ast.FunctionDef)
-                        and node.name == "check_outreach_header_says_who_youre_talking_to")
-        self.assertIn("照着「直招」写，就会对着顾问讲「贵司如何如何」",
-                      ast.get_docstring(function))
-
-
-    def test_the_rule_it_leans_on_still_exists(self):
-        tpl = (ROOT / "workflows" / "reference"
-               / "06-outreach-templates.md").read_text(encoding="utf-8")
-        self.assertRegex(flat(tpl), r"对面是顾问不是用人方")
+    def test_template_distinguishes_consultant_from_employer(self):
+        tpl = (ROOT / "workflows/reference/06-outreach-templates.md").read_text(encoding="utf-8")
+        self.assertRegex(flat(tpl), r"顾问.{0,6}(?:不是|并非|非)用人方")
 
     def test_the_field_is_the_source_of_truth(self):
         """文件错、字段对 —— 反过来就不该改抬头了。"""

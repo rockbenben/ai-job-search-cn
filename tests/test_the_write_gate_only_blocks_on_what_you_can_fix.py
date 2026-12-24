@@ -32,6 +32,7 @@
 import contextlib
 import io
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -81,12 +82,18 @@ class ItStillBitesOnWhatThisRunCanFix(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("缺 建议：甲", out)
 
-    def test_an_unknown_job_still_fails_the_gate(self):
-        """**「判不了」不算「动不了」。**
+    def test_the_real_lookup_keeps_an_unmatched_link_distinct_from_active_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ap._cli, "ROOT", pathlib.Path(tmp)):
+            known = "https://example.org/a"
+            lookup = ap._cli.sendable_state("u", {"one": {"url": known, "status": "new"}})
+            self.assertEqual(lookup(known), "还能发")
+            for url in ("", "https://example.org/b"):
+                self.assertEqual(lookup(url), "对不上职位库")
+                code, output = _run({"甲": LACKING}, {"甲": lookup(url)})
+                self.assertNotEqual(code, 0)
+                self.assertIn("甲", output)
 
-        `live_tail` 为这一脚交过学费：把「对不上职位库」并进「已经出局」，
-        数被压小了，而且压得看不见。两个方向都要留住那个「不知道」。
-        """
+    def test_an_unknown_job_still_fails_the_gate(self):
         code, out = _run({"甲": LACKING}, {"甲": "对不上职位库"})
         self.assertEqual(code, 1, "判不了还能不能发的，被当成不用管了")
         self.assertIn("缺 建议：甲", out)
@@ -101,7 +108,8 @@ class ItDoesNotBlockOnWhatNobodyCanFix(unittest.TestCase):
     def test_a_job_he_marked_skipped_does_not_hold_the_gate_red(self):
         code, out = _run({"甲": LACKING}, {"甲": "你标了不投"})
         self.assertEqual(code, 0, "闸门被一个不投的岗永远拖红着")
-        self.assertIn("不计入这道闸门", out)
+        self.assertIn(ap._cli.NO_LIVE, out)
+        self.assertRegex(out, r"不计入|不纳入|排除在|无需计入")
 
     def test_it_still_names_them(self):
         """不计入不等于不说 —— 不说就成了另一种隐形。"""
@@ -116,13 +124,19 @@ class ItDoesNotBlockOnWhatNobodyCanFix(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("缺 建议：甲", out)
         self.assertNotIn("缺 建议：乙", out)
-        self.assertIn("不计入这道闸门", out)
+        self.assertIn(ap._cli.NO_LIVE, out)
+        self.assertRegex(out, r"不计入|不纳入|排除在|无需计入")
 
     def test_the_count_it_reports_leaves_the_moot_ones_out(self):
         """报「N 份都写全了」时，那个 N 不能把动不了的算进去 —— 那是虚报。"""
-        _code, out = _run({"甲": WHOLE, "乙": LACKING},
-                          {"甲": "还能发", "乙": "你标了不投"})
-        self.assertIn("该管的 1 份都写全了", out)
+        for n in (1, 3, 11):
+            with self.subTest(complete=n):
+                files = {f"正常{i}": WHOLE for i in range(n)}
+                code, out = _run({**files, "乙": LACKING}, {"乙": "你标了不投"})
+                self.assertEqual(code, 0)
+                self.assertIn(ap._cli.NO_LIVE, out)
+                summary, = [line for line in out.splitlines() if re.search(r"写全|完整|齐全|已完成", line)]
+                self.assertRegex(summary, rf"(?<!\d){n}\s*份")
 
 
 class AMissingJobStoreDoesNotStopIt(unittest.TestCase):

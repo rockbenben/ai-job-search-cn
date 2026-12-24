@@ -126,28 +126,37 @@ class TheWideningDidNotCostPrecision(unittest.TestCase):
 
 class TheRuleItLeansOnIsStillThere(unittest.TestCase):
 
-    def test_the_style_section_exists(self):
-        self.assertIn("## 句式：中文不这么说", STYLE)
-
     def test_adverb_alone_does_not_trigger(self):
         self.assertFalse(cats("我一直在做资源管理。"))
         self.assertTrue(cats("资源管理正是我这两年一直在做的事。"))
 
-    def test_the_three_rules_are_still_listed(self):
-        i = STYLE.index("## 句式：中文不这么说")
-        seg = STYLE[i:i + 3200]
-        for k in ("是我天天在干的事", "这正是我在做的"):
-            with self.subTest(k=k):
-                self.assertIn(k, seg)
+    def test_style_examples_are_rejected_and_their_rewrites_pass(self):
+        import re
+        sections = re.split(r"(?m)^## ", STYLE)
+        wanted = {"翻译腔（动作当主语）", "翻译腔（自我认证）"}
+        matches = []
+        for section in sections:
+            covered = set()
+            for line in section.splitlines():
+                if not line.startswith("|"):
+                    continue
+                cells = line.strip("|").replace("*", "").split("|")
+                hits = wanted & cats(cells[0].strip())
+                if hits:
+                    self.assertEqual(len(cells), 3)
+                    rewrite = cells[2].strip()
+                    self.assertTrue(rewrite)
+                    self.assertFalse(cats(rewrite) & wanted)
+                    covered.update(hits)
+            if covered == wanted:
+                matches.append(section)
+        self.assertTrue(matches, "同一节应列出两类禁用句及可用改写")
 
-    def test_the_widening_is_recorded_where_the_pattern_lives(self):
-        """为什么放宽、放宽到哪 —— 写在正则旁边，不写在别处。"""
-        src = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
-        i = src.index("STYLE_PATTERNS = {")
-        seg = src[i:i + 2600]
-        self.assertIn("多一个「正」字就断了", seg)
-        self.assertIn("想过不算做过", seg)
-        self.assertIn("1497 份真人 JD", seg)
+    def test_self_certification_and_evidence_stay_distinct(self):
+        for action in ("想", "做"):
+            for modifier in ("", "一直", "这两年一直"):
+                self.assertIn("翻译腔（自我认证）", cats(f"正是我{modifier}在{action}的事"))
+                self.assertNotIn("翻译腔（自我认证）", cats(f"我{modifier}在{action}如何缩短审批时间"))
 
 
 if __name__ == "__main__":

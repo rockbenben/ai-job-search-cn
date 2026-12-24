@@ -56,7 +56,11 @@ def docs() -> dict:
     return out
 
 
-def resolves(section: str, target_text: str) -> bool:
+def resolves(section: str, target_text: str, filename: str = "") -> bool:
+    from tests._workflow_rules import resolves_rule
+    match = resolves_rule(filename, section, target_text)
+    if match is not None:
+        return match
     plain = section.replace("*", "")
     for line in target_text.splitlines():
         if line.startswith("#") and plain in line.replace("*", ""):
@@ -74,7 +78,7 @@ class CrossFileSectionRefsResolve(unittest.TestCase):
                 target = Path(m.group(1)).name
                 if target not in d:
                     continue          # 指向 README 等仓库文档的另有 docs 测试管
-                if not resolves(m.group(2), d[target][1]):
+                if not resolves(m.group(2), d[target][1], target):
                     ln = t[:m.start()].count("\n") + 1
                     bad.append(f"{rel}:{ln} → {target}「{m.group(2)}」")
         self.assertEqual(
@@ -95,6 +99,16 @@ class CrossFileSectionRefsResolve(unittest.TestCase):
         """`### 章节顺序按行业定**一次**` 必须能被「章节顺序按行业定一次」引用到。"""
         self.assertTrue(resolves("章节顺序按行业定一次",
                                  "### 章节顺序按行业定**一次**，之后不再动\n"))
+
+    def test_rule_reference_requires_a_complete_local_contract_even_if_heading_matches(self):
+        ref = "回头补 JD"
+        body = ("### 补充正文\nfetch_details.py --missing\n--recheck\n"
+                "--browser-list\n不带 --apply 时预览\n")
+        self.assertTrue(resolves(ref, body, "job-rank.md"))
+        self.assertFalse(resolves(ref, body, "job-setup.md"))
+        for change in ("", "### 另一个流程\n--recheck"):
+            stale = body.replace("补充正文", ref).replace("--recheck", change)
+            self.assertFalse(resolves(ref, stale, "job-rank.md"))
 
     def test_a_renamed_section_is_caught(self):
         self.assertFalse(resolves("沟通阶段该问什么",

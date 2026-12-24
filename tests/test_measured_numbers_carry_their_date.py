@@ -153,64 +153,22 @@ class TheJudgeItselfIsRight(unittest.TestCase):
 class TheConventionIsWrittenDown(unittest.TestCase):
     CONTRIB = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
-    def test_the_section_exists(self):
-        self.assertIn("## 写下一个实测数时，把日期一起写上", self.CONTRIB)
-
-    def test_it_says_a_date_is_a_debt_not_a_freeze(self):
-        """带日期不等于可以不管它了 —— 日期记的是最后一次核对，不是豁免。"""
-        seg = " ".join(self.CONTRIB.split())
-        self.assertIn("带日期的不是豁免，是欠条", seg)
-        self.assertIn("最后一次被核对是哪天", seg)
-
-    def test_it_requires_refreshing_a_dated_number(self):
-        """**这条规矩翻过面了。** 原来写的是「带日期的是记录，别去更新它」。
-
-        留着旧数比没有这个数更坏：没有数的人会去查，照着旧数做决策的人不会。
-        """
-        seg = " ".join(self.CONTRIB.split())
-        self.assertNotIn("别去「更新」它", seg,
-                         "规矩又翻回去了 —— 那条正是让全仓的数集体飘掉的原因")
-        self.assertIn("数和日期一起改", seg)
-        self.assertIn("留着一个已经不成立的数，比没有这个数更坏", seg)
-
-    def test_it_points_at_the_recompute_template(self):
-        self.assertIn("test_the_greeting_stats_are_not_stale", self.CONTRIB)
-
-    def test_it_carries_the_measured_cost(self):
-        seg = " ".join(self.CONTRIB.split())
-        self.assertIn("被抄进了 **7 处**", seg)
-        self.assertRegex(seg, r"234 份\s+现算 236|文档写 234 份")
-
-    def test_it_says_why_not_everything_can_be_recomputed(self):
-        """不写这一句，下一个人会去给 68 处全配现算守卫，而多数根本算不回来。"""
-        self.assertRegex(" ".join(self.CONTRIB.split()),
-                         r"今天重算得不到同一批文件")
-
-    def test_it_covers_a_number_that_was_wrong_on_its_own_day(self):
-        """**规矩自己的漏洞，是拿它去查东西时露出来的。**
-
-        「它在自己那天就量错了」这一类，判据是拿它自己写的判据重跑一遍 ——
-        实测撞到：`is_anonymous_employer` 标着 2026-08-23、写 1355，
-        同一天同一判据跑出来是 1369。
-        """
-        seg = " ".join(self.CONTRIB.split())
-        self.assertIn("自己那天就量错了的，照实改", seg)
-        self.assertIn("拿它自己写的判据重跑一遍", seg,
-                      "没给分辨「数飘了」和「当时就量错了」的办法")
-        self.assertRegex(seg, r"1355（51%）|1355 个脱敏（51%）", "没留下那个实例")
-
-    def test_it_warns_about_half_updated_sentences(self):
-        """改一个数、漏掉同句另一个 —— 分母对得上，读的人不会再查后半句。"""
-        seg = " ".join(self.CONTRIB.split())
-        self.assertRegex(seg, r"一半新一半旧，比两个都旧更难发现")
-        self.assertRegex(seg, r"234 更正到 236", "没留下那个实例")
-
-    def test_it_says_what_to_do_with_a_number_it_cannot_recompute(self):
-        """算不回来的可以留，但不许有规矩靠它做当前决策。"""
-        seg = " ".join(self.CONTRIB.split())
-        self.assertIn("实在算不回来的", seg)
-        self.assertIn("别让规矩靠它做当前决策", seg,
-                      "没说清「算不回来」的那批该怎么处理 —— 下一个人只能自己编")
+    def test_measurement_rules_stay_together_and_link_to_a_live_recomputation(self):
+        sample = "test_the_greeting_stats_are_not_stale"
+        block, = [s for s in re.split(r"(?m)^## ", self.CONTRIB) if sample in s]
+        self.assertTrue((ROOT / "tests" / (sample + ".py")).is_file())
+        rules = ["".join(p.replace("*", "").split()) for p in re.split(r"(?m)^- ", block)[1:]]
+        # Each obligation must be expressed within one item. Sample sizes and dates can change.
+        for conditions in (
+            ("日期", "最后一次|最近", "核对|复核", r"数.{0,8}日期.{0,8}(?:改|更新)", "推导|过程"),
+            ("重算|现算", sample, "语料", "skipTest|跳过", "不拿构造|不用模拟|不得伪造"),
+            ("算不回|无法复现|不能重算", "观测|历史", "别让|不得|不能", "决策|依据"),
+            ("同一句|同句", "其它数|其他数|所有数", "一起核|同时核|一并复核"),
+            ("量错|错算|算错", "判据|口径", "重跑|复算|重算", "改|更正"),
+        ):
+            with self.subTest(conditions=conditions):
+                self.assertTrue(any(all(re.search(p, rule) for p in conditions) for rule in rules))
+        self.assertNotRegex(block, r"(?:别去|无需|不必)(?:「)?更新")
 
 
 if __name__ == "__main__":

@@ -933,40 +933,33 @@ class SetupAsksTheAxisBeforeTheValue(unittest.TestCase):
 
     def _group5(self) -> str:
         t = self.SETUP.read_text(encoding="utf-8")
-        i = t.index("#### 第 5 组")
-        return t[i:t.index("\n#### ", i + 4)]
+        section, = [s for s in re.split(r"(?m)^#### ", t)
+                    if "[YOUR_COMPANY_TYPE_PREFERENCE]" in s and "工作强度" in s]
+        return section.replace("*", "")
 
     def test_it_asks_the_axis_first(self):
         seg = self._group5()
-        self.assertIn("先问轴", seg, "公司性质还是直接给选项")
-        self.assertIn("先判形态", seg, "工作强度还是直接给选项")
+        self.assertRegex(seg, r"(?:先|首先)[^。]*轴[^。]*(?:再|后)[^。]*值")
+        self.assertRegex(seg, r"先[^。]*形态[^。]*(?:再|后)[^。]*值")
+        self.assertRegex(seg.split("[YOUR_COMPANY_TYPE_PREFERENCE]")[0], r"(?m)^>[^。\n]*[？?]")
 
     def test_the_hints_are_marked_as_hints_not_options(self):
-        seg = self._group5()
-        self.assertIn("不要念给用户", seg,
-                      "提示词没标明「不是选项表」，会被当成单选题念出来")
+        self.assertRegex(self._group5(), r"(?:提示|提醒)[^。]*(?:不要|不能|不得|禁止)[^。]*(?:念|朗读)[^。]*用户")
 
     def test_the_intensity_forms_match_the_scoring_doc(self):
-        """追问什么，要和 `04` 第 3 维的三种形态对齐——两边各说各的就白问了。"""
-        seg = self._group5()
-        for form in ("按项目", "按班次", "按周期"):
-            with self.subTest(form=form):
-                self.assertIn(form, seg, f"追问表里没有「{form}」这一形态")
+        scoring = (ROOT / "workflows/reference/04-job-evaluation.md").read_text(encoding="utf-8")
+        forms = {"按项目", "按班次", "按周期"}
+        rows = re.findall(r"(?m)^\|\s*(按..)[^|]*\|\s*(\S[^|\n]*)\|", self._group5())
+        self.assertCountEqual([form for form, prompt in rows], forms)
+        self.assertTrue(any(all(form in line for form in forms) for line in scoring.splitlines()))
 
     def test_average_and_peak_are_recorded_separately(self):
-        """一年三个月每周 70 小时、其余正点走——用任何一个平均值描述都是错的。"""
-        self.assertIn("平均强度与周期峰值要分开记", self._group5())
+        self.assertRegex(self._group5(), r"平均[^。]*峰值[^。]*(?:分开|分别|单独)[^。]*记")
 
     def test_the_file_no_longer_contradicts_its_own_rule(self):
-        """那条举例规则还在，且第 5 组不再是闭合单选题。"""
         t = self.SETUP.read_text(encoding="utf-8")
-        self.assertIn("不要照抄本文档写死的示例词", t, "举例规则被删了")
-        seg = self._group5()
-        # 「1. X   2. Y   3. Z」这种形状 = 闭合选项表
-        import re as _re
-        closed = _re.findall(r"^>\s*1\..+2\..+3\.", seg, _re.M)
-        self.assertEqual(closed, [],
-                         f"第 5 组还有闭合选项表：{closed}")
+        self.assertRegex(t, r"(?:不要|禁止|不得|不许)(?:照抄|套用|复制)[^。]*(?:示例|例子|样例)")
+        self.assertNotRegex(self._group5(), r"(?m)^>\s*1\..+2\..+3\.")
 
 
 class DevelopmentDimensionIsIndustryNeutral(unittest.TestCase):

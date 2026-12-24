@@ -95,11 +95,13 @@ class ItReportsAndDoesNotRewrite(unittest.TestCase):
         for w in ("判词", "四维", "硬门", "台账", "读数"):
             self.assertNotIn(w, line, f"给用户看的那句里出现了内部词「{w}」")
 
-    def test_the_reason_it_only_reports_is_written_down(self):
-        head = self.SRC[:self.SRC.index("def ")]
-        self.assertIn("只报不改", head, "撤掉机械重写的理由没留在原地")
-        self.assertIn("2026-08-27", (ROOT / "tests" / pathlib.Path(__file__).name)
-                      .read_text(encoding="utf-8"), "实测数没带日期")
+    def test_detection_is_read_only_for_matching_and_stale_scores(self):
+        from copy import deepcopy
+        for score in (72, 85):
+            data = deepcopy(DEEP)
+            text = f"发展这一维给 {score}。"
+            self.assertEqual(bool(W._basis_is_stale(text, data)), score != 72)
+            self.assertEqual(data, DEEP)
 
 
 class TheStampAndTheProseComeFromTheSamePlace(unittest.TestCase):
@@ -164,11 +166,12 @@ class NamingThePrescreenIsNotLeftoverFraming(unittest.TestCase):
         old = "深评翻案。技能这一维给 72。"
         self.assertTrue(W._basis_is_stale(old, b))
 
-    def test_the_measurement_is_recorded(self):
-        src = (pathlib.Path(W.__file__).read_text(encoding="utf-8"))
-        i = src.index("_PRESCREEN_WORDS")
-        seg = src[max(0, i - 1600):i]
-        self.assertIn("18 条全都含", seg, "没留实测，这条收窄就成了口味")
+    def test_a_comparison_with_prescreen_is_not_a_prescreen_verdict(self):
+        text = "粗筛按标题给的分，正文没读。"
+        for prefix in ("深评翻案。", "深评核实后改判。"):
+            self.assertTrue(W._basis_is_stale(text, DEEP))
+            self.assertFalse(W._basis_is_stale(prefix + text, DEEP))
+            self.assertTrue(W._basis_is_stale(prefix + text + "发展这一维给 85。", DEEP))
 
 
 if __name__ == "__main__":

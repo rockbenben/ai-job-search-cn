@@ -33,12 +33,6 @@ import serve  # noqa: E402
 SRC = (ROOT / "tools" / "serve.py").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*#:?\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def reachable() -> set:
     """这个测试自己独立走一遍 import 图 —— 不调被测的那个函数。
 
@@ -104,55 +98,40 @@ class TheDerivationIsRobust(unittest.TestCase):
         self.assertIn("_CODE_FILES = _loaded_modules()", SRC,
                       "又改回手写名单了 —— 补一次漂一次")
 
-    def test_a_broken_file_falls_back_instead_of_shrinking(self):
-        """解析不出来时宁可少报一个改动，不可少看住一个文件。"""
-        i = SRC.index("def _loaded_modules(")
-        seg = SRC[i:SRC.index("_CODE_FILES = _loaded_modules()", i)]
-        self.assertIn("except (SyntaxError, OSError):", seg)
-        self.assertIn("_CODE_FLOOR", seg, "兜底下限没并进去")
-
-    def test_a_cycle_does_not_hang_it(self):
-        """`a import b; b import a` —— 走过的不再走。"""
-        i = SRC.index("def _loaded_modules(")
-        seg = SRC[i:SRC.index("_CODE_FILES = _loaded_modules()", i)]
-        self.assertIn("if name in seen:", seg)
-
-    def test_it_needs_no_third_party(self):
-        i = SRC.index("def _loaded_modules(")
-        self.assertIn("import ast", SRC[i:i + 400])
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = SRC.index("**这份名单不再手写。**")
-        return flat(SRC[i:SRC.index("_CODE_FLOOR = (", i)])
-
-    def test_it_names_the_three_it_missed(self):
-        seg = self._seg()
-        for m in ("doctor", "query_yield", "archive"):
-            with self.subTest(m=m):
-                self.assertIn(m, seg)
-
-    def test_it_points_at_its_own_rule(self):
-        """名单漏的正是它自己那句话点名的那一类。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"顶层 import 和函数内 import 在这件事上没有区别")
-        self.assertRegex(seg, r"而它自己漏了")
-
-    def test_it_names_the_earlier_drift(self):
-        self.assertRegex(self._seg(), r"补一次漂一次")
-
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-24", self._seg())
+    def test_walk_handles_inner_imports_cycles_and_bad_files(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(serve, "ROOT", pathlib.Path(tmp)):
+            tools = pathlib.Path(tmp) / "tools"
+            tools.mkdir()
+            for name, src in {"serve": "import first, broken", "broken": "bad syntax!",
+                              "first": "def go():\n    from nested import run",
+                              "nested": "import first, json", "unused": ""}.items():
+                (tools / (name + ".py")).write_text(src, encoding="utf8")
+            modules = set(serve._loaded_modules())
+            self.assertEqual(modules, set(serve._CODE_FLOOR) |
+                             {"serve.py", "first.py", "nested.py", "broken.py"})
+            (tools / "nested.py").write_text("import unused", encoding="utf8")
+            self.assertIn("unused.py", serve._loaded_modules())
 
 
 class TheWarningItselfIsIntact(unittest.TestCase):
-    def test_it_still_warns_once_per_file(self):
-        self.assertIn("_STALE_WARNED", SRC)
-
-    def test_the_page_still_gets_the_flag(self):
-        self.assertIn('d["staleCode"] = sorted(changed)', SRC)
-
+    def test_one_terminal_warning_per_file_but_every_response_is_flagged(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        import json
+        from unittest.mock import patch
+        files = {"query_yield.py": 0, "archive.py": 0, "doctor.py": 0}
+        with patch.object(serve, "_CODE_MTIME", files), patch.object(serve, "_STALE_WARNED", set()):
+            for first in (True, False):
+                stderr = StringIO()
+                with redirect_stderr(stderr):
+                    changed = serve.warn_if_code_changed()
+                self.assertCountEqual(changed, files)
+                for name in files:
+                    self.assertEqual(stderr.getvalue().count(name), int(first))
+                self.assertEqual(json.loads(serve.with_stale_flag(b"{}", changed))["staleCode"],
+                                 sorted(files))
     def test_the_page_does_not_print_file_names(self):
         """用户对着 `_cli.py` 什么也做不了 —— 文件名留在终端那份告警里。
 
@@ -160,11 +139,10 @@ class TheWarningItselfIsIntact(unittest.TestCase):
         所以先把那条命令摘掉再看还有没有别的 `.py`。
         """
         app = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
-        i = app.index("这一页的服务还在用旧代码跑")
-        seg = app[i:i + 300].replace("python tools/serve.py", "")
-        self.assertNotIn(".py", seg,
-                         "又把改过的文件名列到页面上了 —— 用户对着它做不了什么")
-        self.assertIn("python tools/serve.py", app[i:i + 300])
+        seg = app.split("snap?.staleCode?.length", 1)[1].split("</p>", 1)[0]
+        self.assertIn("python tools/serve.py", seg)
+        self.assertNotIn(".py", seg.replace("python tools/serve.py", ""))
+        self.assertNotIn("staleCode", seg)
 
 
 if __name__ == "__main__":

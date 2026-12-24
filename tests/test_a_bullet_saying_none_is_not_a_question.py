@@ -53,14 +53,8 @@ from _live import user_or_skip  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 
 SEC = "## 投前必问\n"
@@ -95,75 +89,47 @@ class ThePlaceholderNeverReachesThePanel(unittest.TestCase):
         got = ex.parse_ask_before(SEC + "- 无\n- 薪资几薪？\n- 暂无\n")
         self.assertEqual(got, ["薪资几薪？"])
 
-    def test_the_reason_is_recorded(self):
-        i = EX.index("_ASK_EMPTY = re.compile(")
-        seg = flat(EX[max(0, i - 1100):i])
-        self.assertRegex(seg, r"它不是内容，是占位")
-        self.assertRegex(seg, r"写「无」比空着更糟")
-        self.assertRegex(seg, r"74 条是字面的「无」")
-        self.assertIn("2026-08-24", seg)
-
-    def test_it_names_the_tier_that_is_defined_by_this_section(self):
-        i = EX.index("_ASK_EMPTY = re.compile(")
-        seg = flat(EX[max(0, i - 1100):i])
-        self.assertRegex(seg, r"39 个判词是「可以考虑」")
-
 
 class TheAuditSeesThroughIt(unittest.TestCase):
-    #: 判据 2026-08-30 从 `check_maybe_tier_has_questions` 搬进了
-    #: `ask_before_missing` —— 写盘时那道闸门（`--sections`）要用同一份。
-    #: 下面两条跟着指过去：**钉的是判据只有一份，不是它住在哪个函数里。**
-    ANCHOR = "ok = any(a in heads for a in _ASK_HEADS)"
+    def test_verdict_and_content_jointly_determine_missing_questions(self):
+        for verdict in ap._cli.VERDICTS:
+            for body, missing in (("", True), (SEC, True), (SEC + "- 无", True),
+                                  (SEC + "- 暂无", True), (SEC + "- 无\n- 何时入职？", False)):
+                with self.subTest(verdict=verdict, body=body):
+                    text = "## 结论：" + verdict + "\n" + body
+                    self.assertIs(ap.ask_before_missing(text), missing if verdict == "可以考虑" else None)
 
-    def test_it_requires_content_not_just_a_heading(self):
-        i = AUDIT.index(self.ANCHOR)
-        self.assertIn("_ex.parse_ask_before(text)", AUDIT[i:i + 120])
+    def test_audit_uses_the_panel_parser_once(self):
+        text = "## 结论：可以考虑\n" + SEC + "- 无"
+        for questions in ([], ["需核实"]):
+            with patch.object(ex, "parse_ask_before", return_value=questions) as parser:
+                self.assertEqual(ap.ask_before_missing(text), not questions)
+                parser.assert_called_once_with(text)
+        self.assertFalse(hasattr(ap, "_ASK_EMPTY"))
 
-    def test_it_borrows_the_exporter_judgement(self):
-        """在这儿另定「什么算空」就是第二份 —— 两份迟早分叉。"""
-        i = AUDIT.index(self.ANCHOR)
-        seg = flat(AUDIT[max(0, i - 900):i])
-        self.assertRegex(seg, r"不在这儿另写一份|「什么算空」走")
-        self.assertNotIn("_ASK_EMPTY", AUDIT)
-
-    def test_only_one_place_computes_it(self):
-        """全库只许有一处算这件事。"""
-        self.assertEqual(AUDIT.count(self.ANCHOR), 1,
-                         "「什么算有内容」又长出第二份实现了")
-
-    def test_a_heading_with_only_a_placeholder_counts_as_missing(self):
-        """现算：把一份「标题在、只写了无」的评估喂进去，它得算缺。"""
-        self.assertEqual(ex.parse_ask_before("## 投前必问\n- 无\n"), [])
-
-    def test_the_reason_is_in_the_docstring(self):
-        i = AUDIT.index("def check_maybe_tier_has_questions")
-        seg = flat(AUDIT[i:i + 3000])
-        self.assertRegex(seg, r"「有标题、写着一条『无』」和「没有这一节」是同一件事")
-        self.assertRegex(seg, r"74 个整节只有一条「无」的岗")
-
-
-class TheContradictionIsResolvedNotDodged(unittest.TestCase):
-    """把数字调回门槛以下也能让测试变绿 —— 那是躲，不是修。"""
-
-    def test_this_check_is_always_a_warning(self):
-        i = AUDIT.index('"「可以考虑」的深评没写要问什么"')
-        head = AUDIT[max(0, i - 200):i]
-        self.assertIn('return [("warn"', head)
-        self.assertNotIn('else "error"', head)
-
-    def test_the_sibling_that_already_said_so_still_says_it(self):
-        """这一条整个建立在那句话上 —— 它没了，改判据就没依据了。"""
-        i = AUDIT.index("def check_greeting_keeps_the_five_rules")
-        seg = flat(AUDIT[i:i + 2600])
-        self.assertRegex(seg, r"本仓库的「要修」都配一个机械修法")
-        self.assertIn("check_maybe_tier_has_questions", seg)
-
-    def test_the_resolution_is_explained(self):
-        i = AUDIT.index("# **这条一律判「留意」，不按缺失率升 error。**")
-        seg = flat(AUDIT[i:i + 1400])
-        self.assertRegex(seg, r"两处一直对立，只是缺失率 46% 卡在门槛下面")
-        self.assertRegex(seg, r"依然没有机械修法")
-        self.assertRegex(seg, r"解的是那个矛盾，不是把数字调回门槛以下")
+    def test_missing_rate_never_promotes_manual_review_to_error(self):
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)), \
+                patch.object(ap._cli, "pick_user", return_value="u"), \
+                patch.object(ap, "dir_urls", return_value={}), \
+                patch.object(ap._cli, "live_tail", return_value=([], "")):
+            apps = pathlib.Path(tmp) / "users/u/documents/applications"
+            for missing in (0, 1, 5, 6, 10):
+                with self.subTest(missing=missing):
+                    for i in range(11):
+                        file = apps / str(i) / "evaluation.md"
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        verdict = "可以考虑" if i < 10 else "值得投"
+                        body = "无" if i < missing or i == 10 else "何时入职？"
+                        file.write_text(f"## 结论：{verdict}\n{SEC}- {body}", encoding="utf-8")
+                    report = ap.check_maybe_tier_has_questions({}, {})
+                    if missing:
+                        (level, title, msg), = report
+                        self.assertEqual(level, "warn")
+                        self.assertIn("可以考虑", title + msg)
+                        self.assertIn(f"{missing}/10", msg)
+                        self.assertIn(f"{missing / 10:.0%}", msg)
+                    else:
+                        self.assertEqual(report, [])
 
     def test_the_audit_has_no_errors(self):
         """现算：整套审计仍然零 error（那是 `test_pipeline_audit_stays_clean`

@@ -104,10 +104,28 @@ class ThePredicateHasOneHome(unittest.TestCase):
         src = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
         self.assertNotIn("_re_out", src, "旧的私名还在，两个名字迟早各走各的")
 
-    def test_the_measured_cost_is_recorded(self):
-        doc = fd._missing_alive.__doc__ or ""
-        self.assertIn("362", doc, "实测数没留下")
-        self.assertIn("2026-08-27", doc, "实测数没带日期")
+    def test_recheck_counts_keep_settled_jobs_but_browser_queue_never_does(self):
+        from pathlib import Path
+        import json
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(fd, "ROOT", Path(td)):
+            path = Path(td) / "users/demo/job_scraper/seen_jobs.json"
+            path.parent.mkdir(parents=True)
+            rows = {}
+            for portal in ("boss", fd.CLI_PORTAL):
+                for verdict in ("跳过", "不建议", "硬门 FAIL (工作年限)", "值得投"):
+                    key = portal + verdict
+                    rows[key] = dict(url=key, portal=portal, status="ranked", rank_verdict=verdict)
+            path.write_text(json.dumps({"seen": rows}), encoding="utf-8")
+            with (patch.object(fd.st, "load", return_value=None),
+                  patch.object(fd.pb, "load", return_value={}),
+                  patch.object(fd.pb, "block_state") as block):
+                self.assertEqual(sum(map(len, fd._missing_alive("demo").values())), len(rows))
+                for blocked in (False, True):
+                    block.return_value = {"blocked": blocked}
+                    expected = ["boss值得投"] + ([fd.CLI_PORTAL + "值得投"] if blocked else [])
+                    self.assertCountEqual([row["url"] for row in fd.browser_todo("demo")], expected)
 
 
 if __name__ == "__main__":

@@ -27,7 +27,6 @@
 """
 import io
 import json
-import re
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -36,15 +35,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import jd_store as st  # noqa: E402
-
-SRC = (ROOT / "tools" / "jd_store.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(s.split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
 
 class AMorePreciseAddressIsNotAConflict(unittest.TestCase):
     def test_a_bare_city_versus_a_full_address(self):
@@ -84,23 +74,12 @@ class AMorePreciseAddressIsNotAConflict(unittest.TestCase):
         self.assertFalse(st.is_refinement("location", "", "上海"))
         self.assertFalse(st.is_refinement("location", "上海", ""))
 
-    def test_the_reason_is_at_the_code(self):
-        i = SRC.index("def is_refinement(")
-        seg = flat(SRC[i:SRC.index("    a, b = old.translate", i)])
-        self.assertRegex(seg, r"其中 \*\*500 处是 location\*\*")
-        self.assertRegex(seg, r"真正互相矛盾的只有 \*\*3 条薪资\*\*")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_location_gets_the_city_rule(self):
-        i = SRC.index("def is_refinement(")
-        seg = flat(SRC[i:SRC.index("    a, b = old.translate", i)])
-        self.assertRegex(seg, r"它在框架里只服务\*\*一道 Pass/Fail 的门\*\*")
-        self.assertRegex(seg, r"同城 = 更精确，不同城 = 真矛盾")
-
-    def test_it_says_which_way_to_err(self):
-        i = SRC.index("def is_refinement(")
-        seg = flat(SRC[i:SRC.index("    a, b = old.translate", i)])
-        self.assertRegex(seg, r"宁可多报不可漏报")
+    def test_only_location_can_treat_non_prefixes_as_refinements(self):
+        for field in st.MERGE_FIELDS:
+            for old, new in (("南京江宁", "南京鼓楼"), ("南京鼓楼", "南京江宁")):
+                with self.subTest(field=field, old=old):
+                    self.assertEqual(st.is_refinement(field, old, new), field == "location")
+                    self.assertFalse(st.is_refinement(field, old, "南昌红谷滩"))
 
 
 class TheTwoKindsAreCountedApart(unittest.TestCase):
@@ -199,11 +178,11 @@ class ItSaysWhetherADecisionRodeOnTheOldValue(unittest.TestCase):
         """按 `status` 判会把没判过的也算进去 —— 判据必须是「有没有判词」。"""
         self.assertFalse(self._judged({"status": "ranked"}))
 
-    def test_the_reason_is_at_the_code(self):
-        i = SRC.index('"judged": bool(')
-        seg = flat(SRC[max(0, i - 700):i].replace("#", " "))
-        self.assertRegex(seg, r"判据不是 `status`，是「有没有判词」")
-        self.assertRegex(seg, r"任何判过的岗读到的\*\*一定\*\*是列表页那个旧值")
+    def test_verdict_survives_a_status_change(self):
+        for status in ("new", "skipped", "ranked"):
+            for field in ("prev_verdict", "rank_verdict"):
+                self.assertTrue(self._judged({"status": status, field: "值得投"}))
+                self.assertFalse(self._judged({"status": status, field: ""}))
 
 
 class TheReportSeparatesThemAndNamesAnAction(unittest.TestCase):
@@ -229,27 +208,20 @@ class TheReportSeparatesThemAndNamesAnAction(unittest.TestCase):
             st.merge_into_seen, st._cli.pick_user, st.status = saved
         return buf.getvalue()
 
-    BOTH = {"entries": 0, "filled": {}, "refined": {"location": 500},
+    BOTH = {"entries": 0, "filled": {}, "refined": {"location": 4},
             "conflicts": [{"title": "某岗", "field": "salary", "old": "15-20k",
                            "new": "30-40k", "judged": True,
                            "url": "https://x/1"}]}
 
-    def test_refinements_are_reported_as_not_a_problem(self):
-        out = self._print(self.BOTH)
-        self.assertIn("500 处只是详情页写得更细", out)
-        self.assertIn("不用管", out)
-
-    def test_the_real_conflicts_get_their_own_count(self):
-        out = self._print(self.BOTH)
-        self.assertIn("⚠ 1 处两边真的对不上", out,
-                      "两类又被合在一起数了")
-
-    def test_the_two_counts_are_not_added_together(self):
-        """501 是原来那个把噪音算进去的数。"""
-        self.assertNotIn("501 处", self._print(self.BOTH))
-
-    def test_it_still_says_nothing_was_overwritten(self):
-        self.assertIn("已有值原样保留、没有改写", self._print(self.BOTH))
+    def test_only_real_conflicts_raise_warnings(self):
+        for n in (2, 9):
+            report = dict(self.BOTH, refined={"location": n})
+            out = self._print(report)
+            self.assertRegex(out, rf"{n}\s*处.*(?:更细|精确|细化)")
+            self.assertRegex(out, r"不用管|无需处理|不必处理")
+            self.assertRegex(out, r"⚠\s*1\s*处.*(?:对不上|冲突|不一致)")
+            self.assertNotRegex(out, rf"⚠\s*{n+1}\s*处")
+            self.assertRegex(out, r"已有值.*(?:保留|不变|不改)")
 
     def test_it_names_a_command_that_can_be_typed(self):
         out = self._print(self.BOTH)
@@ -257,7 +229,7 @@ class TheReportSeparatesThemAndNamesAnAction(unittest.TestCase):
                       "只报不给动作，看见了也只能干看着")
 
     def test_it_says_why_that_command(self):
-        self.assertIn("深评直接读 JD 正文里的数", self._print(self.BOTH))
+        self.assertRegex(self._print(self.BOTH), r"深评.*(?:JD|职位描述).*正文")
 
     def test_an_unjudged_conflict_gets_no_action_line(self):
         """还没判过的岗没有要复核的判定 —— 别催人去跑。"""
@@ -265,7 +237,7 @@ class TheReportSeparatesThemAndNamesAnAction(unittest.TestCase):
         r["conflicts"] = [{**self.BOTH["conflicts"][0], "judged": False}]
         out = self._print(r)
         self.assertIn("⚠ 1 处", out)
-        self.assertNotIn("已经按旧值判过了", out)
+        self.assertNotIn("/job-apply", out)
 
     def test_no_refinements_means_no_line_about_them(self):
         r = dict(self.BOTH, refined={})
@@ -278,31 +250,28 @@ class TheReportSeparatesThemAndNamesAnAction(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertNotRegex(out, rf"\b{code}\b")
 
-    def test_the_reason_is_at_the_print_site(self):
-        i = SRC.index("两边真的对不上")
-        seg = flat(SRC[max(0, i - 500):i].replace("#", " "))
-        self.assertRegex(seg, r"原来两类合在一起报「503 处不一致」")
-
-
 class TheSurroundingContractIsIntact(unittest.TestCase):
-    def test_the_no_overwrite_rule_is_still_documented(self):
-        i = SRC.index("def merge_into_seen(")
-        seg = flat(SRC[i:SRC.index('    path, data, stamp = _seen_stamped(user)', i)])
-        self.assertIn("**只补空缺**：已有值一律保留", seg)
-        self.assertRegex(seg, r"会让「分数为什么变了」无从追查")
-
-    def test_the_docstring_carries_the_measurement(self):
-        i = SRC.index("def merge_into_seen(")
-        seg = flat(SRC[i:SRC.index('    path, data, stamp = _seen_stamped(user)', i)])
-        self.assertRegex(seg, r"报的是「\*\*503 处\*\*两边不一致」")
-        self.assertRegex(seg, r"\*\*500 处是 location\*\*")
-        self.assertIn("2026-08-23", seg)
-
-    def test_the_docstring_says_this_step_changes_nothing(self):
-        """给了命令之后最容易滑向「那就顺手改了吧」。"""
-        i = SRC.index("def merge_into_seen(")
-        seg = flat(SRC[i:SRC.index('    path, data, stamp = _seen_stamped(user)', i)])
-        self.assertRegex(seg, r"\*\*这一步不动数据\*\*")
+    def test_merge_only_fills_blanks_and_never_mixes_offers(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(st, "ROOT", Path(td)):
+            path = Path(td) / "users/demo/job_scraper/seen_jobs.json"
+            path.parent.mkdir(parents=True)
+            for key, value in (("salary", "15-20k"), ("salaryMonths", 12)):
+                entry = {"url": "https://x/1", "title": "岗位", key: value,
+                         "location": "南京", "rank_verdict": "值得投", "rank_score": 75}
+                path.write_text(json.dumps({"seen": {"k": entry}}), encoding="utf-8")
+                before = path.read_bytes()
+                detail = dict(salary="30-40k", salaryMonths=15, location="南京鼓楼", workYears="3年")
+                with patch.object(st, "load", return_value=detail):
+                    preview = st.merge_into_seen("demo", False)
+                    self.assertEqual(path.read_bytes(), before)
+                    applied = st.merge_into_seen("demo", True)
+                self.assertEqual(preview, applied)
+                self.assertEqual(applied["refined"], {"location": 1})
+                conflict, = applied["conflicts"]
+                self.assertEqual((conflict["field"], conflict["judged"]), (key, True))
+                self.assertEqual(json.loads(path.read_text())["seen"]["k"], dict(entry, workYears="3年"))
 
     def test_the_merge_fields_still_include_salary_and_location(self):
         self.assertIn("salary", st.MERGE_FIELDS)

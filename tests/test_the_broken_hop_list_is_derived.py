@@ -166,12 +166,14 @@ class ThreeJargonListsDifferOnPurpose(unittest.TestCase):
         missing = sorted(doc - set(ap._HEAD_JARGON))
         self.assertEqual(missing, [], f"抬头表漏了：{missing}")
 
-    def test_the_reasons_are_written_down(self):
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("_DOC_EXCLUDE = {")
-        seg = " ".join(src[max(0, i - 2000):i].split())
-        self.assertIn("145 处是地道中文", seg)
-        self.assertIn("三份词表不一样是有意的", seg)
+    def test_natural_prose_is_exempt_even_when_display_rewrites_it(self):
+        import re
+        import export_web_data as ex
+        for word in ("业务域", "能力边界", "信息质量"):
+            text = f"这份说明讨论{word}。"
+            self.assertFalse(any(re.search(rx, text) for _, rx, _ in ap._DOC_JARGON))
+        self.assertNotEqual(ex.plain("业务域"), "业务域")
+        self.assertIn("能力边界", ap._HEAD_JARGON)
 
 
 class TheCheckerAndTheFixerShareOneList(unittest.TestCase):
@@ -227,13 +229,22 @@ class TheCheckerAndTheFixerShareOneList(unittest.TestCase):
                           if re.search(rx, head)], [])
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def test_the_two_incidents_are_named(self):
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("def _broken_hops(")
-        seg = " ".join(src[i:i + 1800].split())
-        self.assertIn("两次的字段都不在", seg)
-        self.assertIn("手写名单只盖得住已经想到的字段", seg)
+class NewConsumerIsDetected(unittest.TestCase):
+    def test_unlisted_field_enters_and_leaves_the_report_with_its_consumer(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        for rel in ("workflows/new.md", "tools/check.py", "web/src/panel.tsx", "web/src/types.ts"):
+            with self.subTest(rel=rel), TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)):
+                details = {"a": {"futureField": "value"}}
+                self.assertEqual(_hops(details), [])
+                reader = pathlib.Path(tmp) / rel
+                reader.parent.mkdir(parents=True)
+                reader.write_text("futureField", encoding="utf8")
+                (level, _, message), = _hops(details)
+                self.assertEqual(level, "error")
+                self.assertIn("futureField", message)
+                with patch.object(st, "MERGE_FIELDS", (*st.MERGE_FIELDS, "futureField")):
+                    self.assertEqual(_hops(details), [])
 
 
 if __name__ == "__main__":

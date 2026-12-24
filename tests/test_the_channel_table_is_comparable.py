@@ -39,68 +39,42 @@
 照那句话这张表根本不该出现。
 """
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPORT = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / "tools"))
+import export_web_data as ex
+import tracker
 OS_TSX = (ROOT / "web" / "src" / "components"
           / "OutcomeStats.tsx").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
-TRACKER = (ROOT / "tools" / "tracker.py").read_text(encoding="utf-8")
 
 
 class TheExporterCountsAgencyPerChannel(unittest.TestCase):
-    def test_the_bucket_has_three_slots(self):
-        self.assertIn("by_channel.setdefault(ch, [0, 0, 0])", EXPORT,
-                      "渠道桶还是两格 —— 猎头数没地方放")
-
-    def test_the_comment_says_what_the_third_slot_is(self):
-        i = EXPORT.index("by_channel = {}")
-        self.assertIn("其中猎头代招几个", EXPORT[i:i + 120])
-
-    def test_it_counts_from_the_same_judgement_as_the_headline(self):
-        """**必须用 `viaHeadhunter`**，别在这儿另起一套判法 ——
-        头条和这张表得说同一件事。"""
-        i = EXPORT.index("by_channel.setdefault(ch, [0, 0, 0])")
-        seg = EXPORT[i:i + 900]
-        self.assertIn('j.get("viaHeadhunter")', seg)
-        self.assertIn("c[2] += 1", seg)
-
-    def test_it_is_exported(self):
-        i = EXPORT.index('"byChannel"')
-        self.assertIn('"agency": n[2]', EXPORT[i:i + 260])
-
-    def test_the_reason_is_recorded_with_its_numbers(self):
-        i = EXPORT.index("by_channel.setdefault(ch, [0, 0, 0])")
-        seg = " ".join(EXPORT[i:i + 900].split())
-        self.assertRegex(seg, r"猎聘 66 个里 43 个是猎头（65%）")
-        self.assertIn("2026-08-23", seg, "实测数没带日期")
-        self.assertRegex(seg, r"两段隔着不到一屏")
-
-    def test_it_cites_the_rule_it_extends(self):
-        """这条判据是本来就有的，不是新发明。引它，别另立一条。"""
-        seg = " ".join(EXPORT[EXPORT.index("by_channel.setdefault(ch, [0, 0, 0])"):
-                              ][:900].split())
-        self.assertRegex(seg, r"上面那段已经立了判据")
-
-    def test_the_global_rule_it_extends_survives(self):
-        """**在它原来的地方找，不是全文找。** 上面那条断言要求新注释**引用**
-        这句原话 —— 于是全文扫的话，把正本删掉照样绿（变异实测），
-        找到的是我自己那份抄件。正本在 `direct` 那个分支里。"""
-        i = EXPORT.index("**直招那批要单独有个分母。**")
-        self.assertRegex(" ".join(EXPORT[i:i + 700].split()),
-                         r"完全取决于 N 里有多少是猎头代招")
-
+    def test_per_channel_totals_and_direct_denominator(self):
+        jobs = [dict(applied=dict(status=status, channel=channel), viaHeadhunter=agency)
+                for channel, status, agency in (("A", "rejected", True), ("A", "interview", True),
+                                                 ("A", "interview", None), ("B", "offer", False),
+                                                 ("B", "withdrawn", False))]
+        result = ex.outcome_stats(jobs, [])
+        self.assertEqual(result["byChannel"], [dict(channel="A", sent=3, replied=3, agency=2),
+                                               dict(channel="B", sent=1, replied=1, agency=0)])
+        self.assertEqual(sum(c["agency"] for c in result["byChannel"]), result["viaAgency"])
+        self.assertEqual((result["directDecided"], result["directReplied"]), (1, 1))
+        jobs[0]["viaHeadhunter"] = False
+        result = ex.outcome_stats(jobs, [])
+        self.assertEqual(result["byChannel"][0]["agency"], 1)
+        self.assertEqual((result["directDecided"], result["directReplied"]), (2, 2))
 
 class ThePanelSaysTheTableIsNotComparable(unittest.TestCase):
     def _note(self) -> str:
-        i = OS_TSX.index("投在哪个网站，那边回不回")
-        return OS_TSX[i:OS_TSX.index("被拒的原因", i)]
+        block = OS_TSX.split("{s.byChannel &&", 1)[1].split("})()}", 1)[0]
+        return re.sub(r"\{/\*.*?\*/\}", "", block, flags=re.S)
 
     def test_the_caveat_exists(self):
-        self.assertIn("但这几栏不能直接比：", self._note(),
-                      "渠道表仍然只报数，不说它们不可比")
+        self.assertRegex(self._note(), r"不能直接比|不可直接比较|不宜直接比")
 
     def test_it_names_both_ends(self):
         """只说「猎聘猎头多」没有对照，读者不知道多到什么程度。"""
@@ -111,14 +85,14 @@ class ThePanelSaysTheTableIsNotComparable(unittest.TestCase):
     def test_it_repeats_why_agency_silence_means_nothing(self):
         """光给个数不够 —— 要说清那个数为什么让这一栏不可比。"""
         flat = "".join(self._note().split()).replace('"+"', "")
-        self.assertIn("简历进猎头的库，推不推由他定", flat)
-        self.assertIn("那批没动静说明不了这个网站行不行", flat)
+        self.assertRegex(flat, "猎头.*(?:推不推|推荐|转交)")
+        self.assertRegex(flat, "(?:没动静|没回复|没回音).*说明不了.*网站")
 
     def test_it_stays_quiet_when_the_shares_are_close(self):
         """占比都差不多时这句话是噪音，而且会稀释头条那句。"""
         seg = self._note()
         self.assertIn("< 0.3", seg, "没有差距门槛 —— 它会每次都出现")
-        self.assertRegex(" ".join(seg.split()), r"只在真的差得远时才说")
+        self.assertRegex(seg, r"share\(hi\) - share\(lo\) < 0\.3\) return null")
 
     def test_it_stays_quiet_with_a_single_channel(self):
         self.assertIn("s.byChannel!.length < 2", self._note())
@@ -151,39 +125,22 @@ class ThePanelSaysTheTableIsNotComparable(unittest.TestCase):
         self.assertIn("agency?: number", TYPES[i:i + 400])
 
 
-class TheStaleNumberIsFixed(unittest.TestCase):
-    def _doc(self) -> str:
-        i = TRACKER.index("def channel_of(")
-        return TRACKER[i:TRACKER.index('said = (row.get("channel")', i)]
-
-    def test_it_no_longer_claims_a_single_channel(self):
-        """**只看正文，不看那段 `>` 引用。** 下面那块逐字引了旧措辞
-        （说明它为什么被换掉），整段扫会撞上自己的解释 —— 这个坑本仓库踩过不止一次。"""
-        body = "\n".join(ln for ln in self._doc().splitlines()
-                         if not ln.strip().startswith(">"))
-        self.assertNotIn("全在猎聘", body)
-
-    def test_it_carries_the_real_split(self):
-        seg = " ".join(self._doc().split())
-        self.assertRegex(seg, r"猎聘 66 · BOSS 直聘 16 · 智联招聘 3")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_records_why_the_old_number_mattered(self):
-        """一个数错到与它支撑的功能的前提矛盾，说明它从没被回读过 ——
-        这比数字本身更值得记。"""
-        seg = " ".join(self._doc().split())
-        self.assertRegex(seg, r"`length > 1` 的门槛")
-        self.assertRegex(seg, r"从来没被回读过")
+class ChannelInference(unittest.TestCase):
+    def test_missing_channels_are_inferred_from_their_own_sources(self):
+        for domain, expected in (("www.liepin.com", "猎聘"), ("www.zhipin.com", "BOSS 直聘"),
+                                 ("jobs.zhaopin.com", "智联招聘"), ("example.org", "")):
+            row = {"source": "https://" + domain + "/jobs/1"}
+            self.assertEqual(tracker.channel_of(row), expected)
+            self.assertNotIn("channel", row)
 
     def test_the_threshold_it_cites_really_exists(self):
         """引了面板的门槛，那门槛得真的在。"""
         self.assertIn("s.byChannel && s.byChannel.length > 1", OS_TSX)
 
     def test_the_derivation_still_prefers_the_written_column(self):
-        """手填过 `channel` 的以他为准 —— 这条不许被这次改动带掉。"""
-        seg = self._doc()
-        self.assertIn("手填过 `channel` 的以他为准", seg)
-        self.assertIn("只推不写", seg)
+        row = dict(source="https://www.liepin.com/jobs/1", channel="  内推  ")
+        self.assertEqual(tracker.channel_of(row), "内推")
+        self.assertEqual(row["channel"], "  内推  ")
 
 
 if __name__ == "__main__":

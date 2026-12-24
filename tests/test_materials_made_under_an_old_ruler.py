@@ -16,6 +16,7 @@
    「跳过」是同一个判定；按整串比会把它报成翻档，而「翻档」这个词的全部价值
    就在于它意味着「这份材料本来不该发」。
 """
+import re
 import pathlib
 import sys
 import unittest
@@ -212,37 +213,7 @@ class TheQueueCanBeDrained(unittest.TestCase):
         self.assertRegex(APPLY, r"重跑日期[：:]\s*YYYY-MM-DD")
 
 
-class WhetherTheJdIsCachedIsNotAGate(unittest.TestCase):
-    """JD 没抓回来的**照样入队** —— 那不是排除条件，是「重跑时先抓一下」。
-
-    第一版拿它当排除（理由写的是「重跑也读不到新东西」），实测挡掉了 7 个岗。
-    那是一道自己发明的闸门：`/job-apply` 本来就会去抓 JD，
-    而「你不该因为任何原因限制浏览器的使用」是 2026-08-27 的用户裁定。
-    """
-
-    def test_the_row_says_whether_it_needs_a_fetch(self):
-        src = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        self.assertIn("jdReady", src, "行里没说要不要先抓 —— 那是重跑前要知道的事")
-
-    def test_it_is_not_used_to_exclude(self):
-        src = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        seg = src[src.index("def plan("):src.index("def main(")]
-        self.assertNotIn("JD 至今没入库", seg,
-                         "又把「JD 没抓回来」当成排除条件了")
-
-
 class TheRetractedConditionStaysRetracted(unittest.TestCase):
-    """「而那份 JD 现在已经入库」这个入队条件 2026-08-30 撤了 —— 别让它回来。
-
-    撤的理由：那是一道自己发明的闸门。`/job-apply` 本来就会去抓职位描述，
-    而「你不该因为任何原因限制浏览器的使用」是 2026-08-27 的用户裁定。
-    JD 在不在库里只影响**重跑时要不要先抓**，不影响该不该重跑。
-
-    ⚠️ 撤的时候正文改了，**而收尾那段代码块的注释没跟上** ——
-    它一直停在旧条件上（「或当时没读到 JD、而那份 JD 现在已经入库」）。
-    同一节被反复小改就是这么留下自相矛盾的：正文和它旁边的注释各说各的。
-    """
-
     FILES = ("workflows/job-auto.md", "workflows/job-apply.md",
              "tools/stale_materials.py")
 
@@ -250,14 +221,10 @@ class TheRetractedConditionStaysRetracted(unittest.TestCase):
         for name in self.FILES:
             with self.subTest(name=name):
                 t = (ROOT / name).read_text(encoding="utf-8")
-                for phrase in ("而那份 JD 现在已经入库",
-                               "JD 现在已经在详情库里了"):
-                    self.assertNotIn(phrase, t,
-                                     f"{name} 里那个撤掉的入队条件又回来了")
+                self.assertNotRegex(t, r"JD\s*(?:(?:现在|目前|必须|须)(?:已经|已|先)?(?:在详情库里|入库)|(?:已|先)?入库才(?:重评|入队))")
 
     def test_the_current_rule_is_stated(self):
-        t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertIn("只影响重跑时要不要先抓", t)
+        self.assertRegex(AUTO, r"(?:详情库|入库|缓存)[^。]*(?:仅|只)(?:影响|决定)[^。]*(?:先抓|补抓|取回|抓取)")
 
 
 class TwoReportsOnTheSameJobsSayWhichActionDiffers(unittest.TestCase):
@@ -273,17 +240,21 @@ class TwoReportsOnTheSameJobsSayWhichActionDiffers(unittest.TestCase):
     差别不是措辞，所以要说破。
     """
 
-    def test_it_says_the_other_report_is_not_enough(self):
-        src = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        i = src.index("/job-apply --stale")
-        seg = " ".join(src[i:i + 900].split())
-        self.assertIn("只补缺的那一节", seg)
-        self.assertIn("整份重跑", seg)
-
-    def test_no_placeholder_leaks_into_the_output(self):
-        """占位符漏到屏幕上过一次（`@N`），钉住别再来。"""
-        src = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        self.assertNotIn("@N", src)
+    def test_the_report_distinguishes_supplement_and_rerun(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        row = dict(url="https://example.org/job", title="demo", flip=False, blind=1,
+                   file=(72, "值得投"), store=(72, "值得投"), jdReady=False)
+        with (patch.object(sm, "plan", return_value=([row], {})),
+              patch.object(sm._cli, "pick_user", return_value="demo"),
+              redirect_stdout(io.StringIO()) as output):
+            self.assertEqual(sm.main([]), 0)
+        message = output.getvalue()
+        self.assertNotIn("@N", message)
+        self.assertRegex(message, r"/job-apply 全部[^。]*(?:补缺|补漏|补齐)[^。]*(?:原样|不变|保留)")
+        self.assertRegex(message, r"/job-apply --stale[\s\S]*?(?:整份|完整|重新)(?:重跑|重判|评估)")
+        self.assertIn("/job-apply " + row["url"], message)
 
 
 class TheQueueReachesTheUser(unittest.TestCase):
@@ -325,9 +296,7 @@ class TheQueueReachesTheUser(unittest.TestCase):
         折叠标签那行字**是他决定「要不要点开」时唯一读到的东西**，同一位置
         已经为「还没读过 JD」补过一次同样的数。这条钉住这一次别再漏。
         """
-        self.assertIn("个的判断该重跑", APP,
-                      "折叠标签里没说这一档藏着几个该重跑的")
-        self.assertIn("nRestStale", APP)
+        self.assertRegex(APP, r"nRestStale\s*>\s*0\s*\?\s*`[^`]*\$\{nRestStale\}[^`]*(?:重跑|重评)")
 
     def test_the_fold_count_uses_the_same_field_as_the_chip(self):
         """标题说 7、点开数出来是别的数 —— 那比不说更坏。"""
@@ -422,7 +391,7 @@ class TheAutoRunReportsIt(unittest.TestCase):
             import build_dashboard
             import jd_store
             with (patch.object(build_dashboard, "find_applications", return_value=[dict(url=url, dir="job")]),
-                  patch.object(jd_store, "load", return_value=None)):
+                  patch.object(jd_store, "load") as load):
                 for status, stamp, count in (("live", "", 1), ("applied", "", 0),
                                              ("skipped", "", 0), ("expired", "", 0),
                                              ("live", "重跑日期：待补", 1),
@@ -430,9 +399,12 @@ class TheAutoRunReportsIt(unittest.TestCase):
                     with self.subTest(status=status, stamp=stamp):
                         snapshot.write_text(json.dumps({"jobs": [{"url": url, status: True}]}), encoding="utf-8")
                         evaluation.write_text(text + stamp, encoding="utf-8")
-                        rows, _ = sm.plan("demo")
-                        self.assertEqual([row["url"] for row in rows], [url] * count)
-                        self.assertEqual(evaluation.read_text(encoding="utf-8"), text + stamp)
+                        for cached in (None, {"description": "短"}, {"description": "正文" * 500}):
+                            load.return_value = cached
+                            rows, _ = sm.plan("demo")
+                            self.assertEqual([row["url"] for row in rows], [url] * count)
+                            self.assertEqual([row["jdReady"] for row in rows], [jd_store.has_body(cached)] * count)
+                            self.assertEqual(evaluation.read_text(encoding="utf-8"), text + stamp)
 
 
 if __name__ == "__main__":

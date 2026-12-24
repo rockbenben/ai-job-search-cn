@@ -88,14 +88,17 @@ class TheCeilingDecidesWhenItSpeaks(unittest.TestCase):
         self.assertIn("58%", msg, "没说当初定规则时那个数是多少")
 
 
-class TheReasonIsWrittenDown(unittest.TestCase):
-
-    def test_the_two_measurements_are_recorded(self):
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("EDU_KILL_CEILING = ")
-        seg = " ".join(src[max(0, i - 300):i].split())
-        self.assertIn("1485", seg, "那个数没留下第二次复核的样本量")
-        self.assertIn("58%", seg, "没留下当初定规则时的那个数")
+    def test_only_complete_matched_descriptions_enter_the_denominator(self):
+        seen, details = _corpus(31, 6)
+        seen["k30"]["eduLevel"] = "本科"
+        details["https://x/29"] = {"description": "太短"}
+        self.assertEqual(ap.check_edu_field_cannot_close(seen, details), [])
+        details["https://x/29"] = {"description": _HARD}
+        warning, = ap.check_edu_field_cannot_close(seen, details)
+        self.assertEqual(warning[0], "warn")
+        self.assertRegex(warning[2], r"30\s*个命中.*6.*20%")
+        details["https://x/29"] = {"description": _BODY}
+        self.assertEqual(ap.check_edu_field_cannot_close(seen, details), [])
 
 
 if __name__ == "__main__":

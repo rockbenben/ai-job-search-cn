@@ -15,6 +15,7 @@
 """
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -59,7 +60,7 @@ class TheSwitchIsWiredEndToEnd(unittest.TestCase):
         """最容易断的一环：开关写盘了，但抓取流程从没读过。"""
         wf = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
         self.assertIn("portals.json", wf, "/job-scrape 没说要读这个开关")
-        self.assertIn("关掉的整家跳过", wf)
+        self.assertRegex(wf, r"(?:关掉|关闭|取消勾选)[^。\n]*跳过")
         auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
         self.assertIn("portals.json", auto, "/job-auto 没说要读这个开关")
 
@@ -73,31 +74,29 @@ class TheSwitchIsWiredEndToEnd(unittest.TestCase):
                       "没有本地服务时开关要禁用——给一个点了没用的开关是骗人")
 
 
+def measured_rows():
+    doc = (ROOT / "workflows/reference/cdp-portals.md").read_text(encoding="utf8")
+    table, = [t for t in re.findall(r"(?m)(?:^\|.*\|\n)+", doc)
+              if "能翻多少页" in t and all(name in t.splitlines()[0] for name in ("猎聘", "BOSS", "智联", "前程无忧"))]
+    rows = [[v.strip(" *") for v in line.strip("|").split("|")] for line in table.splitlines()]
+    return {row[0]: dict(zip(rows[0][1:], row[1:], strict=True)) for row in rows[2:]}
+
+
 class ThePortalFactsMatchTheMeasuredDoc(unittest.TestCase):
-    """面板上写的渠道属性，要与 `cdp-portals.md` 的实测表一致。
-
-    两处各写各的必然飘：文档改了、面板还在说旧的，而用户信的是面板。
-    """
-
     def test_the_jd_column_agrees_with_the_doc(self):
         import export_web_data as ex
-        doc = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        self.assertIn("详情页（JD 正文与补充字段）", doc, "文档里那张实测表没了")
-        # **三家都读得到。** 这条断言 2026-08-19 反过来过一次：原来断言前程无忧
-        # 读不到，而那个结论是「没找到」被写成了「没有」。
-        for name in ("BOSS", "智联", "前程无忧"):
-            self.assertTrue(ex.PORTAL_FACTS[name]["jd"],
-                            f"{name} 被标成拿不到 JD——先按文档的方法找过了吗")
-        self.assertIn("钩住 `window.open`", doc, "前程无忧取详情 URL 的方法没写下来")
+        rows = measured_rows()["详情页"]
+        for site in ("BOSS", "智联", "前程无忧"):
+            cell, = [value for name, value in rows.items() if name.startswith(site)]
+            self.assertIn("✅", cell)
+            self.assertTrue(ex.PORTAL_FACTS[site]["jd"])
+        self.assertIn("window.open", rows["前程无忧"])
 
     def test_the_doc_keeps_the_two_extraction_traps(self):
-        """两个坑要留在文档里，因为它们**只靠读 DOM 发现不了**。"""
-        doc = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        self.assertIn("是图片不是文字", doc, "BOSS 猎头角标那个坑没写下来")
-        self.assertIn("只有「前两个是年限与学历」这一条是稳的", doc,
-                      "BOSS 标签区那条没写下来")
-        self.assertIn("一个样本推不出一条规则", doc,
-                      "「从一个样本推规律」这个教训没留下来——它当天犯了两次")
+        doc = (ROOT / "workflows/reference/cdp-portals.md").read_text(encoding="utf8")
+        self.assertRegex(doc, r"isHeadhunter[^\n]*img\.job-tag-icon\[alt\][^\n]*innerText[^\n]*(?:不到|没有)")
+        self.assertRegex(doc, r"\.tag-list li[^。]*前两[^。]*年限[^。]*学历[^。]*数量不定")
+        self.assertRegex(doc, r"(?:一个|单个)样本[^。]*不[^。]*规则|多样本[^。]*(?:核实|验证)")
 
 
 class LoginIsCheckedUpFrontNotOnCollision(unittest.TestCase):
@@ -117,21 +116,15 @@ class LoginIsCheckedUpFrontNotOnCollision(unittest.TestCase):
     def _doc(self):
         return (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
 
-    def test_the_check_comes_first(self):
-        doc = self._doc()
-        self.assertIn("开跑前先查登录态", doc)
-        # 必须排在「通用流程」之前——排在后面就成了流程里的一步，
-        # 而流程是一家一家走的，那就又变成「抓一家停一次」。
-        self.assertLess(doc.index("开跑前先查登录态"), doc.index("## 通用流程"),
-                        "登录态检查排在通用流程之后——那就成了边抓边撞")
-
     def test_it_prompts_in_chat_before_continuing_other_portals(self):
-        section = self._doc().split("## 开跑前先查登录态", 1)[1].split("## 通用流程", 1)[0]
-        self.assertIn("立即在聊天中向用户发出登录提示", section)
-        self.assertIn("可点击的登录入口", section)
-        self.assertIn("同一批确认未登录的站点合成一条", section)
-        self.assertIn("先发已确认的站点", section)
-        self.assertIn("其余渠道继续", section)
+        parts = re.split(r"(?m)^## ", self._doc())
+        login, = [s for s in parts if "登录" in s and "登录入口" in s and "未登录" in s]
+        flow, = [s for s in parts if "预筛" in s and "落库结果" in s]
+        self.assertLess(parts.index(login), parts.index(flow))
+        self.assertRegex(login, r"搜索前[^。]*检查[^。]*。[^。]*立即[^。]*聊天[^。]*登录")
+        self.assertRegex(login, r"同一批[^。]*未登录[^。]*一条[^。]*可点击[^。]*登录入口")
+        self.assertRegex(login, r"先发[^。]*确认[^。]*补报")
+        self.assertRegex(login, r"其余渠道[^。]*(?:继续|照跑)")
 
     def test_wrong_city_cannot_look_like_a_successful_search(self):
         from tests import test_reference_behavior
@@ -142,11 +135,12 @@ class LoginIsCheckedUpFrontNotOnCollision(unittest.TestCase):
             self.assertFalse(br.verified_search(result, site, "设计", "乙", [{}]))
 
     def test_slider_notice_asks_the_user_to_act_on_the_current_page(self):
-        section = self._doc().split("### 撞了就停", 1)[1].split("\n---", 1)[0]
-        self.assertIn("立即在聊天中提醒用户亲手通过", section)
-        self.assertIn("站名、验证页面和通过后的动作", section)
-        self.assertIn("把验证码标签页交给用户", section)
-        self.assertIn("复核原页面，从断点续跑", section)
+        section, = [s for s in re.split(r"(?m)^### ", self._doc())
+                    if "验证码" in s and "断点" in s and "标签页" in s]
+        self.assertRegex(section, r"验证码[^。]*立即[^。]*聊天[^。]*用户[^。]*(?:亲手|本人)")
+        self.assertRegex(section, r"站名[^。]*验证页面[^。]*通过后[^。]*动作")
+        self.assertRegex(section, r"验证码标签页[^。]*(?:交给|移交)[^。]*用户")
+        self.assertRegex(section, r"通过后[^。]*复核[^。]*原页面[^。]*断点[^。]*续")
 
     def test_the_scrape_and_auto_workflows_both_carry_it(self):
         wf = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
@@ -169,12 +163,9 @@ class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
 
     def test_the_measured_table_exists_and_covers_four(self):
         doc = self._doc()
-        self.assertIn("四家逐个实测", doc)
-        head = doc[doc.index("四家逐个实测"):doc.index("### 四条从这张表读出来的结论")]
-        for name in ("猎聘", "BOSS", "智联", "前程无忧"):
-            self.assertIn(name, head, f"实测表里没有 {name}")
-        # 没打通的格子要如实写，不许留空或猜
-        self.assertIn("没打通", head, "没打通的格子应当如实写出来")
+        rows = measured_rows()
+        self.assertTrue(all(len(row) == 4 and all(row.values()) for row in rows.values()))
+        self.assertRegex(" ".join(rows["能翻多少页"].values()), r"没打通|未验证|不支持")
 
     def test_throttling_stops_the_whole_site(self):
         """**这条 2026-08-19 当天翻过案，别再翻回去。**
@@ -211,7 +202,8 @@ class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
         self.assertIn("放慢", auto,
                       "CLI 撞限流后按原速开浏览器，正是当天把账号标异常的那条路——"
                       "文档要写清它是自动放慢，不是随便换")
-        self.assertIn("间隔 ×3", auto,
+        import portal_budget as pb
+        self.assertIn(f"间隔 ×{pb.SLOW_GAP_FACTOR:g}", auto,
                       "只说「放慢」不给数，等于没有约束：慢多少全凭执行者心情")
         self.assertIn("portal_budget.py", auto,
                       "只说不许按原速换通道、不说用什么挡住，执行者下次还是会换")
@@ -233,9 +225,16 @@ class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
     def test_capacity_differences_are_recorded(self):
         """容量差一个数量级，补货顺序要按它排；BOSS 抓完就是抓完了。"""
         doc = self._doc()
-        self.assertIn("50 页", doc, "前程无忧的页数没记")
-        self.assertIn("21 页", doc, "猎聘浏览器的页数没记")
-        self.assertIn("BOSS 抓完就是抓完了", doc, "BOSS 封顶这条没记")
+        limits = measured_rows()["能翻多少页"]
+        liepin = int(re.search(r"浏览器\s*(\d+)\s*页", limits["猎聘"])[1])
+        jobs = int(re.search(r"(\d+)\s*页", limits["前程无忧"])[1])
+        self.assertGreater(liepin, 1)
+        self.assertGreater(jobs, liepin)
+        self.assertRegex(limits["BOSS 直聘"], r"没有翻页|无下一页|不能翻页")
+        scrape = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf8")
+        self.assertRegex(scrape, rf"(?m)^\| 前程无忧 [^\n]*{jobs} 页")
+        self.assertRegex(scrape, r"(?m)^\| BOSS [^\n]*(?:没有下一页|封顶)")
+        self.assertRegex(doc, rf"猎聘浏览器\s*{liepin}\s*页")
 
     def test_liepin_selectors_are_not_hardcoded(self):
         """猎聘浏览器端类名是哈希的，写死选择器下次构建就废。"""
@@ -305,7 +304,7 @@ class TheFourthLinkIsNotJustAComment(unittest.TestCase):
     def test_apply_reads_the_switch_before_choosing_jobs(self):
         t = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
         self.assertIn("prefs.json", t, "/job-apply 选岗前不读这个开关")
-        self.assertIn("不进批量名单", t, "没写清关掉的那类岗要怎么处理")
+        self.assertRegex(t, r"prefs\.json[^。]*关[^。]*(?:不进|排除|跳过)[^。]*批量", "没写清关掉的那类岗要怎么处理")
 
     def test_rank_reads_it_too(self):
         t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
@@ -320,15 +319,19 @@ class TheFourthLinkIsNotJustAComment(unittest.TestCase):
                 "判词与分数不动" in seg or "不结案" in seg or "不该反向改写" in seg,
                 f"{wf} 没写明这个开关不许改判词")
 
-    def test_the_comment_matches_reality(self):
-        """导出器那句「命令行侧也读得到」必须真的成立。"""
-        src = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-        if "命令行侧的 `/job-rank`、`/job-apply` 也读得到" not in src:
-            self.skipTest("注释已改写")
-        for wf in ("job-rank.md", "job-apply.md"):
-            self.assertIn("prefs.json",
-                          (ROOT / "workflows" / wf).read_text(encoding="utf-8"),
-                          f"注释承诺 {wf} 读它，实际没有——注释不是机制")
+    def test_saved_preferences_change_the_plan_without_rewriting_jobs(self):
+        import export_web_data as ex
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(ex, "ROOT", Path(tmp)):
+            for tag in ex.PREF_FACTS:
+                job = dict(id="one", verdict="值得投", score=88, prefTags=[tag])
+                original = job.copy()
+                for enabled in (True, False, True):
+                    self.assertTrue(ex.set_pref("u", tag, enabled)["ok"])
+                    plan = ex.batch_plan([job], "all", ex.prefs_enabled("u"))
+                    self.assertEqual(bool(plan), enabled)
+                    self.assertEqual(job, original)
 
 
 class TheTogglesActuallyRoundTrip(unittest.TestCase):

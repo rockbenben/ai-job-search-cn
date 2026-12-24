@@ -13,6 +13,7 @@
 
 这个文件盯两样：规则里那半边还在，以及审计能把违反它的岗数出来。
 """
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -72,43 +73,28 @@ class TheCumulativeNumberNeedsABatchNumber(unittest.TestCase):
         隔壁那条同族守卫记着这一脚：只断言 `batch_note(` 出现过是空转 ——
         把拼报文那半句删掉，赋值那行还在，断言照样绿，而用户再也看不到那个数。
         所以这里**喂构造数据、读返回的那句话**，不看源码长什么样。"""
-        rows = self._rows("2026-08-27", 10, 6)
-        msg = " ".join(r[2] for r in rows)
-        self.assertIn("最近一批（2026-08-27，10 份）里 6 份", msg,
-                      "只报累计数 —— 改好了也降不下来，看不出规则灵没灵")
-
-    def test_the_denominator_is_everyone_judged_by_that_gate(self):
-        """分母是**那天判过这道门的全部**，不是「那天错了几个」。
-
-        只喂错的那批进去，比例永远是 10/10，那个数就说不了任何事 ——
-        这里 10 个里只有 6 个是误判，分母必须还是 10。"""
-        rows = self._rows("2026-08-27", 10, 6)
-        msg = " ".join(r[2] for r in rows)
-        self.assertNotIn("10 份）里 10 份", msg,
-                         "分母只喂了误判的那批 —— 比例恒为 100%")
+        for day, total, wrong in (("2030-01-10", 10, 6), ("2031-12-01", 14, 3)):
+            msg = " ".join(r[2] for r in self._rows(day, total, wrong))
+            self.assertIn(day, msg)
+            self.assertEqual(re.findall(r"\d+", msg.split(day, 1)[1])[:2], [str(total), str(wrong)])
 
     def test_too_small_a_batch_says_nothing(self):
-        """批次太小时不给这个数（`batch_note` 的 `min_size`）——
-        「2/2 都犯」读起来像个结论，统计上什么也说不了。"""
-        rows = self._rows("2026-08-27", 3, 2)
-        msg = " ".join(r[2] for r in rows)
-        self.assertNotIn("最近一批", msg)
+        day = "2030-04-21"
+        msg = " ".join(r[2] for r in self._rows(day, 3, 2))
+        self.assertNotIn(day, msg)
+        self.assertNotRegex(msg, r"(?:最近|最新)(?:一批|批次)")
 
 
 class TheRuleIsWrittenDown(unittest.TestCase):
-    def test_no_number_no_gate(self):
-        """「资深」「多年经验」不是门 —— 没有数字就不许 FAIL。"""
-        self.assertRegex(RANK, r"没有数字就不是门|必须有一个数",
-                         "job-rank 里没写「年限门要 FAIL 必须有一个数」")
-
-    def test_the_platform_saying_unlimited_wins(self):
-        self.assertRegex(RANK, r"`workYears`\s*写「不限」时一律不 FAIL|写「不限」时一律不 FAIL",
-                         "没写明平台字段「不限」时不许 FAIL")
-
-    def test_the_smaller_reading_decides(self):
-        """两个年限读数里小的那个都够，就绝不 FAIL。"""
-        self.assertIn("小的那个都够", RANK, "没写明按小的那个读数兜底")
-
+    def test_requeue_rule_uses_the_same_years_gate_as_the_audit(self):
+        section, = [s for s in re.split(r"(?m)^#{1,3} ", RANK)
+                    if "--requeue-unfounded --apply" in s]
+        policy = section.split("--requeue-unfounded")[0].replace("*", "")
+        conditions = [r"FAIL[^。]*(?:数字|一个数|明确)[^。]*1\s*年",
+                      r"workYears[^。]*不限[^。]*(?:不|不得|禁止|不能)\s*FAIL",
+                      r"(?:小的|较小|最低|较低)[^。]*(?:够|满足|达到)[^。]*不(?:得|能)?\s*FAIL"]
+        for pattern in conditions:
+            self.assertRegex(policy, pattern)
 
 class TheAuditCatchesIt(unittest.TestCase):
     @staticmethod

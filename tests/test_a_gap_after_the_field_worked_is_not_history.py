@@ -1,35 +1,8 @@
-# -*- coding: utf-8 -*-
-"""「本字段是后加的，更早抓的补不上」——那句话是断言，不是算出来的，而且是错的。
-
-`query_yield` 的整个设计前提写在它自己开头：「**发现交给数据**——每个岗记下
-`found_by`（哪个词搜到的），不再靠回忆」。报告末尾对没记来源的那批只说一句
-安慰，说它们是历史遗留、不用管。
-
-实测活动用户 2026-08-23，按日看覆盖率：
-
-    07-30  缺 150/150 = 100%    机制还没跑起来
-    08-10  缺 171/171 = 100%
-    08-11  缺 119/507 =  23%
-    08-12  缺   0/274 =   0%    ← 跑通了
-    08-13  缺   0/ 56 =   0%
-    08-14  缺 186/186 = 100%    ← 之后整整一天全丢了
-    08-17  缺   0/1008 =  0%
-
-**08-14 那 186 个不是历史遗留，是一次回退。** 而那句安慰恰恰让人不会去看 ——
-正是本仓库反复点名的最贵错法：把「上游丢了数据」说成「核对过没问题」。
-
-代价不抽象：没来源的 702 个岗里 **129 个是评过分能投的**，占全部可投岗的
-**30%**。而这张表决定的是**抓取额度往哪儿花**（每次请求之间要隔 8/4/3 秒、撞了风控整站冷却 24 小时）。
-
-## 界线取哪儿：第一个满覆盖日
-
-第一版取「有来源的岗里最早那个 `first_seen`」，被一个 07-29 的孤例把线拖到
-前面，报出 **649** 个 —— 虚高 3.5 倍。报大了和报小了一样坏：读的人核对一次
-发现多数是历史遗留，下次就不看这一行了。
-
-改成「第一个覆盖率 100% 的日子」（当天不少于 `FULL_DAY_MIN` 个岗）之后是
-**186**，全在 08-14。同一条流水线前一天做得到、后一天没做，无从辩解。
-"""
+"""Only gaps after a representative complete day warrant a warning."""
+import io
+from tempfile import TemporaryDirectory
+from unittest import mock
+from contextlib import redirect_stdout, redirect_stderr
 import json
 import pathlib
 import re
@@ -39,15 +12,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import query_yield as qy  # noqa: E402
-
-QY = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
 
 def seen_of(spec: dict) -> dict:
     """`{日期: (有来源, 没来源)}` → 一份最小的 seen。"""
@@ -111,9 +75,11 @@ class ATinyDayIsNotABoundary(unittest.TestCase):
 
     def test_the_threshold_is_a_named_constant(self):
         self.assertGreaterEqual(qy.FULL_DAY_MIN, 2)
-        i = QY.index("FULL_DAY_MIN = ")
-        seg = flat(QY[max(0, i - 400):i].replace("#:", " "))
-        self.assertRegex(seg, r"只抓到一两个的 日子全中|只抓到一两个的日子全中")
+        n = qy.FULL_DAY_MIN
+        for size, expected in [(n - 1, 0), (n, 5), (n + 1, 5)]:
+            seen = seen_of({"2024-01-01": (1, 50), "2024-01-02": (size, 0),
+                            "2024-01-03": (1, 5)})
+            self.assertEqual(qy.late_misses(seen)[0], expected)
 
     def test_no_full_day_at_all_reports_nothing(self):
         """一天都没满覆盖过 —— 那就没有界线，别硬报。"""
@@ -148,13 +114,13 @@ class TheReportTellsTheTruth(unittest.TestCase):
     def test_a_leak_is_named_with_its_dates(self):
         block = qy.build_block(self.BY, "2026-08-23", 702,
                                late={"n": 186, "days": {"2026-08-14": 186}})
-        self.assertIn("186 个不是历史遗留", block)
-        self.assertIn("2026-08-14 漏 186 个", block)
+        self.assertRegex(block, r"186\s*个[^。]*(?:不是历史|漏记)")
+        self.assertRegex(block, r"2026-08-14[^。\d]*186\s*个")
 
     def test_it_says_why_it_matters(self):
-        block = flat(qy.build_block(self.BY, "2026-08-23", 702,
-                                    late={"n": 9, "days": {"2026-08-14": 9}}))
-        self.assertRegex(block, r"这张表决定下一轮把抓取额度花在哪")
+        block = qy.build_block(self.BY, "2026-08-23", 702,
+                                    late={"n": 9, "days": {"2026-08-14": 9}})
+        self.assertRegex(block, r"下一轮[^。]*抓取")
 
     def test_it_points_at_where_to_look(self):
         block = qy.build_block(self.BY, "2026-08-23", 702,
@@ -180,61 +146,31 @@ class TheReportTellsTheTruth(unittest.TestCase):
 
 
 class BothConsumersSayTheSameThing(unittest.TestCase):
-    """写回块和终端各说一半的话，读报告的人和读文件的人会拿到两个版本。"""
-
-    def test_the_terminal_line_no_longer_asserts_history(self):
-        i = QY.index('print(f"有来源的 {have} 个')
-        seg = QY[max(0, i - 400):i + 200]
-        self.assertNotIn("后加的字段，早期抓的补不上", seg)
-
-    def test_the_terminal_line_reports_the_leak(self):
-        i = QY.index('print(f"有来源的 {have} 个')
-        seg = QY[max(0, i - 500):i + 200]
-        self.assertIn("个是漏记的", seg)
-
-    def test_the_terminal_says_why_both(self):
-        i = QY.index('print(f"有来源的 {have} 个')
-        seg = flat(QY[max(0, i - 500):i].replace("#", " "))
-        self.assertRegex(seg, r"两处都要说实话")
-
-    def test_main_computes_it(self):
-        self.assertIn("late_n, late_days = late_misses(seen)", QY)
-
-    def test_the_write_back_path_passes_it(self):
-        i = QY.index("write_back(target, build_block(")
-        self.assertIn('late={"n": late_n', QY[i:i + 400])
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _doc(self) -> str:
-        i = QY.index("def late_misses(")
-        return flat(QY[i:QY.index("    days: dict = defaultdict", i)])
-
-    def test_it_carries_the_per_day_measurement(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"08-14 缺 186/186 = 100%")
-        self.assertRegex(seg, r"08-12 缺 0/274 = 0%")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_names_the_error_class(self):
-        self.assertRegex(self._doc(),
-                         r"把「上游丢了数据」说成「核对过没问题」")
-
-    def test_it_says_what_it_costs(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"\*\*129 个是评过分能投的\*\*")
-        self.assertRegex(seg, r"抓取额度往哪儿花")
-
-    def test_it_records_the_first_boundary_being_wrong(self):
-        """选界线是这条改动里最容易走错的一步 —— 走错过的那次要留下。"""
-        seg = self._doc()
-        # 措辞里补了完整日期（`test_measured_numbers_carry_their_date`
-        # 那把棘轮要求每个实测数带日期），这里跟着放宽到只钉那个数。
-        self.assertRegex(seg, r"那样取会报 649 个")
-        self.assertRegex(seg, r"\*\*虚高 3.5 倍\*\*")
-
-    def test_it_says_why_over_reporting_is_also_bad(self):
-        self.assertRegex(self._doc(), r"报大了和报小了一样坏")
+    def test_only_late_omissions_reach_both_reports(self):
+        with TemporaryDirectory() as tmp, mock.patch.object(qy, "ROOT", pathlib.Path(tmp)):
+            home = pathlib.Path(tmp) / "users" / "u"
+            (home / "job_scraper").mkdir(parents=True)
+            (home / "profile").mkdir()
+            target = home / "profile" / "search-queries.md"
+            for late in (0, 17):
+                target.write_text("# 用户校准\n", encoding="utf8")
+                seen = seen_of({"2025-01-01": (1, 31), "2025-01-02": (qy.FULL_DAY_MIN, 0),
+                                "2025-01-03": (1, late)})
+                (home / "job_scraper/seen_jobs.json").write_text(json.dumps({"seen": seen}), encoding="utf8")
+                out, warning = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(warning):
+                    self.assertEqual(qy.main(["--user", "u", "--apply"]), 0)
+                profile = target.read_text(encoding="utf8")
+                self.assertIn("用户校准", profile)
+                for report in (out.getvalue(), profile):
+                    self.assertIn(str(31 + late), report)
+                    self.assertNotRegex(report, r"全是历史|都是历史")
+                    self.assertEqual(bool(re.search(r"17\s*个[^。]*漏|17\s*个不是历史", report)), bool(late))
+                if late:
+                    self.assertIn("2025-01-03", warning.getvalue())
+                    self.assertNotIn("2025-01-01", warning.getvalue())
+                else:
+                    self.assertEqual(warning.getvalue(), "")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

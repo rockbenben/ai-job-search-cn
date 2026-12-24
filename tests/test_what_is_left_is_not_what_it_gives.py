@@ -46,12 +46,6 @@ TSX = (ROOT / "web" / "src" / "components"
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?|//:?|\*)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def portals():
     p = ROOT / "web" / "public" / "data.json"
     if not p.is_file():
@@ -76,18 +70,23 @@ class BothMeaningsAreShipped(unittest.TestCase):
             with self.subTest(p=p["name"]):
                 self.assertIn("everSellable", p)
 
-    def test_it_does_not_subtract_the_ones_he_acted_on(self):
-        """**这是它和 `sellable` 唯一的区别，也是它存在的全部理由。**"""
-        i = EX.index("ever_ids = {j.get(")
-        body = EX[i:i + 200]
-        self.assertNotIn("applied", body)
-        self.assertNotIn("expired", body)
-        self.assertNotIn("skipped", body)
-
-    def test_it_still_drops_duplicates(self):
-        """重复挂牌算两个就是虚高 —— 那一项两个口径都要减。"""
-        i = EX.index("ever_ids = {j.get(")
-        self.assertIn("dupOf", EX[i:i + 200])
+    def test_actioned_jobs_stay_in_cumulative_yield_but_duplicates_never_count(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as folder, patch.object(ex, "ROOT", pathlib.Path(folder)):
+            a, b = list(ex.PORTAL_FACTS)[:2]
+            seen, jobs = {}, []
+            for i, state in enumerate(({}, {"applied": True}, {"expired": True}, {"skipped": True},
+                                       {"dupOf": "0"}, {"verdict": "可以考虑"}, {}, {})):
+                url = f"https://example.org/{i}"
+                seen[url] = dict(url=url, portal=a if i < 6 else b)
+                jobs.append({"url": url, "verdict": "值得投", **state})
+            rows = {r["name"]: r for r in ex.portal_rows("preview", seen, jobs, [])}
+            for portal, current, total in ((a, 1, 4), (b, 2, 2)):
+                self.assertEqual(rows[portal]["sellable"], current)
+                self.assertEqual(rows[portal]["everSellable"], total)
+            self.assertLess(rows[a]["sellable"], rows[b]["sellable"])
+            self.assertGreater(rows[a]["everSellable"], rows[b]["everSellable"])
 
     def test_it_is_never_smaller_than_what_is_left(self):
         """现算：累计是「还剩」的超集，反过来就是算错了。"""
@@ -98,58 +97,17 @@ class BothMeaningsAreShipped(unittest.TestCase):
             with self.subTest(p=p["name"]):
                 self.assertGreaterEqual(p["everSellable"], p["sellable"])
 
-    def test_the_reason_is_recorded(self):
-        i = EX.index("ever_ids = {j.get(")
-        seg = flat(EX[max(0, i - 1600):i])
-        self.assertRegex(seg, r"是「现在还剩几个能投」，不是「这家给过我几个」")
-        self.assertRegex(seg, r"越是给力的渠道，这个数被吃得越干净")
-        self.assertIn("2026-08-24", seg)
-
-    def test_the_reason_carries_both_readings(self):
-        i = EX.index("ever_ids = {j.get(")
-        seg = flat(EX[max(0, i - 1600):i])
-        self.assertRegex(seg, r"按「还剩」读：猎聘 2232→5 是四家里最差的一个")
-        self.assertRegex(seg, r"按「累计」读")
-
-    def test_the_reason_names_the_cap_asymmetry(self):
-        """命中率不能单独用来做取舍 —— 这是整条的落点。"""
-        i = EX.index("ever_ids = {j.get(")
-        seg = flat(EX[max(0, i - 1600):i])
-        self.assertRegex(seg, r"一次只给 15 个、没有下一页")
-        self.assertRegex(seg, r"率再高也乘不上去")
-
 
 class ThePanelPrintsThemApart(unittest.TestCase):
-    def test_both_are_rendered(self):
-        self.assertIn("累计 {p.everSellable} 个能投", TSX)
-        self.assertIn("现在还剩 {p.sellable} 个", TSX)
-
-    def test_the_leftover_one_is_labelled(self):
-        """光印一个数字，读的人会按自己的默认理解去读 —— 而那个默认是反的。"""
-        i = TSX.index("{p.sellable} 个")
-        self.assertIn("现在还剩", TSX[max(0, i - 40):i])
-
-    def test_the_cumulative_one_comes_first(self):
-        """产能是做取舍时该先看的那个。"""
-        self.assertLess(TSX.index("everSellable} 个能投"),
-                        TSX.index("现在还剩 {p.sellable}"))
-
-    def test_the_reason_is_recorded_next_to_it(self):
-        """开头那句和后面的解释都要钉 —— 只钉后半句，把开头换成
-        「两个数。」照样绿（变异实测），而开头那句才是说清区别的那一句。"""
-        i = TSX.index("p.everSellable > 0")
-        seg = flat(TSX[max(0, i - 900):i])
-        self.assertRegex(seg, r"\*\*两个口径分开印。\*\*")
-        self.assertRegex(seg, r"是「现在还剩几个能投」")
-        self.assertRegex(seg, r"越给力的渠道\s*这个数被吃得越干净")
-        self.assertRegex(seg, r"单印它会得出反的结论")
-
-    def test_the_type_says_which_is_which(self):
-        for k, want in (("sellable: number;", r"现在\*\*还剩\*\*几个能投"),
-                        ("everSellable: number;", r"\*\*这个才是产能。\*\*")):
-            with self.subTest(k=k):
-                i = TYPES.index("  " + k)
-                self.assertRegex(flat(TYPES[max(0, i - 700):i]), want)
+    def test_cumulative_then_remaining_with_distinct_labels(self):
+        jsx = re.sub(r"\{/\*.*?\*/\}", "", TSX, flags=re.S)
+        total = re.search(r"(?:累计|总计|历来)\s*\{p\.everSellable\}", jsx)
+        left = re.search(r"(?:当前|剩余|还剩|现有)\s*\{p\.sellable\}", jsx)
+        self.assertIsNotNone(total)
+        self.assertIsNotNone(left)
+        self.assertLess(total.start(), left.start())
+        for key in ("sellable", "everSellable"):
+            self.assertRegex(TYPES, rf"(?m)^\s*{key}:\s*number;")
 
 
 class TheNoteStopsConcludingFromTheRate(unittest.TestCase):

@@ -53,27 +53,16 @@ def flat(s: str) -> str:
 
 @contextlib.contextmanager
 def _profile(text):
-    """临时把活动用户的资料换成 `text`（`None` = 当作没建过档），跑完还原。
-
-    不写用户真实资料 —— 造一个只在本次测试里存在的用户名，测完删掉。
-    """
-    name = "_t_foreign_degree"
-    d = ROOT / "users" / name / "profile"
-    old = list(ap._USER)
-    try:
+    from pathlib import Path
+    import tempfile
+    from unittest.mock import patch
+    with (tempfile.TemporaryDirectory() as td,
+          patch.object(ap, "ROOT", Path(td)), patch.object(ap, "_USER", ["demo"])):
+        d = Path(td) / "users/demo/profile"
         if text is not None:
-            d.mkdir(parents=True, exist_ok=True)
+            d.mkdir(parents=True)
             (d / "candidate.md").write_text(text, encoding="utf-8")
-        ap._USER[:] = [name]
         yield d
-    finally:
-        ap._USER[:] = old
-        f = d / "candidate.md"
-        if f.is_file():
-            f.unlink()
-        for x in (d, d.parent):
-            if x.is_dir() and not any(x.iterdir()):
-                x.rmdir()
 
 
 class TheTemplateStoresIt(unittest.TestCase):
@@ -90,8 +79,8 @@ class TheTemplateStoresIt(unittest.TestCase):
         """内地学历的用户不该看到这一行 —— 凭空多一问就是噪音。"""
         i = TPL.index("[CREDENTIAL_STATUS]")
         seg = flat(TPL[i:i + 1200])
-        self.assertRegex(seg, r"只有「层次」是境外院校（含港澳台）时才需要这一行")
-        self.assertRegex(seg, r"内地学历跳过")
+        self.assertRegex(seg, r"层次[^。]*境外院校[^。]*港澳台")
+        self.assertRegex(seg, r"内地学历[^。]*(?:跳过|免填|不问)")
 
     def test_it_names_the_three_values(self):
         """取值不定死，下游读到的就是各写各的自由文本。"""
@@ -102,8 +91,8 @@ class TheTemplateStoresIt(unittest.TestCase):
 
     def test_it_says_why_it_deserves_a_line(self):
         seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
-        self.assertRegex(seg, r"学信网收录不到")
-        self.assertRegex(seg, r"前置周期")
+        self.assertRegex(seg, r"学信网[^。]*(?:收录不到|不收录|查不到)")
+        self.assertRegex(seg, r"周期|工作日|提前")
 
     def test_it_names_the_consumer(self):
         """没有消费者的字段会静静躺着 —— 这仓库为它付过学费。"""
@@ -113,56 +102,59 @@ class TheTemplateStoresIt(unittest.TestCase):
     def test_it_is_marked_as_a_fact_not_an_exclusion(self):
         """写进「## 明确排除」就会变成一道硬门 —— 它不是。"""
         seg = flat(TPL[TPL.index("[CREDENTIAL_STATUS]"):][:1200])
-        self.assertRegex(seg, r"它不进硬门，别写进「## 明确排除」")
+        self.assertRegex(seg, r"(?:不进|不作|不算)硬门[^。]*(?:别|不|禁止)[^。]*明确排除")
 
 
 class TheSetupAsksForIt(unittest.TestCase):
     def _seg(self) -> str:
-        i = SETUP.index("### Section 2：教育经历")
-        return flat(SETUP[i:SETUP.index("### Section 3", i)])
+        section, = [s for s in re.split(r"(?m)^###\s+", SETUP)
+                    if re.match(r"Section\s+2\b", s) and "中留服" in s]
+        return flat(section).replace("*", "")
 
     def test_it_asks_only_for_foreign_schools(self):
         seg = self._seg()
-        self.assertRegex(seg, r"学校在境外（含港澳台）时，多问一句")
-        self.assertRegex(seg, r"只在层次填了境外院校时问")
+        self.assertRegex(seg, r"境外[^。]*港澳台[^。]*中留服")
+        self.assertRegex(seg, r"(?:只|仅)[^。]*境外院校[^。]*问[^。]*内地学历[^。]*(?:别问|不问|跳过)")
 
     def test_it_says_where_the_answer_goes(self):
         """不说落点，答案问到了也没地方放。"""
         seg = self._seg()
-        self.assertRegex(seg, r"写进 `## 教育背景` 的「学历认证」那一行")
+        self.assertRegex(seg, r"(?:写|填|记)[^。]*教育背景[^。]*学历认证")
+        for state in ("已认证", "未办理", "不适用（内地学历）"):
+            self.assertIn(state, seg)
 
     def test_it_says_why_it_is_worth_one_more_question(self):
         seg = self._seg()
-        self.assertRegex(seg, r"越早知道越值钱")
-        self.assertRegex(seg, r"那时候他已经辞职了")
+        self.assertRegex(seg, r"周期|工作日|排队")
+        self.assertRegex(seg, r"入职[^。]*(?:推|延|耽误)")
 
     def test_the_original_questions_survive(self):
         """这一段是插在中间的，别把原来那几问挤掉。"""
         seg = self._seg()
-        self.assertIn("层次（博士 / 硕士 / 本科 / 大专等）", seg)
-        self.assertIn("毕业论文题目", seg)
+        self.assertRegex(seg, r"层次.*博士.*硕士.*本科.*大专")
+        self.assertRegex(seg, r"毕业论文.*(?:题目|标题)")
 
 
 class TheOfferChecklistReadsIt(unittest.TestCase):
     def _seg(self) -> str:
-        i = OFFER.index("## Step 4: 接之前先确认这几件")
-        return flat(OFFER[i:OFFER.index("### 谈好的数", i)])
+        section, = [s for s in re.split(r"(?m)^## ", OFFER) if "中留服" in s and "离职证明" in s]
+        return flat(section).replace("*", "")
 
     def test_the_item_exists(self):
-        self.assertRegex(self._seg(), r"境外学历（含港澳台）：中留服认证办了吗？")
+        self.assertRegex(self._seg(), r"境外学历[^。]*港澳台[^。]*中留服认证")
 
     def test_it_is_conditional(self):
         self.assertRegex(self._seg(),
-                         r"只在资料的「教育背景」里层次写着境外院校时才问")
+                         r"(?:只|仅)[^。]*教育背景[^。]*境外院校[^。]*问")
 
     def test_it_reads_the_profile_value(self):
         """清单里别的条目也是这么做的 —— 把资料里那格的值念出来，不让人再去翻。"""
-        self.assertIn("{{`profile` 教育背景的「学历认证」取值}}", OFFER)
+        self.assertRegex(self._seg(), r"\{\{[^}]*profile[^}]*教育背景[^}]*学历认证[^}]*\}\}")
 
     def test_it_says_this_one_is_a_queue_not_a_question(self):
         """**这才是它和清单里别的条目的区别。** 混在一起看，它就只是又一条待问。"""
         seg = self._seg()
-        self.assertRegex(seg, r"别的都是「问清楚」，这一条是「要排队」")
+        self.assertRegex(seg, r"中留服[^。]*(?:工作日|周期|排队)")
 
     def test_it_refuses_to_state_a_lead_time(self):
         """办理时限以官网当期公告为准 —— 抄一个数进来，过期了比不写更糟。
@@ -171,18 +163,17 @@ class TheOfferChecklistReadsIt(unittest.TestCase):
         （`NoOneQuotesALeadTime` 盯着「别处不许出现一个具体的数」）。
         """
         seg = self._seg()
-        self.assertRegex(seg, r"以中留服官网当期公告为准，别照抄任何转述")
+        self.assertRegex(seg, r"中留服官网[^。]*(?:当期|最新)[^。]*(?:别|禁止|不)[^。]*转述")
 
     def test_the_no_employer_case_is_covered(self):
         """上一家是自己的公司时，「离职证明能不能开」这一问答不出来。"""
         seg = self._seg()
-        self.assertRegex(seg, r"上一家是自己的公司 / 自由职业 / 长期空窗")
-        self.assertRegex(seg, r"不是「能」也不是\s*「不能」——是「没有这份东西」")
+        self.assertRegex(seg, r"自己.*公司.*自由职业.*空窗[^。]*没有[^。]*(?:东西|证明|文件)")
 
     def test_the_routine_papers_are_not_over_asked(self):
         """身份证体检银行卡缺了只是耽误几天 —— 逐条问会把真正要排队的那条淹掉。"""
         seg = self._seg()
-        self.assertRegex(seg, r"不必逐条问")
+        self.assertRegex(seg, r"身份证[^。]*银行卡[^。]*(?:不必|不用|无需)[^。]*问")
 
     def test_the_existing_items_survive(self):
         seg = self._seg()
@@ -192,7 +183,7 @@ class TheOfferChecklistReadsIt(unittest.TestCase):
 
     def test_the_ordering_rule_survives(self):
         """「先拿纸再提离职」是这一节最贵的一条，别被新条目挤掉。"""
-        self.assertRegex(self._seg(), r"书面 offer 到手、背调过了，再提离职")
+        self.assertRegex(self._seg(), r"书面\s*offer[^。]*背调[^。]*再[^。]*离职")
 
 
 class NoOneQuotesALeadTime(unittest.TestCase):
@@ -302,8 +293,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
     #:
     #: 第三条是前两条都没说、也不该说的：那是打分时的判据，不是待办事项。
     OWNERS = {
-        "job-setup.md": "办了没有",
-        "job-offer.md": "要排队",
+        "job-setup.md": "学历认证",
+        "job-offer.md": "学历认证",
         "04-job-evaluation.md": "层次等同",
     }
 
@@ -334,7 +325,7 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
              / "04-job-evaluation.md").read_text(encoding="utf-8")
         i = t.index("中留服")
         seg = flat(t[max(0, i - 300):i + 300])
-        self.assertRegex(seg, r"不会、也不能把一份境外学历变成「统招」")
+        self.assertRegex(seg, r"(?:不能|不得|不等于)[^。]*统招")
         self.assertNotRegex(seg, r"提前办|去办|要排队|工作日")
 
 
@@ -419,17 +410,17 @@ class TheAuditCatchesTheOnesFiledBefore(unittest.TestCase):
 
     def test_that_section_number_is_the_education_one(self):
         """指错节号比不指还坏 —— 他会照着去重填别的东西。"""
-        self.assertIn("### Section 2：教育经历", SETUP)
+        self.assertRegex(SETUP, r"(?ms)^### Section 2\b(?:(?!^### ).)*中留服")
 
     def test_the_section_flag_accepts_a_bare_number(self):
         """`--section 2` 这种敲法得真被支持，不是我编的。"""
-        self.assertRegex(flat(SETUP), r"纯数字，如 `9` \| 对应编号的 Section")
+        self.assertRegex(flat(SETUP), r"数字[^|]*\|[^|]*编号[^|]*Section")
 
     def test_it_says_why_it_cannot_wait(self):
         with _profile("- 学校层次：境外院校\n") as _:
             msg = self._fn()({}, {})[0][2]
         self.assertIn("工作日", msg)
-        self.assertIn("入职日期就得往后推", msg)
+        self.assertRegex(msg, r"入职[^。]*(?:推|延|耽误)")
 
     def test_the_message_speaks_plain_chinese(self):
         """终端上的字，别搬内部词（`AGENTS.md`「给用户看的措辞」）。"""
@@ -439,11 +430,13 @@ class TheAuditCatchesTheOnesFiledBefore(unittest.TestCase):
             with self.subTest(word=w):
                 self.assertNotIn(w, msg)
 
-    def test_the_reason_is_recorded_in_the_code(self):
-        """为什么会缺 —— 不写下来，下一个人会以为是漏写了。"""
-        doc = self._fn().__doc__ or ""
-        self.assertIn("先建档、后加问", doc)
-        self.assertIn("2026-08-25", doc)
+    def test_recording_the_answer_resolves_the_same_audit(self):
+        base = "- 学校层次：境外院校\n"
+        with _profile(base) as d:
+            self.assertEqual(len(self._fn()({}, {})), 1)
+            for status in ("已认证", "未办理"):
+                (d / "candidate.md").write_text(base + "**学历认证：** " + status, encoding="utf-8")
+                self.assertEqual(self._fn()({}, {}), [])
 
 
 if __name__ == "__main__":

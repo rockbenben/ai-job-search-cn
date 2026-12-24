@@ -99,19 +99,19 @@ class TheTwoTablesDoNotContradict(unittest.TestCase):
 class TheApplySideAlreadySaidIt(unittest.TestCase):
     """`job-apply.md` 在同一件事上一直是对的 —— 冲突的是 `job-auto.md` 那一行。"""
 
-    def test_apply_says_it_is_not_a_question_for_the_user(self):
-        self.assertRegex(
-            flat(APPLY), r"「JD 抓不到」不是需要用户输入的地方——是你还没用浏览器")
-
-    def test_apply_names_the_cost_of_skipping_the_browser(self):
-        self.assertRegex(flat(APPLY),
-                         r"等于把工作流已经给你的能力原样退还给用户")
-
-    def test_apply_still_allows_a_real_block(self):
-        """真够不着的还是要记阻塞 —— 这条改的是「不问」，不是「什么都自己上」。"""
-        seg = flat(APPLY)
-        self.assertRegex(seg, r"只有\*\*真的够不着\*\*才记阻塞")
-        self.assertRegex(seg, r"需要登录而浏览器未登录|撞上反爬或验证码")
+    def test_browser_fallback_precedes_the_block_decision(self):
+        section, = [s for s in re.split(r"(?m)^#### ", APPLY)
+                    if "cdp-portals.md" in s and "blocked" in s]
+        before, after = flat(section.replace("*", "")).split("cdp-portals.md", 1)
+        self.assertRegex(before, r"(?:不|无需|禁止)[^。]*(?:问|提问)")
+        self.assertRegex(before, r"公开接口[^。]*(?:取不到|失败|不可用)[^。]*浏览器")
+        self.assertRegex(after, r"权限[^。]*(?:授权|请用户)")
+        self.assertNotRegex(before, r"公开接口[^。]*(?:直接|立即)(?:记|标).*阻塞")
+        self.assertRegex(after, r"完整\s*JD[^|]*\|[^|]*存[^|]*评估")
+        self.assertRegex(after, r"已下线[^|]*\|[^|]*expired[^|]*不评估")
+        self.assertRegex(after, r"聚合页[^|]*\|[^|]*待核")
+        self.assertRegex(after, r"(?:只有|仅当)[^。]*阻塞[^。]*未登录[^。]*反爬[^。]*验证码[^。]*手动")
+        self.assertIn('"blocked"', after)
 
 
 class BrowserPlan(unittest.TestCase):

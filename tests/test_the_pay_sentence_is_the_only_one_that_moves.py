@@ -114,14 +114,18 @@ class TheShippedCodeActuallyCallsIt(unittest.TestCase):
                          "score.py 又开始全局替换「给 NN」了 —— 改用 rewrite_pay_said")
         self.assertIn("scoring.rewrite_pay_said(", src)
 
-    def test_the_reason_is_written_next_to_the_code(self):
-        """事故经过与实测数要留在原地，不是留在 commit message 里。"""
-        src = (ROOT / "tools" / "scoring.py").read_text(encoding="utf-8")
-        seg = src[src.index("def rewrite_pay_said"):]
-        seg = seg[:seg.index("\ndef ")] if "\ndef " in seg else seg
-        self.assertIn("2026-10-12", seg, "实测日期没留在原地")
-        for w in ("强度", "发展", "技能"):
-            self.assertIn(w, seg, f"事故形状里的「{w}这一维给 NN」没留在原地")
+    def test_equal_numbers_in_other_dimensions_do_not_justify_an_edit(self):
+        pay = "薪资与职级这一维给 32"
+        for dim in ("技能与经验", "发展与风险", "强度与公司性质", "业务领域"):
+            other = f"{dim}这一维给 32"
+            for text in (f"{other}。{pay}。", f"{pay}，按年包计算；{other}。", other):
+                with self.subTest(text=text):
+                    expected = text.replace(pay, pay.replace("32", "65"))
+                    result = scoring.rewrite_pay_said(text, 65)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(scoring.rewrite_pay_said(result, 65), expected)
+            # Delimiters outside SAID must still protect the following dimension.
+            self.assertTrue(scoring.rewrite_pay_said(f"{pay}；{other}。", 65).endswith(f"；{other}。"))
 
 
 if __name__ == "__main__":

@@ -50,7 +50,6 @@ sys.path.insert(0, str(ROOT / "tests"))
 from _live import user_or_skip  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
@@ -67,65 +66,22 @@ def row() -> str:
     return EVAL[i:EVAL.index("\n", i)]
 
 
-def _body() -> str:
-    """`check_pool_signal_is_computable` **这一个函数**的源码。
-
-    原来这几处写的是 `AUDIT[i:AUDIT.index("\nCHECKS = [", i)]` —— 那不是
-    函数体，是**从它一直到注册表的三十来个函数**。2026-09-01 往注册表前面加了
-    两条新检查，其中一条是 `("error"` 档，`test_it_is_a_warn` 当场红在
-    一个跟它毫无关系的函数上：断言说「这个函数不该判要修」，而它读到的是
-    别人的判级。切到下一个顶格 `def` 为止，判据才落在它自己身上。
-    """
-    i = AUDIT.index("def check_pool_signal_is_computable(")
-    j = AUDIT.find(chr(10) + "def ", i + 10)
-    return AUDIT[i:j if j > 0 else len(AUDIT)]
-
 
 class TheSealIsGone(unittest.TestCase):
-    def test_it_no_longer_says_it_cannot_be_computed(self):
-        """**这句话是那道封条本身。** 留着它，这一行就永远写「无」。"""
-        self.assertNotIn("这条要等 `date` 真的会更新之后才算得出来", EVAL)
-        self.assertNotIn("`date` 一律早于 `first_seen`", EVAL)
+    def test_only_observed_date_pairs_are_evidence(self):
+        r = flat(row()).replace("*", "").replace("`", "")
+        self.assertRegex(r, r"date[^。]*晚于[^。]*first_seen")
+        self.assertRegex(r, r"date[^。]*猎聘")
+        self.assertRegex(r, r"(?:两|双).*日期[^。]*齐[^。]*判[^。]*无")
+        self.assertRegex(r, r"(?:不要|禁止|不得)[^。]*(?:编|猜|推测)")
+        self.assertRegex(r, r"晚.*天数.*越.*嫌疑越重")
+        self.assertNotRegex(r, r"算不出来|一律早于|不能计算")
 
-    def test_it_says_the_rule_took_effect(self):
-        self.assertRegex(flat(row()), r"这条现在算得出来了")
-
-    def test_it_carries_the_current_distribution(self):
-        """只说「能算了」不够 —— 覆盖率只有一成，不写出来就会被当成全库可用。
-
-        这几个数**钉在这里就是为了逼你两边一起改**：改了 04 那一行的分布，
-        这条会红；只改这条不改 04，也会红。它们描述的是同一次实测。
-        2026-08-27 跟着一轮 `/job-auto` 更新过一次（新抓 140 个猎聘岗，
-        而 `date` 只有猎聘给，所以覆盖数跟着猎聘的抓取量走）。
-        """
-        r = flat(row())
-        self.assertIn("蓄水池嫌疑", r)
-        self.assertIn("两个日期齐了才判", r)
-
-    def test_it_says_where_the_field_comes_from(self):
-        """`date` 只有一家平台给 —— 不写，另外三家的岗会被当成「没嫌疑」。"""
-        self.assertRegex(flat(row()), r"`date` 只有猎聘给")
-
-    def test_it_still_refuses_to_guess(self):
-        """解封不等于放开编。两个日期齐不了仍然写「无」。"""
-        r = flat(row())
-        self.assertRegex(r, r"两个日期齐了才判，齐不了写「无」")
-        self.assertRegex(r, r"不要靠印象编一条")
-
-    def test_it_says_how_to_grade_it(self):
-        """判得出来之后还得有个轻重 —— 否则 2 天和 60 天写成同一句话。"""
-        self.assertRegex(flat(row()), r"晚的天数越大.{0,20}嫌疑越重")
-
-    def test_the_rule_it_cites_really_exists(self):
-        """引一条不存在的规则，比不写更糟。"""
-        self.assertIn("#### 查重命中时，只更新一个字段：`date`（岗位刷新时间）",
-                      SCRAPE)
-
-    def test_the_cited_step_really_exists(self):
-        """04 引的是「Step 4」—— 那一节必须真在 Step 4 底下。"""
-        i = SCRAPE.index("#### 查重命中时，只更新一个字段")
-        head = SCRAPE.rfind("\n### ", 0, i)
-        self.assertIn("Step 4", SCRAPE[head:SCRAPE.index("\n", head + 1)])
+    def test_duplicate_refresh_preserves_first_seen_and_decisions(self):
+        section, = [s for s in re.split(r"(?m)^### ", SCRAPE) if re.match(r"Step 4[：:]", s)]
+        self.assertRegex(section, r"同一链接和标题[^。]*更新[^。]*date[^。]*保留[^。]*first_seen[^。]*评分[^。]*用户决定")
+        self.assertIn("04-job-evaluation.md", section)
+        self.assertIn("job-scrape.md", row())
 
 
 class TheAuditRecomputesIt(unittest.TestCase):
@@ -142,35 +98,21 @@ class TheAuditRecomputesIt(unittest.TestCase):
             self.skipTest("样本太小")
         self.assertEqual(len(got), 1, "两个方向应该只报一条")
 
-    def test_both_directions_are_written(self):
-        """两头都要报。只报一头，另一头就是静默 —— 而静默正是这轮的病。"""
-        body = _body()
-        self.assertIn("「蓄水池嫌疑」还是算不出来", body)
-        self.assertIn("「蓄水池嫌疑」算得出来了", body)
-
-    def test_a_tiny_sample_says_nothing(self):
-        self.assertIn("if len(pairs) < 30:", _body())
-
-    def test_it_is_a_warn(self):
-        body = _body()
-        self.assertNotIn('("error"', body, "数据没脏，不该判「要修」")
-
-    def test_the_frozen_message_says_it_is_not_running(self):
-        """封条那一支最要紧的是：别让人以为规则在跑。"""
-        seg = flat(_body())
-        self.assertRegex(seg, r"别让它看起来像在生效")
-
-    def test_both_messages_carry_a_pointer(self):
-        body = _body()
-        self.assertIn("job-scrape.md Step 4", body)
-        self.assertIn("职位真伪信号", body)
-
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("def check_pool_signal_is_computable(")
-        seg = flat(AUDIT[i:AUDIT.index("    import datetime as _dt", i)])
-        self.assertRegex(seg, r"自己给自己下过一道封条，而没人回来揭")
-        self.assertRegex(seg, r"没有任何东西会告诉你它什么时候\s*解冻")
-        self.assertIn("2026-08-24", seg)
+    def test_threshold_and_signal_change_on_the_same_jobs(self):
+        jobs = {i: dict(date="2030-01-01", first_seen="2030-01-02") for i in range(29)}
+        jobs[29] = dict(date="invalid", first_seen="2030-01-02")
+        self.assertEqual(ap.check_pool_signal_is_computable(jobs, {}), [])
+        jobs[29]["date"] = "2030-01-02"
+        frozen, = ap.check_pool_signal_is_computable(jobs, {})
+        self.assertEqual(frozen[0], "warn")
+        self.assertIn("job-scrape.md Step 4", frozen[2])
+        self.assertRegex(frozen[2], "没有.*晚于|未观测|没有依据")
+        jobs[0]["date"] = "2030-01-09"
+        active, = ap.check_pool_signal_is_computable(jobs, {})
+        self.assertEqual(active[0], "warn")
+        self.assertNotEqual(frozen[1], active[1])
+        self.assertIn("职位真伪信号", active[2])
+        self.assertRegex(active[2], r"1 个 .*晚于.*7 天.*1 个同一天")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -205,21 +147,13 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
             n, 0, "没有一个 `date` 晚于 `first_seen` —— 封条其实没揭，"
                   "去把 04 那一行改回「算不出来就写「无」」")
 
-    def test_the_coverage_number_in_the_doc_is_not_far_off(self):
-        """文档写 578。差太远说明那个数该更新了。
-
-        改过三次，方向不一，都正常：
-        2026-08-26 从 259 降到 76（`archive.py` 一次收走 882 个老岗，
-        而带 `date` 的几乎全是早期抓的那批）；
-        2026-08-27 从 76 涨到 216（一轮 `/job-auto` 从猎聘 CLI 新抓 140 个，
-        `date` 只有猎聘给，所以这个数跟着猎聘的抓取量走）；
-        2026-09-01 从 216 涨到 578（两轮 `/job-auto`，光猎聘 CLI 就新抓 168 个，
-        浏览器那条又补了 141 个 —— 同一个道理，这个数是猎聘抓取量的影子）。
-        判据没变：仍然只问「文档里那个数和现在差得远不远」。
-        """
-        n = len(self._pairs())
-        self.assertLess(abs(n - 578), 578 * 0.5,
-                        f"现在是 {n} 对，文档写 578 —— 去更新那一行")
+    def test_coverage_and_refresh_counts_match_the_library(self):
+        pairs = self._pairs()
+        report, = ap.check_pool_signal_is_computable(*ap.load(user_or_skip()))
+        later = [(a - b).days for a, b in pairs if a > b]
+        self.assertRegex(report[2], rf"\b{len(pairs)} 个同时")
+        self.assertRegex(report[2], rf"\b{len(later)} 个 .date. 晚于")
+        self.assertIn(f"{max(later)} 天", report[2])
 
 
 if __name__ == "__main__":

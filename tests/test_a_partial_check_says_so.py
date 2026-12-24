@@ -56,8 +56,10 @@ from _live import user_or_skip  # noqa: E402
 import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-CLI = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
@@ -70,9 +72,9 @@ def flat(s: str) -> str:
 
 
 class BothSealsAreGone(unittest.TestCase):
-    def _seg(self) -> str:
-        i = SCRAPE.index("#### 查重命中时")
-        return flat(SCRAPE[i:SCRAPE.index("```json", i)])
+    def _seg(self):
+        seg, = [s for s in SCRAPE.split("\n\n") if "first_seen" in s and "蓄水池" in s]
+        return flat(seg)
 
     def test_the_scrape_side_no_longer_says_it_cannot_be_computed(self):
         """**这是第二道封条本身。** 留着它，两个文件说反话。"""
@@ -83,109 +85,82 @@ class BothSealsAreGone(unittest.TestCase):
                     self.fail(f"{f.name} 还封着：{ln.strip()[:60]}")
 
     def test_refresh_and_first_seen_keep_distinct_meanings(self):
-        self.assertIn("保留 `first_seen`", self._seg())
-        self.assertIn("蓄水池嫌疑", self._seg())
-
-    def test_it_stops_restating_the_rule(self):
-        """判据只留一份 —— 这里复述过一版，措辞和 04 已经不一样了。"""
-        s = self._seg()
-        self.assertRegex(s, r"这里不复述")
+        seg = self._seg()
+        self.assertRegex(seg, r"(?:保留|不改|不动)\s*`first_seen`")
+        self.assertRegex(seg, r"招聘方[^。]*刷新")
+        self.assertIn("tools/audit_pipeline.py", seg)
+        self.assertIn("04-job-evaluation.md", seg)
+        row, = [s for s in EVAL.splitlines() if s.startswith("|") and "蓄水池嫌疑" in s]
+        self.assertRegex(row, r"`date`[^。]*晚于[^。]*`first_seen`")
+        self.assertRegex(row, r"日期[^。]*齐[^。]*才判|缺日期[^。]*不判")
+        self.assertNotIn("`date` 一律早于 `first_seen`", EVAL)
         self.assertNotIn("更新时间很新，但同一岗位反复出现且长期未下线", SCRAPE)
 
-    def test_it_points_at_the_live_recheck(self):
-        """写死的数会再过期一次。要指到那个每次现算的地方。"""
-        s = self._seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-        self.assertIn("现算", s)
-
-    def test_the_eval_side_stays_unsealed(self):
-        """两处必须同向。哪一边被改回去，这条都会红。"""
-        self.assertNotIn("`date` 一律早于 `first_seen`", EVAL)
-        self.assertIn("这条现在算得出来了", EVAL)
-
-    def test_the_reason_this_step_updates_date_survives(self):
-        """蓄水池只是它的一个用途，别把「为什么更新」那几条挤掉。"""
-        self.assertIn("招聘方", self._seg())
-        self.assertIn("刷新", self._seg())
+    def test_refresh_counts_only_valid_date_pairs(self):
+        seen = {str(i): dict(date="2025-01-01", first_seen="2025-01-01") for i in range(29)}
+        seen["invalid"] = dict(first_seen="2025-01-01", date="bad")
+        seen["absent"] = dict(date="2025-01-03")
+        self.assertEqual(ap.check_pool_signal_is_computable(seen, {}), [])
+        seen["older"] = dict(first_seen="2025-01-03", date="2025-01-02")
+        (_, before, msg), = ap.check_pool_signal_is_computable(seen, {})
+        self.assertIn("30", msg)
+        seen["newer"] = dict(first_seen="2025-01-01", date="2025-01-08")
+        (_, after, msg), = ap.check_pool_signal_is_computable(seen, {})
+        self.assertNotEqual(before, after)
+        for item in ("31", "29", "7 天", "1 个 `date`"):
+            self.assertIn(item, msg)
 
 
 class ThePartialCheckAdmitsIt(unittest.TestCase):
-    def _msg(self):
-        user_or_skip()   # 没有真实数据可读时 skip（见 tests/_live.py）
-        got = ap.check_greeting_keeps_the_five_rules({}, {})
-        if not got:
-            self.skipTest("这批开场白一份都没踩线 —— 好事")
-        return got[0][2]
+    CHANNELS = ("邮件", "网申自评", "求职信", "内推请托")
 
-    def test_it_names_its_own_scope(self):
-        self.assertIn("这一条只查开场白那一段", self._msg())
+    def reports(self, greeting, channels):
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)), \
+                patch.object(ap._cli, "pick_user", return_value="u"), \
+                patch.object(ap, "_USER", ["u"]), patch.object(ap, "dir_urls", return_value={}), \
+                patch.object(ap, "sendable_state", return_value=lambda url: "已经投出去了"):
+            file = pathlib.Path(tmp) / "users/u/documents/applications/sample/outreach.md"
+            file.parent.mkdir(parents=True)
+            file.write_text("## 打招呼开场白\n" + greeting + "".join(
+                f"\n## {key}\n{body}" for key, body in channels.items()), encoding="utf-8")
+            return (ap.check_greeting_keeps_the_five_rules({}, {}),
+                    ap.check_other_channels_keep_the_style_rules({}, {}))
 
-    def test_it_names_the_channels_it_skips(self):
-        m = self._msg()
-        for w in ("邮件", "网申自评", "求职信", "内推请托"):
-            with self.subTest(w=w):
-                self.assertIn(w, m)
+    def test_greeting_report_accounts_for_other_sections_without_scoring_them(self):
+        for count in range(len(self.CHANNELS) + 1):
+            with self.subTest(count=count):
+                greeting = "字" * (_cli.GREETING_MAX + 1)
+                group = {key: "无" for key in self.CHANNELS[:count]}
+                ((level, _, message),), other = self.reports(greeting, group)
+                self.assertEqual(level, "warn")
+                self.assertEqual(other, [])
+                self.assertNotRegex(message, r"\*\*|`")
+                self.assertRegex(message, r"1\s*份开场白")
+                self.assertRegex(message, r"重写|改写")
+                self.assertIn("判据", message)
+                if count:
+                    self.assertRegex(message, r"(?:只查|仅检查|仅查)[^。]*开场白")
+                    self.assertIn(f"{count} 段", message)
+                    self.assertIn("03-writing-style.md", message)
+                    self.assertRegex(message, r"不受[^。]*禁区")
+                    for key in self.CHANNELS:
+                        self.assertIn(key, message)
+                else:
+                    self.assertNotRegex(message, r"另有\s*\d+\s*段|其它渠道|另外几个渠道")
 
-    def test_it_counts_them(self):
-        """光说「还有别的」没用 —— 要能看出那几段有多大。
-
-        「还有」2026-08-27 改成了「另有」：它们不再是漏掉的，而是**另一条**
-        检查在管。数仍然要给 —— 用户要能看出那一半有多大。
-        """
-        self.assertRegex(self._msg(), r"[还另]有 \d+ 段")
-
-    def test_it_names_the_rule_those_channels_are_under(self):
-        self.assertIn("03-writing-style.md", self._msg())
-
-    def test_it_says_who_covers_the_rest(self):
-        """这半句存在的理由变了一次，但没变没。
-
-        从前是「别把上面那个数读成『对外文案都查过了』」—— 那时确实没人查。
-        现在有人查了，这半句要答的就成了**另一半归谁**：不指名的话，
-        用户读到「这一条只查开场白」只会得到一个悬着的问题。
-        """
-        m = self._msg()
-        self.assertIn("对外文案：另外几个渠道的文风", m, "没说另一半归谁管")
-        self.assertIn("不受这五类禁区约束", m, "没说清为什么要分成两条查")
-
-    def test_no_markdown_reaches_the_terminal(self):
-        """审计输出是终端文本。加这半句的那一版是整份输出里唯一带星号的一行。"""
-        self.assertNotIn("**", self._msg())
-        self.assertNotIn(chr(96), self._msg())
-
-    def test_it_stays_quiet_when_there_is_nothing_to_admit(self):
-        """一份别的渠道都没有时，这半句是噪音。"""
-        i = AUDIT.index('f"单独报。）" if other else ""')
-        self.assertIn('if other else ""', AUDIT[i:i + 60])
-
-    def test_the_original_message_survives(self):
-        m = self._msg()
-        self.assertRegex(m, r"份开场白踩了线")
-        self.assertRegex(m, r"修：重写那一句，判据见")
-
-    def test_the_note_it_acts_on_is_still_there(self):
-        """这一整条建立在 `_cli` 那句自陈上。它没了，这里就成了自说自话。"""
-        i = CLI.index("STYLE_BANS = {")
-        seg = flat(CLI[max(0, i - 1400):i])
-        # **钉的是不变量，不是某一天的实情。** 原来钉死「眼下只有开场白这一处
-        # 在机械查」—— 2026-08-27 邮件 / 网申自评 / 求职信 / 内推请托接上
-        # `style_hits` 之后那句话就不再成立，而它要守的东西一个字没变：
-        # **还没查到的地方要自己说出来**。所以改钉那半句判词。
-        self.assertRegex(seg, r"这是覆盖不全，不是豁免")
-        self.assertRegex(seg, r"简历正文仍然没有机械查",
-                         "没点名还差哪一处 —— 「覆盖不全」四个字自己指不出方向")
-        self.assertRegex(seg, r"这是覆盖不全，不是豁免")
-        self.assertRegex(seg, r"说出来")
-
-    def test_the_reason_for_not_adding_a_checker_is_recorded(self):
-        """不加检查器是个决定，不是遗漏 —— 不写下来，下一个人会「顺手」加。"""
-        i = AUDIT.index("    other = 0")
-        seg = flat(AUDIT[max(0, i - 1200):i])
-        self.assertRegex(seg, r"不给它们加检查器")
-        self.assertRegex(seg, r"0 命中")
-        self.assertRegex(seg, r"空跑的检查会让人以为覆盖到了")
-        self.assertIn("2026-08-24", seg)
-
+    def test_style_violations_route_to_the_channel_that_contains_them(self):
+        word = next(iter(next(iter(_cli.STYLE_BANS.values()))))
+        bad = "这份材料有一处需要检查的表达方式，请核对" + word
+        for key in self.CHANNELS:
+            with self.subTest(channel=key):
+                greeting, ((level, title, detail),) = self.reports("你好", {key: bad})
+                self.assertEqual(greeting, [])
+                self.assertEqual(level, "warn")
+                self.assertIn(key, detail)
+                self.assertIn("03-writing-style.md", detail)
+                ((severity, _, message),), _ = self.reports(bad, {key: bad})
+                self.assertEqual(severity, "warn")
+                self.assertIn(title, message)
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算：那三条渠道真的还没东西可查，而开场白真的有。"""

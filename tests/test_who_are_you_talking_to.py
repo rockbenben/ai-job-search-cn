@@ -39,7 +39,6 @@ import build_dashboard as bd  # noqa: E402
 
 EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-CLI = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
 JR = (ROOT / "web" / "src" / "components"
       / "JobReadout.tsx").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
@@ -62,10 +61,6 @@ class TheJudgementLivesInOnePlace(unittest.TestCase):
 
     def test_the_audit_no_longer_keeps_a_copy(self):
         self.assertNotIn('_WRONG_ADDRESSEE = re.compile(', AUDIT)
-
-    def test_it_says_where_the_original_is(self):
-        i = AUDIT.index("_WRONG_ADDRESSEE = _cli.WRONG_ADDRESSEE")
-        self.assertIn("正本在 `_cli`", AUDIT[max(0, i - 400):i])
 
     def test_the_export_uses_the_shared_one_too(self):
         self.assertIn("_cli.addressee_problem(", EX)
@@ -183,17 +178,17 @@ class ItReachesThePanel(unittest.TestCase):
         self.assertIn(".addressee-warn {", CSS)
         self.assertIn("addressee-warn", JR)
 
-    def test_the_type_says_what_it_decides(self):
-        i = TYPES.index("addresseeWarn?: string;")
-        seg = flat(TYPES[max(0, i - 700):i])
-        self.assertRegex(seg, r"第二轮怎么说话")
-
-    def test_the_reason_is_recorded_once(self):
-        i = CLI.index("def addressee_problem(")
-        seg = flat(CLI[i:CLI.index("def greeting_problems(", i)])
-        self.assertRegex(seg, r"写反了\*\*\s*\*\*28 份\*\*|写反了.{0,6}28 份")
-        self.assertRegex(seg, r"审计.{0,20}事后")
-        self.assertIn("2026-08-25", seg)
+    def test_the_panel_warns_only_when_the_interlocutor_is_wrong(self):
+        self.assertIn("addresseeWarn?: string;", TYPES)
+        for said, expected in (("猎头顾问", True), ("企业直招", False)):
+            parsed = bd.parse_outreach(f"- 对方是：{said}\n\n## 渠道 1：打招呼开场白\n\n您好")
+            for actual in (True, False, None):
+                problem = _cli.addressee_problem(parsed["head"], "您好", actual)
+                self.assertEqual(bool(problem), actual is not None and actual != expected)
+                if problem:
+                    self.assertIn("猎头", problem)
+                    self.assertIn("直招", problem)
+                    self.assertRegex(problem, "第二轮|后续|下一轮")
 
 
 class TheRuleItGuardsIsStillWritten(unittest.TestCase):

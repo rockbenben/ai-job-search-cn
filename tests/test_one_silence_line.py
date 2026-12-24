@@ -41,7 +41,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import followups as fu  # noqa: E402
 
-FU = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
 GMAIL = (ROOT / "workflows" / "job-gmail-sync.md").read_text(encoding="utf-8")
 OUTCOME = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
 
@@ -79,11 +78,6 @@ def flat(s: str) -> str:
     强调落在哪半句是排版决定，回去搜这句话的人也不会连星号一起搜。
     """
     return _CJK_GAP.sub("", " ".join(_unquote(s).replace("**", "").split()))
-
-
-def flat_marks(s: str) -> str:
-    """同上，但**保留** `**` —— 断言里要钉「这句是加粗的」时用它。"""
-    return _CJK_GAP.sub("", " ".join(_unquote(s).split()))
 
 
 #: 「投完 N 天跟进」这类**节奏**写法 —— 和上面那条 `_DAYS` 不是同一个形状
@@ -222,21 +216,23 @@ class TheHistoryWindowStaysNarrow(unittest.TestCase):
     def test_the_window_is_small(self):
         self.assertLessEqual(PAST_WINDOW, 5)
 
-    def test_the_reason_is_recorded(self):
-        src = (ROOT / "tests" / "test_one_silence_line.py").read_text(
-            encoding="utf-8")
-        i = src.index("PAST_WINDOW = ")
-        self.assertRegex(flat(src[max(0, i - 500):i]), r"别把它开大")
-
-
+    def test_last_exempt_line_and_first_active_line(self):
+        example = "# 满 21 天没动静"
+        lines = ["# 实测"] + ["#"] * (PAST_WINDOW - 2) + [example, example]
+        self.assertEqual(scan_lines(lines), [(PAST_WINDOW + 1, 21)])
 
 
 class TheScannerReachesThePythonPlane(unittest.TestCase):
     def test_it_scans_tools_too(self):
         """给用户看的那句话是 Python 生成的 —— 只扫文档等于扫不到正主。"""
-        import inspect
-        src = inspect.getsource(prescriptive_day_counts)
-        self.assertIn('"tools"', src)
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.dict(globals(), ROOT=pathlib.Path(tmp)):
+            for name, days in (("tools/example.py", 7), ("workflows/sub/example.md", 8)):
+                path = ROOT / name
+                path.parent.mkdir(parents=True)
+                path.write_text(f"# 投完 {days} 天再跟进", encoding="utf-8")
+            self.assertCountEqual(prescriptive_day_counts(), [("example.py", 1, 7), ("example.md", 1, 8)])
 
     def test_a_cadence_number_would_be_caught_now(self):
         """控制用例：把那句话原样喂进扫描器的正则，它必须认出来。"""
@@ -250,76 +246,65 @@ class TheScannerReachesThePythonPlane(unittest.TestCase):
 
 
 class TheGmailStepDefersInsteadOfRestating(unittest.TestCase):
-    def _step9(self) -> str:
-        i = GMAIL.index("## Step 9：查一遍失联的")
-        return GMAIL[i:GMAIL.index("\n---", i)]
+    def _quiet_rule(self):
+        blocks = re.split(r"(?m)^##\s+", GMAIL)
+        rules = [flat(b.replace("`", "").replace("*", "")) for b in blocks
+                 if re.search(r"\bquiet\b", b) and "失联" in b]
+        self.assertEqual(len(rules), 1)
+        return rules[0]
 
     def test_it_names_the_source(self):
-        self.assertIn("`followups.QUIET_DAYS`", self._step9())
+        self.assertIn("followups.QUIET_DAYS", self._quiet_rule())
 
     def test_it_forbids_a_second_number(self):
-        """只改数字治不了病 —— 下一个人照样会在这儿写一个新的。"""
-        self.assertIn("**别在这里另定一个数**", self._step9())
+        rule = self._quiet_rule()
+        self.assertNotRegex(rule, r"\d+天")
+        self.assertRegex(rule, r"(?:别|不|禁止|勿)[^。]{0,10}(?:另定|自定|重设|另设|硬编码)")
 
     def test_it_points_at_the_sibling_that_got_it_right(self):
-        self.assertIn("job-html-report.md", self._step9())
+        self.assertIn("job-html-report.md", self._quiet_rule())
 
     def test_the_step_still_does_its_own_job(self):
-        """这一步的既有边界不能被这次改动带走。"""
-        seg = self._step9()
-        self.assertIn("绝不为「失联」写任何东西", seg)
-        self.assertIn("不催用户", seg)
+        rule = self._quiet_rule()
+        self.assertRegex(rule, r"(?:不|禁止|勿)[^。]{0,12}写")
+        self.assertRegex(rule, r"(?:不|禁止|勿)[^。]{0,4}催")
+        self.assertRegex(rule, r"只[^。]{0,6}汇总")
 
 
-class TheSingleSourceAdmitsItWasNotSingle(unittest.TestCase):
-    def _seg(self) -> str:
-        i = FU.index("QUIET_DAYS = 10")
-        return flat_marks(FU[max(0, i - 1800):i].replace("#:", " "))
+class SilenceThresholdsAgree(unittest.TestCase):
+    def test_last_quiet_day_and_first_due_day(self):
+        import build_dashboard
+        import doctor
+        import export_web_data
+        import gmail_sync
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        self.assertEqual(fu.QUIET_DAYS, 10)
+        for threshold in (doctor.QUIET_DAYS, build_dashboard.QUIET_DAYS, export_web_data.SILENT_DAYS):
+            self.assertEqual(threshold, fu.QUIET_DAYS)
+        today = dt.date.today()
+        for threshold in (fu.QUIET_DAYS, fu.QUIET_DAYS + 3):
+            with TemporaryDirectory() as tmp, patch.object(fu, "QUIET_DAYS", threshold):
+                for days in (threshold - 1, threshold, threshold + 1):
+                    row = {"date": (today - dt.timedelta(days=days)).isoformat()}
+                    records = [{"index": 1}]
+                    gmail_sync.annotate_quiet(records, [row], pathlib.Path(tmp), today)
+                    self.assertEqual(records[0]["quiet"], days >= threshold)
+                    self.assertEqual(fu.assess(row, today, threshold)["due"], days >= threshold)
 
-    def test_it_still_claims_to_be_the_one_definition(self):
-        self.assertIn("**这是全仓库唯一的定义**", self._seg())
-
-    def test_but_it_now_says_that_was_a_wish(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"「唯一」这个词当时是个愿望，不是事实")
-        self.assertRegex(seg, r"那个 30 又活了十天")
-
-    def test_it_gives_the_mechanism_not_another_slogan(self):
-        """再喊一次「唯一」没用 —— 要说清怎么让别处引不到数。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*让别处引不到数\*\*")
-        self.assertIn("test_one_silence_line.py", seg)
-
-    def test_the_original_three_numbers_record_survives(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"这里 10、投后统计写死 14、 ?`job-gmail-sync\.md` 写 30")
-
-
-class AQuoteIsAQuote(unittest.TestCase):
-    """注释里用「」括起来的原话，必须能在被引的文件里原样搜到。"""
-
-    def _quoted(self) -> str:
-        i = FU.index("MAX_FOLLOWUPS = 2")
-        seg = FU[max(0, i - 700):i]
-        m = re.search(r"原话：「(.+?)」", seg.replace("#:", " "), re.S)
-        self.assertIsNotNone(m, "MAX_FOLLOWUPS 上面找不到那句原话")
-        return flat(m.group(1))
-
-    def test_the_quote_is_findable_in_the_cited_file(self):
-        q = self._quoted()
-        doc = flat(OUTCOME)
-        self.assertIn(q, doc,
-                      f"这句「原话」在 job-outcome.md 里搜不到：{q!r}")
-
-    def test_the_rule_it_leans_on_still_says_two(self):
+    def test_outcome_limit_matches_when_assess_stops_following_up(self):
         self.assertEqual(fu.MAX_FOLLOWUPS, 2)
-        self.assertIn("每次投递最多跟进两次", OUTCOME)
-
-    def test_the_misquote_is_recorded(self):
-        i = FU.index("MAX_FOLLOWUPS = 2")
-        seg = flat_marks(FU[max(0, i - 700):i].replace("#:", " "))
-        self.assertRegex(seg, r"这里原来括的是一句转述，不是原话")
-        self.assertRegex(seg, r"引号里要么放原话，要么别用引号")
+        self.assertRegex(flat(OUTCOME), r"每次投递[^。]*最多跟进(?:两|二|2)次")
+        today = dt.date.today()
+        for count in range(fu.MAX_FOLLOWUPS + 2):
+            dates = [today - dt.timedelta(days=fu.QUIET_DAYS + i) for i in range(count)]
+            row = {"date": (today - dt.timedelta(days=90)).isoformat(),
+                   "notes": " ".join(f"followed up {d}" for d in dates)}
+            result = fu.assess(row, today, fu.QUIET_DAYS)
+            self.assertEqual(result["n_followups"], count)
+            self.assertEqual(result["due"], count < fu.MAX_FOLLOWUPS)
+            if count >= fu.MAX_FOLLOWUPS:
+                self.assertIn("/job-outcome", result["why_not"])
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -333,7 +318,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         f = ROOT / "users" / u / "job_search_tracker.csv"
         if not f.is_file():
             self.skipTest("没有投递记录")
-        rows = list(csv.DictReader(f.open(encoding="utf-8-sig")))
+        with f.open(encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
         if len(rows) < 20:
             self.skipTest("投递记录太少")
         return rows

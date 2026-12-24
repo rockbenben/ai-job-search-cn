@@ -84,13 +84,15 @@ class TheJudgeIsNamedAndShared(unittest.TestCase):
         self.assertNotIn('if not t or not re.search(r"\\d", t):', EX,
                          "还留着内联的那一份")
 
-    def test_the_reason_is_recorded(self):
-        src = Path(_cli.__file__).read_text(encoding="utf-8")
-        i = src.index("def salary_unstated(")
-        seg = " ".join(src[i:src.index("\ndef ", i + 10)].split())
-        self.assertRegex(seg, r"21 个面议岗里 19 个照做了")
-        self.assertRegex(seg, r"面议不计入 → 总分 76；照打 → 63")
-        self.assertIn("2026-08-23", seg)
+    def test_unfamiliar_unpriced_labels_do_not_reduce_the_composite(self):
+        import scoring
+        for label in ("待双方确认", "以最终合同为准", "TBD"):
+            with self.subTest(label=label):
+                self.assertTrue(_cli.salary_unstated(label))
+                dims = dict.fromkeys(scoring.DIM_WEIGHTS, 81)
+                dims["薪资与职级"] = scoring.pay_dim({"salary": label}, 20, (30, 40))
+                self.assertIsNone(dims["薪资与职级"])
+                self.assertEqual(scoring.composite(dims), 81)
 
 
 class TheAuditChecksIt(unittest.TestCase):
@@ -98,8 +100,7 @@ class TheAuditChecksIt(unittest.TestCase):
         self.assertTrue(hasattr(A, "check_negotiable_salary_is_not_scored"))
 
     def test_it_is_registered(self):
-        self.assertIn('("薪资：面议不该打分", check_negotiable_salary_is_not_scored)',
-                      AUDIT)
+        self.assertIn(A.check_negotiable_salary_is_not_scored, [fn for _, fn in A.CHECKS])
 
     def test_it_fires_on_a_scored_negotiable_job(self):
         seen = {"a": {"title": "岗", "salary": "面议",
@@ -167,7 +168,12 @@ class TheAuditChecksIt(unittest.TestCase):
                       "rank_breakdown": {"薪资与职级": 0}}}
         msg = A.check_negotiable_salary_is_not_scored(seen, {})[0][2]
         self.assertIn("04-job-evaluation.md", msg)
-        self.assertIn("面议不计入 76 分，照打 63", msg)
+        import scoring
+        dims = dict.fromkeys(scoring.DIM_WEIGHTS, 76)
+        dims["薪资与职级"] = None
+        unpriced = scoring.composite(dims)
+        dims["薪资与职级"] = 25
+        self.assertRegex(msg, rf"面议[^。]*{unpriced}[^。]*{scoring.composite(dims)}")
 
     def test_the_message_says_the_platform_wrote_it(self):
         """「给不出数」和「平台明写着不是数字」是两回事 —— 后者才是判据。

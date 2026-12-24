@@ -43,17 +43,10 @@ import build_dashboard as bd  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
 EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
 LIST = (ROOT / "web" / "src" / "components"
         / "Shortlist.tsx").read_text(encoding="utf-8")
 CSS = (ROOT / "web" / "src" / "theme" / "cockpit.css").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?|//:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 class TheNumberReachesEachJob(unittest.TestCase):
@@ -105,25 +98,31 @@ class TheNumberReachesEachJob(unittest.TestCase):
         # 顶上那个计数读的必须是同一份
         self.assertIn('"ready_old": sum(1 for j in jobs if j["queuedLong"])', EX)
 
-    def test_the_reason_is_recorded(self):
-        i = EX.index('"queuedDays": None,')
-        seg = flat(EX[max(0, i - 1800):i])
-        self.assertRegex(seg, r"\*\*它在你手上排了多久。\*\*")
-        self.assertRegex(seg, r"那句话已经变成循环：面板不显示是因为\s*没导出，"
-                              r"没导出是因为面板不显示")
-        self.assertIn("2026-08-25", seg)
-
-    def test_it_distinguishes_the_two_day_counts(self):
-        """两个「天数」混起来是这一条最容易出的错。"""
-        i = EX.index('"queuedDays": None,')
-        seg = flat(EX[max(0, i - 1800):i])
-        self.assertRegex(seg, r"和上面那个 `staleDays` 不是一回事")
-        self.assertRegex(seg, r"只有猎聘给，\s*实测覆盖约 10%")
-
-    def test_the_old_excuse_is_gone(self):
-        """那句「面板不显示它，不必多带一列」不许再作为一条生效的理由。"""
-        self.assertNotIn("不必为一个计数多带一列出去", EX)
-
+    def test_queue_age_tracks_first_seen_even_when_refresh_age_disagrees(self):
+        from datetime import date, timedelta
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tests.test_dup_grouping import _mk, entry
+        from tests.test_materials_and_status_reach_the_panel import _app_dir
+        with TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            out = root / "dashboard"
+            apps = root / "users" / "张三" / "documents" / "applications"
+            entries = {}
+            for i, days in enumerate((1, 14, 15, 36)):
+                url, title = f"https://example.org/{i}", f"岗位{i}"
+                entries[str(i)] = dict(entry(url, title, 75), company=f"公司{i}",
+                                       date=(date.today() - timedelta(days=40 - days)).isoformat(),
+                                       first_seen=(date.today() - timedelta(days=days)).isoformat())
+                _app_dir(apps, f"公司{i}_{title}", url, with_pdf=False, with_outreach=True)
+            _mk(root, entries, {})
+            with patch.object(ex, "ROOT", root), patch.object(ex, "OUT_DIR", out):
+                self.assertEqual(ex.main(show_next_step=False), 0)
+            snapshot = json.loads((out / "data.json").read_text(encoding="utf8"))
+        ages = {j["title"]: (j["queuedDays"], j["queuedLong"], j["staleDays"])
+                for j in snapshot["jobs"]}
+        self.assertEqual(ages, {"岗位0": (1, False, 39), "岗位1": (14, False, 26),
+                                "岗位2": (15, True, 25), "岗位3": (36, True, None)})
 
 class TheFlagCarriesTheJudgement(unittest.TestCase):
     """天数全给、「够不够久」单独标 —— 判据只有一份，在 Python 那边。"""
@@ -131,29 +130,13 @@ class TheFlagCarriesTheJudgement(unittest.TestCase):
     def test_the_placeholder_carries_both_keys(self):
         self.assertIn('"queuedDays": None, "queuedLong": False,', EX)
 
-    def test_the_export_says_where_the_judgement_moved(self):
-        i = EX.index('j["queuedLong"] = _q')
-        seg = flat(EX[max(0, i - 1400):i])
-        self.assertRegex(seg, r"\*\*原始天数全给，「够不够久」单独标一个。\*\*")
-        self.assertRegex(seg, r"判据仍然只有一份，只是搬了个位置")
-
-    def test_the_export_carries_that_measurement(self):
-        i = EX.index('j["queuedLong"] = _q')
-        seg = EX[max(0, i - 1400):i]
-        self.assertIn("2026-08-25", seg)
-        self.assertIn("只有 10 个有", seg)
-
     def test_the_type_exists(self):
         self.assertIn("queuedLong?: boolean;", TYPES)
 
-    def test_the_type_says_why_the_number_is_not_gated(self):
-        i = TYPES.index("queuedLong?: boolean;")
-        seg = flat(TYPES[max(0, i - 800):i])
-        # `flat()` 剥不掉 TS 块注释的 `*` 前缀，跨行的短语别一次断言完
-        self.assertRegex(seg, r"那样等于把判据烧进数据")
-        self.assertIn("`doctor.ready_age` 当初", seg)
-        self.assertIn("就是这么退去读了 `staleDays`", seg)
-
+    def test_snapshot_can_carry_numeric_age_independent_of_warning(self):
+        self.assertIn("staleDays?: number | null;", TYPES)
+        self.assertIn("queuedDays?: number | null;", TYPES)
+        self.assertIn("queuedLong?: boolean;", TYPES)
     def test_legacy_snapshot_labels_job_age_without_claiming_material_age(self):
         import tempfile
         import doctor
@@ -167,14 +150,6 @@ class TheFlagCarriesTheJudgement(unittest.TestCase):
 class TheListMarksThem(unittest.TestCase):
     def test_the_type_exists(self):
         self.assertIn("queuedDays?: number | null;", TYPES)
-
-    def test_the_type_says_it_is_not_staleDays(self):
-        i = TYPES.index("queuedDays?: number | null;")
-        seg = flat(TYPES[max(0, i - 1100):i])
-        self.assertRegex(seg, r"和 `staleDays` 不是一回事")
-        self.assertRegex(seg, r"标记要标少数派")
-        # 那批 100% 都有 —— 说清这一点，下一个人才不会又把判据烧进数据
-        self.assertIn("那批 100% 都有", seg)
 
     def test_the_chip_renders(self):
         self.assertIn("{job.queuedLong && job.queuedDays != null && (", LIST)
@@ -203,22 +178,20 @@ class TheListMarksThem(unittest.TestCase):
         self.assertIn("分数不会因为放久了变低", seg)
         self.assertIn("在发出去之前就下线", seg)
 
-    def test_the_comment_says_why_the_chip_is_needed(self):
-        i = LIST.index("顶上那句「从它们开始」指的就是这几个")
-        seg = flat(LIST[i:i + 700])
-        self.assertRegex(seg, r"名单按分数排、没有任何东西标出是哪几个")
-        self.assertRegex(seg, r"那个是招聘方多久没动这个岗，\s*这个是\*\*你压了它多久\*\*")
+    def test_each_chip_renders_its_own_value(self):
+        for kind in ("queued", "stale"):
+            self.assertRegex(LIST, rf'className="{kind}-chip">[^<]*job\.{kind}Days')
 
     def test_the_style_exists_and_differs(self):
         self.assertIn(".queued-chip {", CSS)
         i = CSS.index(".queued-chip {")
         self.assertIn("var(--caution)", CSS[i:CSS.index("}", i)])
 
-    def test_the_style_says_why_a_different_colour(self):
-        i = CSS.index(".queued-chip {")
-        seg = flat(CSS[max(0, i - 400):i])
-        self.assertRegex(seg, r"混成一个颜色就读成同一件事了")
-
+    def test_queue_and_refresh_chips_have_distinct_backgrounds(self):
+        def background(selector):
+            css = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+            return re.search(selector + r"[^{]*\{[^}]*background:\s*([^;]+);", css)[1]
+        self.assertNotEqual(background(r"\.queued-chip(?= \{)"), background(r"\.stale-chip, \.raw-chip"))
     def test_the_style_does_not_stretch_chinese(self):
         i = CSS.index(".queued-chip {")
         self.assertNotIn("letter-spacing", CSS[i:CSS.index("}", i)])
@@ -239,14 +212,8 @@ class TheNudgeNamesTheMarker(unittest.TestCase):
     `test_the_oldest_in_the_queue_go_first.TheClauseHasOneHome`。
     """
 
-    def _seg(self) -> str:
-        """只切 `_tail()` 那个函数体 —— 拿全文去断言会从别处绿过去。"""
-        i = BD.index("    def _tail() -> str:")
-        return BD[i:BD.index("    def _join(", i)]
-
     def test_it_says_what_to_look_for(self):
-        self.assertRegex(flat(self._seg()), r"名单上标着「排了 N 天没发」的就是")
-
+        self.assertRegex(bd._ready_text(30, 9, 4), r"名单[^。]*排了 N 天没发")
     def test_the_marker_it_names_really_exists(self):
         """指一个不存在的标记，比不指更坏。"""
         self.assertIn("发现于 {job.queuedDays} 天前", LIST)
@@ -268,26 +235,12 @@ class TheNudgeNamesTheMarker(unittest.TestCase):
             with self.subTest(t=t):
                 self.assertNotIn(t, out)
 
-    def test_the_reason_is_recorded(self):
-        seg = flat(self._seg())
-        self.assertRegex(seg, r"那 15 个一个都不在首屏那 6 行里")
-        self.assertRegex(seg, r"\*\*不说是哪一档\*\*")
-
-    def test_the_original_half_survives(self):
-        """「分数没变，是它们还剩的时间少了」是这句最值钱的一半。"""
-        self.assertIn("分数没变，是它们还剩的时间少了", self._seg())
-
-    def test_there_is_no_sibling_any_more(self):
-        """**上一版这条钉的是「必须有两份」。**
-
-        原话：「`_ready_text` 那一处说的是同一件事的另一个入口，别被这次改动
-        带掉」，断言 `BD.count(...) == 2`。它数的是源码里的份数，而两处会不会
-        同时触发取决于分支 —— 分支一合并，这条照样绿，而屏幕上开始说两遍。
-        """
-        made = [ln for ln in BD.splitlines()
-                if "分数没变，是它们还剩的时间少了" in ln and 'f"' in ln]
-        self.assertEqual(len(made), 1)
-
+    def test_age_instruction_appears_once_for_every_tier_mix(self):
+        for strong in (None, 0, 7, 62):
+            text = bd._ready_text(62, strong, 19)
+            self.assertEqual(text.count("19 个"), 1)
+            self.assertRegex(text, r"分数没变[^。]*时间少")
+            self.assertEqual(text.count("名单上标着"), 1)
     def test_it_disappears_when_there_are_none(self):
         """**钉行为，不钉那一行长什么样。**
 

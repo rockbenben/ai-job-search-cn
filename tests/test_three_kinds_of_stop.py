@@ -21,6 +21,7 @@
 这个文件钉两件事：**三种停在消息上真的分得开**（不然那张表没法执行），
 以及**那张表还在正本里**。
 """
+import re
 import datetime as dt
 import sys
 import unittest
@@ -86,26 +87,20 @@ class TheThreeShapesAreDistinguishable(unittest.TestCase):
 
 
 class TheRuleIsInTheSourceOfTruth(unittest.TestCase):
-    def test_the_table_is_in_job_scrape(self):
-        self.assertIn("工具说「停手」时，**先分清是哪一种停**", SCRAPE)
-        for kind in ("**等**，不是停", "**名字给错了**", "**真封着**"):
-            with self.subTest(kind=kind):
-                self.assertIn(kind, SCRAPE)
-
-    def test_it_says_how_to_tell_them_apart(self):
-        i = SCRAPE.index("工具说「停手」时")
-        seg = SCRAPE[i:i + 2000]
-        self.assertIn("「太密」", seg, "没给区分「等」的那个词")
-        self.assertIn("「停着」", seg, "没给区分「真封」的那个词")
-        self.assertIn("接着看它点的是不是你要走的那条", seg,
-                      "少了第二步 —— 光看「停着」分不出问错渠道那一种")
+    def test_each_refusal_maps_to_the_correct_action(self):
+        rows = [line.split("|")[1:-1] for line in SCRAPE.splitlines() if line.startswith("|")]
+        for signal, response in [(r"太密", r"--wait\s+navigate\s+--portal"),
+                                 (r"CLI.*停着.*浏览器", r"liepin-browser"),
+                                 (r"浏览器.*停着", r"只跳过.*通道.*报告")]:
+            with self.subTest(signal=signal):
+                action, = [row[-1] for row in rows if len(row) == 3 and re.search(signal, row[0])]
+                self.assertRegex(action, response)
+        self.assertRegex(SCRAPE, r"停着[^\n]*(?:看|核实|确认)[^\n]*--check <平台名>[^\n]*--check <渠道名>")
 
     def test_job_auto_points_here_instead_of_repeating(self):
-        """`job-auto` 只许指过来，不许再抄一份（抄件与正本必然各自演化）。"""
         auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertIn("先分清工具在说哪一种「停」", auto)
-        self.assertIn("job-scrape.md", auto.split("先分清工具在说哪一种「停」")[1][:400])
-        self.assertNotIn("| 「动作太密", auto, "把正本那张表抄过来了")
+        self.assertRegex(auto, r"等待[^。]*渠道[^。]*job-scrape\.md[^。]*Step 0\.46")
+        self.assertNotRegex(auto, r"(?m)^\|[^|]*太密.*--wait")
 
     def test_browser_hold_does_not_change_the_cli_and_two_holds_stop_both(self):
         data = {}
@@ -123,10 +118,8 @@ class AWaitIsNotANextStep(unittest.TestCase):
 
     def test_the_rule_is_written_down(self):
         a = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("**「等」不是下一步。**", a)
-        i = a.index("**「等」不是下一步。**")
-        self.assertIn("等的时候能做什么", a[i:i + 400])
-        self.assertIn("等完之后敲哪条", a[i:i + 400])
+        self.assertRegex(a, r"等[^。\n]*(?:不是|不能|不算)[^。\n]*下一步")
+        self.assertRegex(a, r"等[^。\n]*(?:能做|可做|可执行)[^。\n]*(?:等完|结束|之后)[^。\n]*(?:敲|命令|运行)")
 
     def test_the_gate_obeys_it(self):
         """真拿闸门验一遍：拒绝语里不许只有倒计时。"""

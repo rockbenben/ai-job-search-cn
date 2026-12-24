@@ -41,12 +41,6 @@ SHELF = (ROOT / "web" / "src" / "components"
 RANK = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 class TheDateBelongsToItsOwnDecision(unittest.TestCase):
     """`_decision_date`：叠加层那一个 `date` 只归它自己那条路。"""
 
@@ -88,11 +82,15 @@ class TheDateBelongsToItsOwnDecision(unittest.TestCase):
         """空串会让 `if job.skipDate` 那一支变成假，但键还在 —— 不如不给。"""
         self.assertIsNone(ex._decision_date(None, "skipped", ""))
 
-    def test_the_reason_is_recorded(self):
-        doc = flat(ex._decision_date.__doc__ or "")
-        self.assertIn("叠加层一行上只有一个 `date`", doc.replace("**", ""))
-        self.assertIn("挡得住不等于算得对", doc)
-        self.assertIn("2026-08-25", doc)
+    def test_overlay_only_replaces_the_date_for_its_own_decision(self):
+        for actual in ("expired", "skipped", None):
+            for requested in ("expired", "skipped"):
+                for date in ("2025-01-03", "", None):
+                    with self.subTest(actual=actual, requested=requested, date=date):
+                        fallback = "2024-12-31"
+                        row = dict(decision=actual, date=date)
+                        expected = date if actual == requested and date else fallback
+                        self.assertEqual(ex._decision_date(row, requested, fallback), expected)
 
 
 class BothLinesGoThroughIt(unittest.TestCase):
@@ -120,21 +118,13 @@ class TheTypeAndTheScreenAgree(unittest.TestCase):
         i = TYPES.index("skipDate?: string;")
         self.assertIn("skipReason?: string;", TYPES[max(0, i - 700):i])
 
-    def test_the_type_says_why_it_matters(self):
-        i = TYPES.index("skipDate?: string;")
-        seg = flat(TYPES[max(0, i - 700):i])
-        self.assertIn("第一周否掉的和上周否掉的不是一回事", seg)
-
-    def test_the_shelf_prints_it(self):
-        self.assertIn("job.skipDate ? `（${job.skipDate} 标的）`", SHELF)
-
-    def test_it_reads_the_same_way_as_the_expired_one(self):
-        """两条路的措辞要一致 —— 一个说「标的」另一个说别的，读的人以为是两件事。"""
-        i = SHELF.index("job.expiredDate ?")
-        j = SHELF.index("job.skipDate ?")
-        for k in (i, j):
-            with self.subTest(at=k):
-                self.assertIn("标的）", SHELF[k:k + 90])
+    def test_decision_dates_have_consistent_labels_and_no_fabricated_fallback(self):
+        labels = []
+        for key in ("skipDate", "expiredDate"):
+            match = re.search(r"job\." + key + r'\s*\?\s*`（\${job\.' + key + r'} ([^）]+)）`\s*:\s*""', SHELF)
+            self.assertIsNotNone(match, key)
+            labels.append(match.group(1))
+        self.assertEqual(labels[0], labels[1])
 
     def test_the_reason_still_comes_first(self):
         """日期是补充，理由才是他要看的那句 —— 顺序不能倒。"""
@@ -327,14 +317,10 @@ class BothWaysOutAlsoShowWhy(unittest.TestCase):
         self.assertNotIn("expiredReason", sl[i:j],
                          "原因被塞进了可见标签 `why`")
 
-    def test_the_reason_for_splitting_is_recorded(self):
-        """为什么不直接塞进 `why` —— 不写下来，下一个人会「顺手合并」。"""
-        sl = (ROOT / "web" / "src" / "components"
-              / "Shortlist.tsx").read_text(encoding="utf-8")
-        i = sl.index("<Tooltip title={tip}>")
-        seg = " ".join(sl[max(0, i - 400):i].split())
-        self.assertRegex(seg, r"撑爆版式|整句话",
-                         "没说清为什么原因不进可见标签")
+    def test_tooltip_falls_back_to_visible_label_unless_expired_with_a_reason(self):
+        sl = (ROOT / "web/src/components/Shortlist.tsx").read_text(encoding="utf-8")
+        self.assertRegex(sl, r"const tip\s*=\s*gone && job\.expiredReason\s*\?"
+                             r"[^;]*\$\{why\}[^;]*\$\{job\.expiredReason\}[^;]*:\s*why;")
 
 
 class EveryPlaceThatMarksExpiredSaysWhatToRecord(unittest.TestCase):

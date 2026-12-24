@@ -38,7 +38,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 JR = (ROOT / "web" / "src" / "components"
       / "JobReadout.tsx").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
@@ -112,52 +111,23 @@ class APlainBulletCounts(unittest.TestCase):
 
 
 class TheSpecReallySaysPlain(unittest.TestCase):
-    """整条改动建立在「规格给的就是纯文本项目符号」上。"""
-
     def test_the_template_line_is_a_bare_bullet(self):
-        i = EVAL.index("### 职位真伪信号")
-        seg = EVAL[i:EVAL.index("### 投前必问", i)]
-        # **`assertRegex` 的第三个参数是 `msg`，不是 flags。** 传 `re.M`
-        # 进去它只是个消息对象，多行模式根本没开 —— 第一版就这么落空的。
-        # 要按行匹配就把 `(?m)` 写进正则里。
-        self.assertRegex(seg, r"(?m)^- \.\.\.（这个岗是真是假")
+        section = re.split(r"(?m)^### ", EVAL.split("### 职位真伪信号\n", 1)[1])[0]
+        line = re.sub(r"(?s)<!--.*?-->", "", section).strip()
+        self.assertRegex(line, r"^- \.\.\.")
+        self.assertNotIn("**", line)
+        self.assertRegex(line, r"没有|未发现|无信号")
+        self.assertIn("「无」", line)
+        prefix = line.split("...")[0]
+        self.assertEqual(parse(prefix + "无"), [])
+        self.assertEqual(parse(prefix + "岗位长期未撤"), [dict(title="", detail="岗位长期未撤")])
 
-    def test_the_template_does_not_mandate_a_bold_title(self):
-        i = EVAL.index("### 职位真伪信号")
-        seg = EVAL[i:EVAL.index("### 投前必问", i)]
-        self.assertNotRegex(seg, r"(?m)^- \*\*.+?\*\*[：:]")
-
-    def test_the_none_convention_is_in_the_spec(self):
-        i = EVAL.index("### 职位真伪信号")
-        seg = EVAL[i:EVAL.index("### 投前必问", i)]
-        self.assertIn("没有就写「无」", seg)
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _doc(self) -> str:
-        i = EX.index("def parse_quality(")
-        return " ".join(EX[i:EX.index("    lines = text.splitlines()", i)].split())
-
-    def test_it_says_the_shape_was_never_specified(self):
-        self.assertRegex(self._doc(), r"那是\*\*规格里不存在的形状\*\*")
-
-    def test_it_carries_the_breakdown(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"\*\*有内容却读不到 151\*\*")
-        self.assertRegex(seg, r"138 份就是「没有粗体标题的纯文本」")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_the_section_matters(self):
-        """不说清丢的是什么，下一版会觉得「不就是几条提示」。"""
-        seg = self._doc()
-        self.assertRegex(seg, r"蓄水池、匿名雇主、字段自相矛盾都写在这里")
-
-    def test_the_comma_case_is_explained_at_the_code(self):
-        i = EX.index('b = re.match(r"\\s*-\\s+(.*)", ln)')
-        # 注释跨了行，拉平之后中间会夹两样东西：行首的 `#`，以及折行本身
-        # 留下的那个空格（`句中强调， 不是标题`）。抹掉 `#`，空格用 `\s*` 兜。
-        seg = " ".join(EX[i:i + 500].replace("#", " ").split())
-        self.assertRegex(seg, r"那里的粗体是句中强调，\s*不是标题")
+    def test_plain_and_emphasized_notes_are_lossless_and_distinct(self):
+        notes = ["匿名雇主", "平台字段冲突", "未核实公司"]
+        for style in ("{}", "**{}**，待核实"):
+            body = "\n".join("- " + style.format(n) for n in notes)
+            self.assertEqual(parse(body), [dict(title="", detail=style.format(n).replace("**", ""))
+                                           for n in notes])
 
 
 class ThePanelRendersATitlelessNote(unittest.TestCase):
@@ -184,14 +154,9 @@ class ThePanelRendersATitlelessNote(unittest.TestCase):
         self.assertNotIn("key={q.title}", seg, "一堆空标题会撞成同一个 key")
         self.assertIn("key={`${i}-${q.title}`}", seg)
 
-    def test_the_reason_is_at_the_code(self):
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"标题可能是空的")
-        self.assertRegex(seg, r"和隔壁「缺口」那条注释说的「xx —— 。」是同一族残句")
-
     def test_the_footnote_survives(self):
         """「不算进分数」那句是这一栏的定性，不能被这次改动带掉。"""
-        self.assertIn("这些是信息本身没核实清楚，不是岗位的缺点，所以不扣分", JR)
+        self.assertRegex(JR, r"(?:未核实|没核实)[^。]*?(?:不扣分|不减分|不降低分数)")
 
 
 if __name__ == "__main__":

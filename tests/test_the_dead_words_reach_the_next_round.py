@@ -38,12 +38,6 @@ import query_yield as qy  # noqa: E402
 SRC = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*#\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def block(**kw) -> str:
     by = {"好词": {"猎聘": [{"fit": "high"}] * 10},
           "死词": {"猎聘": [{"fit": "low"}] * 20}}
@@ -219,32 +213,38 @@ class TheComputationHasOneImplementation(unittest.TestCase):
                       "算出来了却没传给写回那一份")
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = SRC.index("「别再跑什么」和「下一轮跑哪一格」也要落盘")
-        return flat(SRC[i:i + 1200])
-
-    def test_it_says_where_the_next_round_actually_reads_from(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*这两段原来只 print 到终端。\*\*")
-        self.assertIn("job-scrape.md", seg)
-        self.assertRegex(seg, r"只活在跑它的那一次会话里")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"12 个词抓够 15 个而可投一个都没出")
-        self.assertRegex(seg, r"合计白抓 267 个岗")
-        self.assertRegex(seg, r"约等于 \d+ 分钟的抓取时间")
-
-    def test_it_names_the_backwards_advice(self):
-        """光说「没落盘」不够 —— 落盘的那半句还在指反方向。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"最没用的词反而成了最值钱的格子")
-
-    def test_it_names_the_family(self):
-        self.assertRegex(self._seg(), r"算了没显示、存了没人读")
-
+class TheNextRoundReadsBothLists(unittest.TestCase):
+    def test_cli_writeback_replaces_both_lists_without_overwriting_user_priority(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import json
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as folder, patch.object(qy, "ROOT", pathlib.Path(folder)):
+            home = pathlib.Path(folder) / "users/u"
+            target = home / "profile/search-queries.md"
+            store = home / "job_scraper/seen_jobs.json"
+            for p in (store, target):
+                p.parent.mkdir(parents=True)
+            target.write_text("# 我的优先级\n", encoding="utf8")
+            for bad in ("旧方向", "新方向"):
+                seen = {str(i): dict(first_seen="2025-01-01", portal="liepin-search",
+                                     fit="low" if i < qy.DEAD_MIN_N else "high",
+                                     found_by=bad if i < qy.DEAD_MIN_N else "高匹配")
+                        for i in range(qy.DEAD_MIN_N + 10)}
+                store.write_text(json.dumps({"seen": seen}), encoding="utf8")
+                output = StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(qy.main(["--user", "u", "--apply"]), 0)
+                report = target.read_text(encoding="utf8")
+                self.assertTrue(report.startswith("# 我的优先级"))
+                self.assertEqual(report.count(qy.BEGIN), 1)
+                for text in (report, output.getvalue()):
+                    self.assertIn(bad, text)
+                    self.assertIn("高匹配 × BOSS", text)
+                    self.assertNotIn(bad + " × BOSS", text)
+                    self.assertIn("小时", text)
+            self.assertNotIn("旧方向", report)
 
 class TheBlockItselfIsStillIntact(unittest.TestCase):
     def test_the_priority_runnable_block_survives(self):
@@ -279,7 +279,7 @@ class TheScrapeWorkflowReadsThisFile(unittest.TestCase):
 
     def test_the_workflow_says_so(self):
         doc = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("`profile/search-queries.md` 里的查询词", doc)
+        self.assertRegex(doc, r"profile/search-queries\.md[^。\n]*查询词")
 
 
 if __name__ == "__main__":

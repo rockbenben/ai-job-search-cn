@@ -132,20 +132,19 @@ class AWordWithNoHitsIsNotNamed(unittest.TestCase):
         self.assertIn("/job-setup --section search", v)
 
 
-class TheIncidentIsOnRecord(unittest.TestCase):
-    def test_the_mismatch_is_written_down(self):
-        i = SRC.index("def _off_hint(")
-        seg = SRC[i:SRC.index("\ndef ", i + 10)]
-        self.assertIn("对不上", seg, "没写下这一句原来点错了名单")
-        self.assertIn("2026-08-27", seg)
-
-    def test_both_measured_lists_are_kept(self):
-        """两份名单不重合才是这条改动的全部理由 —— 数留着，下次能复核。"""
-        i = SRC.index("def _off_hint(")
-        seg = SRC[i:SRC.index("\ndef ", i + 10)]
-        self.assertIn("AI工具", seg)
-        self.assertIn("Agent产品经理", seg)
-
+class DiagnosisSelectsItsOwnList(unittest.TestCase):
+    def test_distinct_topic_rankings_do_not_bleed_across_branches(self):
+        for topic, other in ((gs.OFF, gs.PICK), (gs.PICK, gs.OFF)):
+            box = _box(PICK=("行业差异", 25), OFF=("方向差异", 23))
+            box[topic].extend([_job("主词")] * 50)
+            dominant, = {row[2]["found_by"] for row in box[other]}
+            hint = gs._off_hint(box, top=1, key=topic)
+            self.assertIn("主词", hint)
+            self.assertNotIn(dominant, hint)
+            verdict = gs.verdict(box)
+            self.assertIn("主词", verdict)
+            self.assertNotIn(dominant, verdict)
+            self.assertIn("/job-setup --section search", verdict)
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_dashboard as bd  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 
@@ -49,12 +48,6 @@ HEAD = "## 评分明细\n| 维度 | 分数 | 说明 |\n|---|---|---|\n"
 def score_of(cell: str):
     got = ex.parse_dimensions(HEAD + f"| 技能与经验 | {cell} | 说明 |\n")
     return got[0]["score"] if got else "（整行没解析出来）"
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 class ThePlaceholderDoesNotBecomeAScore(unittest.TestCase):
@@ -138,35 +131,18 @@ class TheNeighbouringParsersDoNotTakeDenominatorsEither(unittest.TestCase):
         self.assertEqual(str(r.get("score")), "72")
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EX.index('m = re.match(r"\\s*(\\d+)", raw)')
-        return flat(EX[max(0, i - 1100):i].replace("#", " "))
+class OnlyTheNumeratorIsEvidence(unittest.TestCase):
+    def test_changing_denominator_does_not_change_score(self):
+        for denominator in (1, 20, 100):
+            for prefix, expected in (("", None), ("XX", None), ("待核", None),
+                                     ("0", 0), ("7", 7), ("100", 100)):
+                cell = f"{prefix}/{denominator}"
+                with self.subTest(cell=cell):
+                    self.assertEqual(score_of(cell), expected)
 
-    def test_it_says_what_it_refuses_to_do(self):
-        self.assertRegex(self._seg(),
-                         r"\*\*只认斜杠左边那个数，不许退而取分母。\*\*")
-
-    def test_it_carries_the_enumeration(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"1062 行")
-        self.assertRegex(seg, r"\*\*没有一种是「数字不在开头」\*\*")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_names_the_worst_case(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"导出成\*\*满分\*\*")
-        self.assertRegex(seg, r"错在最坏的方向上")
-
-    def test_it_admits_there_is_no_live_case(self):
-        """今天 0 例 —— 不写清楚，下一个人会以为它修过一个真 bug。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"真实语料里今天是 0 例")
-        self.assertRegex(seg, r"跑断不是假设")
-
-    def test_it_points_at_this_test(self):
-        self.assertIn("test_an_unfilled_cell_is_not_a_perfect_score.py",
-                      self._seg())
+    def test_mixed_rows_keep_their_own_scores(self):
+        rows = "".join(f"| 维度{i} | {v}/100 | 说明 |\n" for i, v in enumerate(("XX", 0, 100)))
+        self.assertEqual([d["score"] for d in ex.parse_dimensions(HEAD + rows)], [None, 0, 100])
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

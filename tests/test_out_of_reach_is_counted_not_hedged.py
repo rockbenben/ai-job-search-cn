@@ -1,38 +1,4 @@
-# -*- coding: utf-8 -*-
-"""「会把**够得着的**补回来」—— 够不着的有几个，那句话一个字没说。
-
-`fetch_details` 自己写得很清楚：**只收猎聘**。其余三家的 JD 只能在抓取当次的
-浏览器访问里取（`cdp-portals.md` 第 6 条）。它甚至专门有个 `missing_by_portal()`
-把「补不了的那批」报出来，理由写在它的 docstring 里：
-
-> 不报出来的话，跑完这个工具会显得「缺 JD 的都补了」，而实际差着三分之一。
-
-**而审计那条没这么做。** 它说的是「`fetch_details --recheck --apply` 会把
-**够得着的**补回来」—— 一个不带数的限定词。读的人只会把它读成「都能补」，
-然后等一批永远补不完的账。
-
-实测活动用户 2026-08-25，那 256 个自称读过 JD 却查无正文的岗：
-
-    猎聘（够得着）                   193
-    BOSS / 智联 / 前程（够不着）       63
-
-那 63 个不是没救，是**另一条路**：下次 `/job-scrape` 抓到它们时顺手落库。
-
-## 判据借那边的，不另写一套渠道表
-
-`fetch_details` 里那句 `!= "liepin-search"` 原来是个写死的字面量。抄一份到
-审计里，就是又一处会各自漂的渠道表 —— 所以给它起了名
-（`fetch_details.CLI_PORTAL`），两处引同一个。
-
-## 这是同一类第三次
-
-    /job-rank --requeue-unfounded   报「放回 6 个」，另外 15 个判据同样不成立、
-                                    工具按设计不碰，一个字没说（2026-08-25 修）
-    年限门那条                       报的是深评，给的修法却是粗筛命令（同日修）
-    这一条                           报 256，能补的只有 193
-
-形状一样：**一句话把「我做了什么」说全了，把「剩下那些怎么办」留空。**
-"""
+"""审计需区分脚本可补和浏览器才能取回的职位描述。"""
 import pathlib
 import re
 import sys
@@ -44,131 +10,51 @@ import _cli  # noqa: E402
 import audit_pipeline as ap  # noqa: E402
 import fetch_details as fd  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-FD = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
-def body() -> str:
-    i = AUDIT.index("def check_claimed_reads_are_stored")
-    nxt = AUDIT.find("\n\n\ndef ", i)
-    return AUDIT[i:nxt if nxt > 0 else i + 6000]
-
 
 class TheReachableCountIsNamed(unittest.TestCase):
-    def test_it_counts_the_reachable_ones(self):
-        b = body()
-        self.assertIn("reach = sum(", b)
-        self.assertIn("out_of_reach = len(bad) - reach", b)
-
-    def test_the_message_says_both_numbers(self):
-        b = body()
-        self.assertIn("其中 {reach} 个 ", b)
-        self.assertIn("另有 {out_of_reach} 个这个工具够不着", b)
-
-    def test_the_hedge_only_lives_as_a_quote(self):
-        """**这是修掉的那一处**，而说明里引了它 —— 直接 `assertNotIn` 会红。
-
-        所以判的是「它只许以被引用的形式活着」：全文恰好一次，
-        且那一次落在说明块里（形状同这个仓库别处那几条自引守卫）。
-        """
-        b = body()
-        self.assertEqual(b.count("会把够得着的补回来"), 1,
-                         "它又作为一句生效的措辞回来了")
-        i = b.index("会把够得着的补回来")
-        self.assertIn("原来这句话写的是", b[max(0, i - 120):i])
-
-    def test_it_names_which_portals(self):
-        """只说「63 个够不着」他不知道是哪几家、也就不知道该等哪条路。"""
-        b = body()
-        self.assertIn("by.most_common(3)", b)
-
-    def test_it_says_what_happens_to_them(self):
-        """够不着不等于没救 —— 不说另一条路，那 63 个就成了死账。"""
-        b = flat(body())
-        self.assertRegex(b, r"浏览器渠道的 JD 只能在抓取当次取")
-        self.assertRegex(b, r"下次跑 /job-scrape 抓到它们时顺手落库")
-
-    def test_the_tail_disappears_when_all_reachable(self):
-        """全在猎聘时不该多出一句「另有 0 个」。"""
-        b = body()
-        self.assertIn('tail = ""', b)
-        self.assertIn("if out_of_reach:", b)
-
-
-class TheJudgeIsBorrowed(unittest.TestCase):
-    def test_the_constant_exists(self):
+    def test_recheck_queue_and_audit_use_the_same_channel(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import jd_store as store
         self.assertEqual(fd.CLI_PORTAL, "liepin-search")
-
-    def test_the_audit_uses_it(self):
-        self.assertIn("fd.CLI_PORTAL", body())
-
-    def test_no_second_portal_table(self):
-        """字面量抄一份过去，就是又一处会各自漂的渠道表。"""
-        b = body()
-        self.assertNotIn('"liepin-search"', b)
-        self.assertNotIn("BOSS直聘", b.split('return [("warn"')[0])
-
-    def test_fetch_details_uses_it_too(self):
-        """起名的意义在于**两处都引它** —— 那边还留着字面量就白起了。"""
-        i = FD.index("def missing_urls(")
-        self.assertIn("!= CLI_PORTAL", FD[i:i + 3000])
-
-    def test_the_constant_says_why_it_has_a_name(self):
-        i = FD.index('CLI_PORTAL = "liepin-search"')
-        seg = flat(FD[max(0, i - 700):i])
-        self.assertRegex(seg, r"\*\*只收猎聘\*\*")
-        self.assertRegex(seg, r"它有第二个读者")
-
-    def test_that_scope_is_still_the_rule(self):
-        """哪天它能抓浏览器渠道了，这一整条要重看。"""
-        i = FD.index("def missing_urls(")
-        self.assertRegex(flat(FD[i:i + 2000]), r"⚠️ \*\*只收猎聘。\*\*")
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def test_it_says_why_a_bare_hedge_is_not_enough(self):
-        b = flat(body())
-        # 小标题也要钉：变异实测把它换成「顺带分一下」时，下面两条照样绿 ——
-        # 一整段说明只剩两句被看着，标题一换，读的人先入为主就走偏了。
-        self.assertRegex(b, r"\*\*「够得着的」是几个，得说出来。\*\*")
-        self.assertRegex(b, r"一个不带数的限定词")
-        self.assertRegex(b, r"读的人只会把它读成「都能补」")
-
-    def test_it_carries_the_measurement(self):
-        b = body()
-        self.assertIn("2026-08-25", b)
-        self.assertIn("193", b)
-        self.assertIn("63", b)
-
-    def test_it_cites_the_sibling_that_already_did_this(self):
-        b = flat(body())
-        self.assertRegex(b, r"`fetch_details\.missing_by_portal\(\)` 存在的理由就是这句话")
-
-    def test_that_sibling_really_says_it(self):
-        self.assertRegex(flat(fd.missing_by_portal.__doc__ or ""),
-                         r"跑完这个工具会显得「缺 JD 的都补了」，而实际差着三分之一")
-
-
-class TheMessageIsFitForTheTerminal(unittest.TestCase):
-    def test_no_markdown(self):
-        i = body().index('return [("warn" if wired')
-        self.assertNotIn("**", body()[i:])
-
-    def test_the_escalation_is_untouched(self):
-        """复核队列认不出它们时仍然升 error —— 那条既有判据不许被带掉。"""
-        b = body()
-        self.assertIn('("warn" if wired else "error"', b)
-        self.assertIn("而且复核队列也认不出它们——没有任何人知道该去补。", b)
-
-    def test_the_bill_warning_survives(self):
-        """「先跑一次不加 --apply 的试运行看账单」是这条最贵的一句。"""
-        self.assertIn("先跑一次不加 `--apply` 的试运行看账单", body())
+        with TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            user = "preview"
+            p = root / "users" / user / "job_scraper" / "seen_jobs.json"
+            p.parent.mkdir(parents=True)
+            seen = {str(i): dict(url=f"https://example.org/{i}", portal=portal,
+                                 title=f"岗位{i}", status="ranked", rank_breakdown={"来源": "读过 JD 正文"})
+                    for i, portal in enumerate((fd.CLI_PORTAL, fd.CLI_PORTAL, "browser"))}
+            with (patch.object(fd, "ROOT", root), patch.object(store, "ROOT", root),
+                  patch.object(_cli, "pick_user", return_value=user)):
+                for channel, expected in ((fd.CLI_PORTAL, 2), ("browser", 1)):
+                    with self.subTest(channel=channel), patch.object(fd, "CLI_PORTAL", channel):
+                        p.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+                        queue = fd.missing_urls(user, recheck=True)
+                        self.assertEqual(len(queue), expected)
+                        self.assertEqual({e["portal"] for e in queue}, {channel})
+                        (level, _, message), = ap.check_claimed_reads_are_stored(seen, {})
+                        self.assertEqual(level, "warn")
+                        self.assertIn(f"其中 {expected} 个", message)
+                        self.assertIn(f"另有 {len(seen)-expected} 个", message)
+                        other = "browser" if channel != "browser" else "liepin-search"
+                        self.assertIn(f"{other} {len(seen)-expected}", message)
+                        self.assertIn("/job-scrape", message)
+                        self.assertIn("浏览器", message)
+                        self.assertNotIn("**", message)
+                        self.assertLess(message.index("fetch_details.py --recheck`"),
+                                        message.index("fetch_details.py --recheck --apply"))
+                        self.assertRegex(message, r"(?:试运行|预览)[^。]*确认")
+                reachable = {"0": seen["0"]}
+                (_, _, message), = ap.check_claimed_reads_are_stored(reachable, {})
+                self.assertIn("其中 1 个", message)
+                self.assertNotIn("另有", message)
+                with patch.object(fd, "judged_without_stored_body", return_value=False):
+                    (level, _, message), = ap.check_claimed_reads_are_stored(seen, {})
+                    self.assertEqual(level, "error")
+                    self.assertRegex(message, r"复核队列[^。]*(?:认不出|遗漏|未覆盖)")
+                self.assertEqual(ap.check_claimed_reads_are_stored({}, {}), [])
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

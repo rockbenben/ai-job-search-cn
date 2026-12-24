@@ -30,7 +30,6 @@
 """
 import json
 import pathlib
-import re
 import sys
 import unittest
 
@@ -40,16 +39,8 @@ import _cli  # noqa: E402
 import build_dashboard as bd  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-# `is_out_verdict` 2026-08-26 搬到了 build_dashboard（和 `is_parked` 一起，
-# 理由见那个函数的说明）—— 这几条钉的是它的实测记录，跟着搬。
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
+import archive
+import datetime as dt
 
 
 class ADelistedVerdictCountsAsOut(unittest.TestCase):
@@ -88,12 +79,11 @@ class TheRestOfTheTableIsIntact(unittest.TestCase):
             with self.subTest(v=v):
                 self.assertFalse(ex.is_out_verdict(v))
 
-    def test_the_prefix_tolerance_reason_survives(self):
-        """2026-08-13 精确匹配落空，让硬门没过的岗混进了可投名单。"""
-        i = BD.index("def is_out_verdict(")
-        seg = flat(BD[i:BD.index("    v = (verdict or \"\").strip()", i)].replace("#", " "))
-        self.assertRegex(seg, r"判词带门名后缀是常态")
-        self.assertRegex(seg, r"用 startswith 不用 ==")
+    def test_every_gate_accepts_a_suffix_only_after_the_prefix(self):
+        for prefix in _cli.GATE_FAIL_PREFIXES:
+            with self.subTest(prefix=prefix):
+                self.assertTrue(ex.is_out_verdict(prefix + "（学历院校）"))
+                self.assertFalse(ex.is_out_verdict("提及" + prefix))
 
 
 class ItIsNotMixedIntoTheGateNames(unittest.TestCase):
@@ -111,36 +101,11 @@ class ItIsNotMixedIntoTheGateNames(unittest.TestCase):
     def test_a_real_gate_verdict_still_yields_its_name(self):
         self.assertTrue(any(_cli.gate_in_verdict("硬门 FAIL (学历院校)")))
 
-    def test_the_reason_is_recorded(self):
-        i = BD.index("def is_out_verdict(")
-        seg = flat(BD[i:BD.index("    v = (verdict or \"\").strip()", i)].replace("#", " "))
-        self.assertRegex(seg, r"\*\*不能加进 `GATE_FAIL_PREFIXES`\*\*")
-        self.assertRegex(seg, r"「已下线」不是一道门")
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = BD.index("def is_out_verdict(")
-        return flat(BD[i:BD.index("    v = (verdict or \"\").strip()", i)].replace("#", " "))
-
-    def test_it_names_the_paths_that_were_masking_it(self):
-        """要钉**具体那两句**。`is_parked` 在下一段也出现（「`is_parked` 不认」），
-        只断言这个词的话，把第一段整句删掉照样绿（变异实测）。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"`funnels` 前面先跑 `is_parked`")
-        self.assertRegex(seg, r"`archive\.pick`\s*先看 `status == \"expired\"`")
-
-    def test_it_admits_the_change_is_a_no_op_today(self):
-        """不写清楚，下一个人会以为它修了一个正在发生的事故。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*补进来一个结果都不变\*\*")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_it_is_worth_补_anyway(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"判词是打分器 写的、状态是下线探测写的"
-                              r"|判词是打分器写的、状态是下线探测写的")
-        self.assertRegex(seg, r"永远 留在热库|永远留在热库")
+    def test_delisting_never_claims_a_gate_even_with_a_gate_like_suffix(self):
+        for suffix in ("", "（学历院校）", " (工作年限)"):
+            verdict = "已下线" + suffix
+            self.assertTrue(bd.is_out_verdict(verdict))
+            self.assertFalse(any(_cli.gate_in_verdict(verdict)))
 
 
 class TheOtherPathsStillCatchThemToo(unittest.TestCase):
@@ -154,11 +119,22 @@ class TheOtherPathsStillCatchThemToo(unittest.TestCase):
     def test_the_funnel_still_drops_it(self):
         self.assertEqual(ex.funnels_of(dict(self.JOB, materials=True)), [])
 
-    def test_the_archiver_still_calls_the_verdict_judge(self):
-        arc = (ROOT / "tools" / "archive.py").read_text(encoding="utf-8")
-        self.assertIn("from export_web_data import is_out_verdict", arc)
-        self.assertIn('dead = st == "expired" or user_decided '
-                      'or is_out_verdict(vd)', arc)
+    def test_status_and_verdict_independently_exclude_old_postings(self):
+        today = dt.date.today()
+        for expired in (False, True):
+            for verdict in ("已下线（评分前发现）", "值得投"):
+                with self.subTest(expired=expired, verdict=verdict):
+                    out = expired or verdict.startswith("已下线")
+                    job = dict(self.JOB, expired=expired, verdict=verdict, materials=True)
+                    self.assertEqual(not ex.funnels_of(job), out)
+                    for age in (archive.DEAD_DAYS - 1, archive.DEAD_DAYS):
+                        entry = dict(rank_verdict=verdict, status="expired" if expired else "ranked",
+                                     url=job["url"], first_seen=(today - dt.timedelta(days=age)).isoformat())
+                        for applied, materials in ((set(), set()), ({"x"}, set()),
+                                                   (set(), {_cli.norm_url(job["url"])})):
+                            picked = archive.pick({"x": entry}, {}, applied, materials, today)
+                            self.assertEqual("x" in picked, out and age >= archive.DEAD_DAYS
+                                             and not applied and not materials)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

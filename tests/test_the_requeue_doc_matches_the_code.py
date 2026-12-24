@@ -1,26 +1,7 @@
 # -*- coding: utf-8 -*-
-"""`/job-rank` 里那条修复命令的说明，和代码对不上了三处。
-
-`job-rank.md` 在「年限门」那一节末尾给出存量修法
-（`audit_pipeline.py --requeue-unfounded --apply`），并描述它做什么。
-2026-08-23 逐条比对，三处都停在旧版本上：
-
-| 文档说 | 代码做的 |
-|---|---|
-| 「判据不成立的那**两类**」 | **三类** —— 年限两档、无依据、**排除无出处** |
-| 「抹掉那**三个** rank 字段」 | **四个**（`rank_breakdown` 后来补的） |
-| （没提） | 抹之前把原判存进 `prev_verdict` 留痕 |
-
-第三条尤其要紧：不写下来，读的人会以为跑一次就把上一轮的判断丢了，
-于是不敢跑 —— 而那正是这条命令存在的意义（它一次能救回一百多个被误杀的岗）。
-第一条同理：**「按一条他资料里根本没有的排除杀掉的」是三类里最大的一类**
-（实测活动用户「明确排除」判了 396 个 FAIL），而文档里查无此条。
-
-这一族在本仓库叫「文档声称 vs 实测」，审计里有一条同名检查
-（`check_doc_claims_vs_reality`），但它盯的是职位库里的字段覆盖率，
-盯不到这里 —— 所以这份守卫自己去比。
-"""
+"""验证退回待评时的筛选条件、字段清理、旧结论留存和备份。"""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -31,17 +12,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 import _cli  # noqa: E402
 import audit_pipeline as AP  # noqa: E402
-from _srcscan import strip_comments  # noqa: E402
 
 RANK = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-SRC = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 
 
-def _doc() -> str:
-    """`job-rank.md` 里描述这条命令的那一段。"""
-    i = RANK.index("它动**判据不成立**的那")
-    j = RANK.index("### 学历门要看", i)
-    return RANK[i:j]
+def _doc(text=RANK):
+    section, = [s for s in re.split(r"(?m)^#{1,3}\s+", text)
+                if re.search(r"tools/audit_pipeline\.py\s+--requeue-unfounded\s+--apply", s)]
+    return section.split("--requeue-unfounded --apply", 1)[1].replace("*", "")
 
 
 def _popped_fields() -> list:
@@ -111,11 +89,13 @@ class TheFieldListMatches(unittest.TestCase):
                 self.assertIn(f"`{f}`", seg, f"代码抹了 {f}，文档没写")
 
     def test_the_doc_says_the_right_count(self):
-        """「三个」这种数最容易停在旧版本上 —— 从代码里数出来再比。"""
-        n = len(_popped_fields())
-        cn = "零一二三四五六七八九"[n] if n < 10 else str(n)
-        self.assertIn(f"抹掉 **{cn}**个 rank 字段", _doc(),
-                      f"代码抹 {n} 个字段，文档说的不是这个数")
+        seg = _doc()
+        fields = _popped_fields()
+        line, = [p for p in seg.split("\n\n") if "rank_breakdown" in p]
+        self.assertCountEqual(re.findall(r"`(rank_\w+)`", line), fields)
+        self.assertRegex(line, r"抹掉|移除|清除|清空|删除")
+        for n in re.findall(r"([零一二三四五六七八九\d]+)\s*个\s*rank", line):
+            self.assertEqual(int(n) if n.isdigit() else "零一二三四五六七八九".index(n), len(fields))
 
     def test_the_breakdown_field_is_actually_popped(self):
         """这一条是文档漏掉的那个 —— 少抹它，导出侧照着四维拆解把判词重建出来。"""
@@ -131,16 +111,20 @@ class TheThreeClassesAreAllDescribed(unittest.TestCase):
     }
 
     def test_the_doc_no_longer_says_two(self):
-        self.assertNotIn("的那两类", _doc(), "文档还写着「两类」")
-        self.assertIn("的那**三**类", _doc())
+        seg = _doc()
+        for n in re.findall(r"([两一二三四五六七八九\d]+)\s*类", seg):
+            self.assertIn(n, ("三", str(len(self.CLASSES))))
+        self.assertEqual(len(re.findall(r"(?m)^\d+[.、] ", seg)), len(self.CLASSES))
 
     def test_every_class_is_described(self):
-        seg = _doc()
-        for key, phrase in (("年限", "经验不限"),
-                            ("无依据", "判不了就别判死"),
-                            ("排除无出处", "一次都没出现")):
-            with self.subTest(cls=key):
-                self.assertIn(phrase, seg, f"「{key}」那一类没写进去")
+        entries = re.split(r"(?m)^\d+[.、] ", _doc())[1:]
+        rules = [("经验不限", r"1\s*年", "容差|容忍"),
+                 (r"JD.*(?:没|无|缺|未)", r"(?:卡片|字段).*(?:空|缺|无)"),
+                 ("candidate.md", "明确排除", "能力边界", "没有|未|不存在|查无|缺失")]
+        for terms in rules:
+            matches = [i for i, row in enumerate(entries)
+                       if all(re.search(t, row.split("\n\n")[0]) for t in terms)]
+            self.assertEqual(len(matches), 1, terms)
 
     def test_the_missing_class_points_at_its_judge(self):
         """新补的那一类要说清判据在哪，否则读的人没法核。"""
@@ -186,11 +170,16 @@ class TheThreeClassesAreAllDescribed(unittest.TestCase):
                 "ranked")
 
     def test_the_other_two_selectors_are_still_wired(self):
-        code = strip_comments(SRC)
-        i = code.index("def requeue_unfounded_gate_fails(")
-        body = code[i:code.index("\ndef ", i + 10)]
-        self.assertIn("工作年限", body, "年限那一档不见了")
-        self.assertIn("_unfounded_gate_fails(", body, "无依据那一档不见了")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = dict(rank_verdict="硬门 FAIL (工作年限)", title="产品", status="ranked")
+            path = _store(root, {k: dict(entry, url="https://x/" + k, workYears=years)
+                                 for k, years in (("open", "经验不限"), ("unknown", ""), ("valid", "10年以上"))})
+            before = path.read_bytes()
+            self.assertCountEqual(_requeue(root, False), ["open", "unknown"])
+            self.assertEqual(path.read_bytes(), before)
+            self.assertCountEqual(_requeue(root), ["open", "unknown"])
+            self.assertEqual(path.with_name("seen_jobs.json.bak-before-requeue").read_bytes(), before)
 
 
 class TheReceiptIsDocumented(unittest.TestCase):
@@ -198,19 +187,23 @@ class TheReceiptIsDocumented(unittest.TestCase):
         """不写下来，读的人以为跑一次就把上一轮的判断丢了，于是不敢跑。"""
         seg = _doc()
         self.assertIn("prev_verdict", seg, "留痕这件事文档一个字没说")
-        self.assertRegex(" ".join(seg.split()), r"抹之前先把原判存进")
+        self.assertRegex(seg, r"(?:先|之前|保留|保存|留存)[^。]*prev_verdict")
 
     def test_it_separates_the_two_ideas(self):
-        """「不写新判词」和「抹掉旧判词不留痕」是两件事 —— 那正是当初做错的地方。"""
-        self.assertRegex(" ".join(_doc().split()),
-                         r"「不写新判词」和「抹掉旧判词不留痕」是两件事")
-
-    def test_the_code_really_writes_it(self):
-        code = strip_comments(SRC)
-        i = code.index("def requeue_unfounded_gate_fails(")
-        body = code[i:code.index("\ndef ", i + 10)]
-        self.assertIn('e["prev_verdict"]', body)
-        self.assertIn('"退回于"', body)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            row = dict(rank_verdict="硬门 FAIL (工作年限)", workYears="经验不限",
+                       rank_score=30, rank_breakdown={"依据": "经验"}, status="ranked",
+                       title="产品", url="https://x/1")
+            path = _store(root, {"job": row})
+            self.assertEqual(_requeue(root), ["job"])
+            job = json.loads(path.read_text(encoding="utf-8"))["seen"]["job"]
+            self.assertTrue(set(_cli.RANK_FIELDS).isdisjoint(job))
+            receipt = job["prev_verdict"]
+            self.assertEqual(receipt["判词"], row["rank_verdict"])
+            self.assertEqual(receipt["分"], row["rank_score"])
+            self.assertEqual(receipt["依据"], "经验")
+            self.assertRegex(receipt["退回于"], r"^\d{4}-\d{2}-\d{2}$")
 
     def test_the_date_key_matches_what_the_doc_says(self):
         self.assertIn("退回于", _doc(), "日期键的名字文档写的和代码不一样")
@@ -222,7 +215,7 @@ class TheUntouchedRulesStaySaid(unittest.TestCase):
         不写的话，用户不知道深评结论是安全的。"""
         seg = _doc()
         self.assertIn("evaluated", seg)
-        self.assertRegex(" ".join(seg.split()), r"一律不动")
+        self.assertRegex(seg, r"evaluated[^。]*(?:不动|跳过|不改|保留|不退回)")
 
     def test_the_code_really_skips_them(self):
         """**行为断言。** `e.get("evaluated")` 在函数里出现两次，
@@ -253,20 +246,11 @@ class TheUntouchedRulesStaySaid(unittest.TestCase):
             self.assertEqual(_requeue(root), ["a"])
 
     def test_no_new_verdict_is_still_promised(self):
-        self.assertIn("**不写新判词**", _doc())
+        self.assertRegex(_doc(), r"(?:不写|禁止写|不得写|不生成)[^。]*新(?:判词|结论)")
 
     def test_the_backup_is_still_promised(self):
         seg = _doc()
         self.assertIn("seen_jobs.json.bak-before-requeue", seg)
-        code = strip_comments(SRC)
-        self.assertIn(".json.bak-before-requeue", code, "代码不再存备份了")
-
-    def test_the_three_year_rules_above_survive(self):
-        """这条命令是那三条判法的存量修法。判法没了，它就成了孤儿。"""
-        for rule in ("**`workYears` 写「不限」时一律不 FAIL**",
-                     "没有数字就不是门", "小的那个都够，就绝不 FAIL"):
-            with self.subTest(rule=rule):
-                self.assertIn(rule, RANK)
 
 
 if __name__ == "__main__":

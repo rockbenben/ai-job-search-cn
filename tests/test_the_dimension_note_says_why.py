@@ -25,7 +25,6 @@
 """
 import re
 import sys
-import pathlib
 import unittest
 from pathlib import Path
 
@@ -33,14 +32,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import audit_pipeline as ap  # noqa: E402
 
-SRC = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 FRAMEWORK = (ROOT / "workflows" / "reference"
              / "04-job-evaluation.md").read_text(encoding="utf-8")
 READOUT = (ROOT / "web" / "src" / "components"
            / "JobReadout.tsx").read_text(encoding="utf-8")
 
 
-def _run(jobs):
+def _run(jobs, seen=None):
     """拿一份构造快照跑这条检查。"""
     import json
     import tempfile
@@ -54,7 +52,7 @@ def _run(jobs):
         (root / "users" / "u").mkdir(parents=True, exist_ok=True)
         (root / ".active_user").write_text("u", encoding="utf-8")
         with mock.patch.object(ap, "ROOT", root), mock.patch.object(ap, "_USER", ["u"]):
-            return ap.check_dimension_notes_explain_something({}, {})
+            return ap.check_dimension_notes_explain_something(seen or {}, {})
 
 
 def _dim(name, score, note, weighted=True):
@@ -133,36 +131,21 @@ class TheCutMatchesTheFrontEnd(unittest.TestCase):
         self.assertIsNotNone(m, "面板那边的切点找不到了")
         self.assertEqual(int(m.group(1)), ap._PLUS_CUT)
 
-    def test_the_copy_names_where_the_source_is(self):
-        i = SRC.index("_PLUS_CUT = ")
-        self.assertIn("JobReadout", SRC[max(0, i - 600):i],
-                      "复刻了一个数却没说正本在哪")
-
-    def test_the_source_states_its_own_derivation(self):
-        """**正本自己要写出 70 是哪来的。**
-
-        这个数的出处（粗筛四档 30/50/70/85，70 是其中最低的正面值）原来只写在
-        `audit_pipeline` 那份**复刻件**的注释里，正本 `JobReadout.tsx` 只说
-        「≥70 算对口」。后果 2026-08-27 当场发生：审计时把它认成了
-        `gap_split.py` 里**被撤掉过**的那个 70（那次的问题是冒用 04 分档的名义），
-        照着「04 的分档是 80/60/40，没有 70」把它改成了 60 —— 改完才被这个类拦下。
-
-        **一个数的出处写在它的复刻件里，等于没写**：看正本的人看不到它。
-        """
-        i = READOUT.index("d.score >= 70")
-        seg = READOUT[max(0, i - 1800):i]
-        self.assertRegex(seg, r"30\s*/\s*50\s*/\s*70\s*/\s*85|粗筛四档",
-                         "正本没说 70 是哪来的 —— 下一个人会拿 04 的分档去改它")
-        self.assertRegex(seg, r"80/60/40|各维的分档",
-                         "没点破它与 04 各维分档的区别，那正是认错的入口")
+    def test_cut_separates_a_whole_column_from_a_mixed_one(self):
+        self.assertEqual(ap._PLUS_CUT, 70)
+        for value in (None, 60, 69, 70, 85):
+            report, = _run([{"company": "测试公司", "score": 78, "dimensions": [
+                _dim("强度与公司性质", 50, "见下"), _dim("技能与经验", value, "做过同类工作")]}])
+            self.assertEqual("测试公司" in report[2], value is not None and value >= 70)
 
 
 class TheTemplateNowSaysWhatGoesThere(unittest.TestCase):
     """防新增的那一半。规格里三格原来写的是 `...`。"""
 
     def _table(self):
-        i = FRAMEWORK.index("### 评分明细")
-        return FRAMEWORK[i:i + 1200]
+        section, = [s for s in re.split(r"(?m)^### ", FRAMEWORK)
+                    if "| 薪资与职级 " in s and "| 发展与风险 " in s and "XX/100" in s]
+        return section
 
     def test_no_placeholder_cell_is_left(self):
         table = self._table()
@@ -172,7 +155,7 @@ class TheTemplateNowSaysWhatGoesThere(unittest.TestCase):
                 self.assertNotIn("| ... |", row, f"「{dim}」那一格还是占位符")
 
     def test_it_forbids_the_pointer(self):
-        self.assertIn("这四格不许只写「见某节」", FRAMEWORK)
+        self.assertRegex(self._table(), r"(?:不许|不能|禁止|不得)[^。]*(?:见某节|指路|引用)")
 
     def test_dimension_note_reaches_the_reader(self):
         from tests.test_reference_behavior import web
@@ -200,9 +183,6 @@ class TheBatchVoteHasADirection(unittest.TestCase):
     生效了，而这正是累计数说不出来的那句话。
     """
 
-    SRC = (pathlib.Path(__file__).resolve().parents[1]
-           / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-
     def test_batch_note_counts_problems_not_clean_ones(self):
         """契约本身：第二个元素为真 = 这份有问题。"""
         import audit_pipeline as ap
@@ -216,31 +196,20 @@ class TheBatchVoteHasADirection(unittest.TestCase):
         note = ap.batch_note([("2026-08-30", False)] * 9, min_size=5)
         self.assertIn("里 0 份", note)
 
-    def _seg(self) -> str:
-        i = self.SRC.index("def check_dimension_notes_explain_something")
-        return self.SRC[i:self.SRC.index(chr(10) + "def ", i + 10)]
-
-    def test_this_check_votes_the_right_way(self):
-        seg = self._seg()
-        self.assertIn("_rows.append((_d, _has_ptr))", seg,
-                      "票写反了 —— batch_note 数的是有问题的那些")
-        self.assertNotIn("not _has_ptr", seg)
-
-    def test_the_vote_matches_the_headline(self):
-        """票按「这一份有没有指路说明」投，和标题那个数同一个口径。
-
-        按 `_bad_here`（整列都是指路）投是另一个更严的子条件 ——
-        印出来会和全库那个数自相矛盾。
-        """
-        seg = self._seg()
-        self.assertNotIn("_rows.append((_d, _bad_here))", seg)
-        self.assertIn("_has_ptr = any(", seg)
-
-    def test_it_is_actually_printed(self):
-        """算了要真拼进报文 —— 「算了却没有消费者」这一课上一轮刚记过。"""
-        seg = self._seg()
-        ret = seg[seg.rindex('return [("warn"'):]
-        self.assertIn("batch_note(_rows)", ret)
+    def test_each_evaluation_votes_once_even_if_only_one_note_is_a_pointer(self):
+        jobs, seen = [], {}
+        for i in range(10):
+            url = f"https://x/{i}"
+            seen[str(i)] = dict(url=url, rank_date="2030-02-02")
+            jobs.append(dict(url=url, company=f"岗位{i}", dimensions=[
+                _dim("强度与公司性质", 50, "见下" if i < 3 else "白班"),
+                _dim("技能与经验", 60, "见下" if i == 0 else "交付过同类项目"),
+                _dim("地点", None, "见下", weighted=False)]))
+        report, = _run(jobs, seen)
+        self.assertIn("4/20", report[2])
+        self.assertIn(ap.batch_note([("2030-02-02", i < 3) for i in range(10)]), report[2])
+        self.assertIn("岗位0", report[2])
+        self.assertNotIn("岗位1", report[2])
 
 
 if __name__ == "__main__":

@@ -43,7 +43,6 @@ import _cli  # noqa: E402
 import export_web_data as ex  # noqa: E402
 
 EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-CLI = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
 JR = (ROOT / "web" / "src" / "components"
       / "JobReadout.tsx").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
@@ -76,24 +75,22 @@ class TheFourAreNamedOnce(unittest.TestCase):
                 self.assertFalse(_cli.is_weighted_dim(n))
 
     def test_the_framework_still_says_four(self):
-        flat = "".join(EVAL.split()).replace("*", "").replace(">", "")
-        self.assertIn("计权的是四维", flat)
-        self.assertIn("所以别再叫「五维」", flat)
+        policy, = [s for s in re.split(r"(?m)^## ", EVAL) if "scoring.profile_weights" in s]
+        line, = [s for s in policy.splitlines() if "计权" in s and "技能与经验" in s]
+        self.assertRegex(line.replace("*", ""), r"(?:四|4)维")
+        for name in _cli.WEIGHTED_DIMS:
+            self.assertIn(name, line)
+        self.assertRegex(policy, r"地点.*Pass/Fail.*不计权")
+        self.assertNotRegex(policy, r"计权.{0,5}[五5]维")
 
-    def test_the_reason_is_recorded(self):
-        i = CLI.index("WEIGHTED_DIMS = (")
-        seg = " ".join(CLI[max(0, i - 1400):i].replace("#:", " ").split())
-        self.assertRegex(seg, r"238 份评分明细里 \*\*106 份\*\*多一行")
-        self.assertRegex(seg, r"那是通过")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_not_weight_zero(self):
-        """这是选判据时最容易走错的一步 —— 理由必须留下。"""
-        i = CLI.index("WEIGHTED_DIMS = (")
-        seg = " ".join(CLI[max(0, i - 1400):i].replace("#:", " ").split())
-        self.assertRegex(seg, r"不能按 `weight == 0`")
-        self.assertRegex(seg, r"826 条 weight 为 0 的行里 有 716 条是真维度"
-                              r"|826 条 weight 为 0 的行里有 716 条是真维度")
+    def test_zero_weight_and_missing_scores_do_not_decide_membership(self):
+        names = [*_cli.WEIGHTED_DIMS, "地点"]
+        for score in ("—", "69", "70"):
+            for weight in ("0", "30"):
+                table = "## 评分明细\n| 维度 | 分数 | 权重 | 依据 |\n|---|---|---|---|\n"
+                table += "".join(f"| {n} | {score} | {weight} | 依据 |\n" for n in names)
+                got = ex.parse_dimensions(table)
+                self.assertEqual([d["weighted"] for d in got], [True] * len(_cli.WEIGHTED_DIMS) + [False])
 
 
 class TheExportMarksEachRow(unittest.TestCase):
@@ -124,13 +121,8 @@ class TheExportMarksEachRow(unittest.TestCase):
 
 class ThePanelKeepsItOutOfBothColumns(unittest.TestCase):
     def _split(self) -> str:
-        """**从上面那段 JSDoc 起切，不是从 `function` 起。**
-
-        改动的理由写在 JSDoc 里，而它在函数签名之前 —— 从签名切读不到
-        （两条实测断言第一版都栽在这儿）。"""
         j = JR.index("function splitReasons(")
-        i = JR.rindex("/**", 0, j)
-        return JR[i:JR.index("\n}", j)]
+        return JR[j:JR.index("\n}", j)]
 
     def test_the_filter_is_there(self):
         self.assertIn("d.weighted !== false", self._split(),
@@ -151,22 +143,25 @@ class ThePanelKeepsItOutOfBothColumns(unittest.TestCase):
         k = JR.index("= splitReasons(job.dimensions)")
         self.assertIn("gateLike", JR[max(0, k - 60):k])
 
-    def test_it_says_why_not_the_score(self):
-        seg = " ".join(self._split().split())
-        self.assertRegex(seg, r"不能用「没有分数」或「权重为 0」")
-        self.assertRegex(seg, r"真维度里也有 5 条没打分、716 条权重为 0")
-
-    def test_it_carries_the_measurement(self):
-        seg = " ".join(self._split().split())
-        self.assertRegex(seg, r"106 份有这一行")
-        self.assertRegex(seg, r"96 条写着「上海」")
-        self.assertIn("2026-08-23", seg)
+    def test_gate_rows_never_enter_either_score_bucket(self):
+        import json
+        import shutil
+        import subprocess
+        code = self._split()
+        self.assertRegex(code, r"plus = scored.filter.*d.score >= 70")
+        self.assertRegex(code, r"minus = scored.filter.*d.score === null.*d.score < 70")
+        if shutil.which("node"):
+            body = code[code.index("{") + 1:]
+            rows = [{"score": 70}, {"score": 69}, {"score": None, "weighted": True},
+                    {"score": None, "weighted": False}, {"score": 92, "weighted": False}]
+            js = "function splitReasons(dims) {" + body + "}\n"
+            js += "console.log(JSON.stringify(splitReasons(" + json.dumps(rows) + ")))"
+            actual = json.loads(subprocess.check_output(["node", "-e", js]))
+            self.assertEqual(actual, dict(plus=rows[:1], minus=rows[1:3], gateLike=rows[3:]))
 
     def test_the_gate_line_is_neutral(self):
-        i = JR.index("{gateLike.length > 0 && (")
-        seg = " ".join(JR[max(0, i - 400):i + 300].split())
-        self.assertRegex(seg, r"不判好坏、不说「没打分」")
-        self.assertRegex(seg, r"对一道门来说不打分是设计如此")
+        body = JR.split("{gateLike.length > 0 && (", 1)[1].split("</p>", 1)[0]
+        self.assertNotRegex(body, r"d\.score|没打分|未评分|加分|减分|扣分")
 
     def test_the_gate_line_shows_the_writers_own_words(self):
         i = JR.index("{gateLike.length > 0 && (")
@@ -198,21 +193,12 @@ class ThePanelKeepsItOutOfBothColumns(unittest.TestCase):
         code = re.sub(r"/\*.*?\*/", "", JR, flags=re.S)
         self.assertNotIn("minus.length === job.dimensions.length", code)
 
-    def test_both_empty_state_messages_survive(self):
-        """两句都要在 —— 修的是走哪一句，不是删一句。"""
-        self.assertIn("这几项都还没打分，加分项无从谈起。", JR)
-        self.assertIn("没有明显加分项——分数主要靠没踩雷撑着。", JR)
-
-    def test_the_always_true_reason_is_recorded(self):
-        i = JR.index("minus.every((d) => d.score === null)")
-        seg = " ".join(JR[max(0, i - 700):i].split())
-        self.assertRegex(seg, r"那个等式\*\*恒为真\*\*")
-        self.assertRegex(seg, r"61 个是打过分、 只是都低于 70"
-                              r"|61 个是打过分、只是都低于 70")
-
-    def test_the_not_scored_wording_survives_for_real_dimensions(self):
-        """真维度没打分时那句话是对的 —— 不能被这次改动带掉。"""
-        self.assertIn("这项没打分——", JR)
+    def test_the_no_score_and_low_score_branches_are_distinct(self):
+        branch = JR.split("minus.every((d) => d.score === null)", 1)[1]
+        messages = re.findall(r'<p className="reason-empty">([^<]*)</p>', branch)
+        self.assertRegex(messages[0], "没打分|未评分")
+        self.assertRegex(messages[1], "没有明显加分|无加分|没有加分")
+        self.assertRegex(JR, r"这项(?:没打分|未评分|没有得分)")
 
 
 if __name__ == "__main__":

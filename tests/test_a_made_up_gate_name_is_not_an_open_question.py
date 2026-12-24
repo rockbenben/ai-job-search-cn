@@ -116,35 +116,25 @@ class TheParserMarksThem(unittest.TestCase):
                 self.assertIn("_cli.gate_of(", EX[i:i + 120],
                               "这一处自己判了门名，没走那份唯一的词表")
 
-    def test_the_reason_is_recorded(self):
-        i = EX.index("# **门名不在七道里的，不是一道硬性条件。**")
-        seg = flat(EX[i:EX.index('"offSpec": True', i)])
-        self.assertRegex(seg, r"自造的门名和没判一样")
-        self.assertRegex(seg, r"\*\*面板却把这几行当成没查的硬性条件在催用户去问\*\*")
-        self.assertIn("2026-08-25", seg)
+    def test_mixed_rows_keep_order_and_explanations(self):
+        names = [*_cli.GATES, "地点", "专业", "年龄", "技术栈", "英语"]
+        table = SEC + "| 门槛 | 判定 | 依据 |\n|---|---|---|\n"
+        text = table + "".join(f"| {n} | 未知 | 原因{i} |\n" for i, n in enumerate(names))
+        got = ex.parse_gates(text)
+        self.assertEqual([r["name"] for r in got], names)
+        for i, row in enumerate(got):
+            self.assertEqual(row["why"], f"原因{i}")
+            self.assertEqual(bool(row.get("offSpec")), i >= len(_cli.GATES))
 
-    def test_it_carries_the_measurement(self):
-        i = EX.index("# **门名不在七道里的，不是一道硬性条件。**")
-        seg = EX[i:EX.index('"offSpec": True', i)]
-        for n in ("1699", "122", "`地点` 47", "`专业` 46"):
-            with self.subTest(n=n):
-                self.assertIn(n, seg)
-
-    def test_it_says_why_the_row_stays(self):
-        i = EX.index("# **门名不在七道里的，不是一道硬性条件。**")
-        seg = flat(EX[i:EX.index('"offSpec": True', i)])
-        self.assertRegex(seg, r"\*\*只打标，不删行\*\*")
-        self.assertRegex(seg, r"删掉等于把问题藏起来")
-
-    def test_the_rule_it_leans_on_still_stands(self):
-        self.assertIn("**门名也只许用下表这七个——自造的门名和没判一样，查不出来。**",
-                      FRAME)
-
-    def test_the_relocation_rule_still_stands(self):
-        """地点/英语/年龄 归哪儿、专业/技术栈为什么不是门 —— 引的就是这两条。"""
-        s = flat(FRAME)
-        self.assertRegex(s, r"\*\*地点、英语、年龄这类「候选人自己不接受 / 达不到」的\*\* → 归")
-        self.assertRegex(s, r"它们\*\*本来就是第 1 维要打的分\*\*，\s*不是门")
+    def test_the_output_template_uses_the_canonical_set(self):
+        table, = [s for s in re.findall(r"(?m)(?:^\|.*\|\s*$\n?)+", FRAME)
+                  if "候选人明确排除" in s and "PASS" in s and "工作年限" in s]
+        names = [line.split("|")[1].strip() for line in table.strip().splitlines()[2:]]
+        self.assertCountEqual([_cli.gate_of(n) for n in names], list(_cli.GATES))
+        policy = flat(FRAME).replace("*", "")
+        self.assertRegex(policy, r"门名[^。]*(?:只许|仅限|只能)[^。]*(?:七|7)")
+        self.assertRegex(policy, r"地点.*?英语.*?年龄[^。]*候选人明确排除")
+        self.assertRegex(policy, r"技术栈[^。]*专业[^。]*(?:第\s*1\s*维|技能与经验)[^。]*(?:不是门|不否决)")
 
 
 class NoneOfTheThreeCountersUsesIt(unittest.TestCase):
@@ -199,15 +189,19 @@ class NoneOfTheThreeCountersUsesIt(unittest.TestCase):
         self.assertEqual(list(homes), ["components/GateStamp.tsx"],
                          "唯一那份不在 countsAsUnknown 那里：" + repr(homes))
 
-    def test_the_grid_footer_says_why(self):
-        """下半句「JD 和公司资料里都没写」是假的 —— 那才是这一处的要害。"""
-        i = STAMP.index("// **自造门名不进这个数**")
-        seg = flat(STAMP[i:STAMP.index("const unknownCount", i)])
-        self.assertRegex(seg, r"问的是一件根本不存在的门")
-        self.assertRegex(seg, r"那半句是\*\*假的\*\*")
-
-    def test_that_half_sentence_really_is_there(self):
-        self.assertIn("JD 和公司资料里都没写", STAMP)
+    def test_missing_evidence_is_only_reported_for_unknown_gates(self):
+        from shutil import which
+        import json
+        import subprocess
+        branch = STAMP.split("{unknownCount > 0 && assumedCount === 0 && (", 1)[1].split(")}", 1)[0]
+        self.assertRegex(branch, r"JD[^。]*公司资料[^。]*(?:没写|未写|缺失)")
+        body, = re.findall(r"function countsAsUnknown\([^)]*\)[^{]*\{([^}]+)\}", STAMP)
+        self.assertIn(self.RAW, body)
+        if which("node"):
+            rows = [{"state": state, "offSpec": flag}
+                    for state in ("unknown", "pass", "fail") for flag in (False, True)]
+            js = "const check = g => {" + body + "}; console.log(JSON.stringify(" + json.dumps(rows) + ".map(check)))"
+            self.assertEqual(json.loads(subprocess.check_output(["node", "-e", js])), [True] + [False] * 5)
 
     def test_the_assumed_counter_is_untouched(self):
         """「按假设值判的」是另一回事，一个字不许动。"""
@@ -217,8 +211,7 @@ class NoneOfTheThreeCountersUsesIt(unittest.TestCase):
 
 class TheRowStillShowsAndSaysWhatItIs(unittest.TestCase):
     def test_the_marker_renders(self):
-        self.assertIn('{g.offSpec && <span className="gate-offspec">不算硬性条件</span>}',
-                      STAMP)
+        self.assertRegex(STAMP, r'g.offSpec\s*&&\s*<span className="gate-offspec">(?:不算|不属于|不是|非)硬性条件</span>')
 
     def test_it_sits_next_to_the_name(self):
         """挨着门名，不是挨着依据 —— 依据那行是灰的小字，标在那儿看不见。"""
@@ -227,11 +220,6 @@ class TheRowStillShowsAndSaysWhatItIs(unittest.TestCase):
         k = STAMP.index('className="gate-why"')
         self.assertLess(j, i)
         self.assertLess(i, k, "标跑到依据后面去了")
-
-    def test_it_says_why_the_marker_is_needed(self):
-        i = STAMP.index("{/* 行留着（审计要人去改它）")
-        seg = flat(STAMP[i:STAMP.index('className="gate-offspec"', i)])
-        self.assertRegex(seg, r"一个「还没查到」的章会读成「这条没过关」")
 
     def test_the_style_exists(self):
         self.assertIn(".gate-offspec {", CSS)
@@ -244,18 +232,12 @@ class TheRowStillShowsAndSaysWhatItIs(unittest.TestCase):
     def test_the_type_exists(self):
         self.assertIn("offSpec?: boolean;", TYPES)
 
-    def test_the_type_says_where_the_judge_lives(self):
-        i = TYPES.index("offSpec?: boolean;")
-        seg = flat(TYPES[max(0, i - 900):i])
-        self.assertRegex(seg, r"判据在 `_cli\.gate_of`，别在 TS 里\s*再写一份词表")
-        self.assertRegex(seg, r"行照样渲染")
-
-    def test_it_follows_the_sibling_pattern(self):
-        """`Dimension.weighted` 是同一个形状：在表里，但不是那四维。"""
+    def test_the_view_consumes_flags_instead_of_reclassifying_names(self):
         self.assertIn("weighted?: boolean;", TYPES)
-        i = TYPES.index("weighted?: boolean;")
-        self.assertRegex(flat(TYPES[max(0, i - 400):i]),
-                         r"判据在 `_cli\.is_weighted_dim`")
+        for view in (READOUT, STAMP):
+            code = re.sub(r"/\*.*?\*/|//[^\n]*", "", view, flags=re.S)
+            self.assertNotRegex(code, r"g\.name\s*===|g\.name\.(?:includes|startsWith)")
+            self.assertFalse(all(name in code for name in _cli.GATES))
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

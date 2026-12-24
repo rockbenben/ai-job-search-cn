@@ -31,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 import audit_pipeline as AP  # noqa: E402
-from _srcscan import strip_comments  # noqa: E402
 
 
 def _entry(**over):
@@ -240,32 +239,30 @@ class TheRequeueItselfStillWorks(unittest.TestCase):
 class TheTwoWritersAgree(unittest.TestCase):
     """同一个动作两个写手。哪天一边改了形状，另一边要跟着。"""
 
-    def test_serve_still_keeps_a_receipt(self):
-        src = (ROOT / "tools" / "serve.py").read_text(encoding="utf-8")
-        self.assertIn('entry["prev_verdict"] = {', src,
-                      "撤销那一侧不再留痕了 —— 这条规矩的另一半没了")
-        self.assertIn("留痕，不是删掉", src)
-
     def test_the_shapes_match_except_the_date_key(self):
-        serve = strip_comments((ROOT / "tools" / "serve.py")
-                               .read_text(encoding="utf-8"))
-        audit = strip_comments((ROOT / "tools" / "audit_pipeline.py")
-                               .read_text(encoding="utf-8"))
-        for k in ("判词", "分", "依据"):
-            with self.subTest(key=k):
-                self.assertIn(f'"{k}":', serve)
-                self.assertIn(f'"{k}":', audit)
-        self.assertIn('"撤销于"', serve, "撤销那边的日期键变了")
-        self.assertIn('"退回于"', audit, "退回这边的日期键变了")
-
-    def test_the_reason_is_written_down(self):
-        """一段「先存再抹」看着像多余，理由不挨着写就会被下一版删掉。"""
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("def requeue_unfounded_gate_fails(")
-        seg = src[i:i + 3000]
-        self.assertIn("抹掉之前先存进 `prev_verdict`", seg)
-        self.assertRegex(seg, r"99 个的上一轮判词彻底没了", "没留下实测的量")
-        self.assertRegex(seg, r"没人看得出这是第二次")
+        import serve
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = _entry(rank_breakdown={"来源": "预筛", "依据": "经验要求"})
+            path = _store(root, {"audit": entry, "panel": dict(entry, url="https://x/2")})
+            with patch.object(serve, "active_user", return_value="u"), \
+                    patch.object(serve, "seen_path", return_value=path):
+                result = serve.apply_restore(serve.ex.stable_id("https://x/2", entry["title"]))
+                self.assertTrue(result["ok"])
+            self.assertEqual(_run(root), ["audit"])
+            seen = _read(path)
+            for key, date_key in (("panel", "撤销于"), ("audit", "退回于")):
+                with self.subTest(key=key):
+                    restored = seen[key]
+                    self.assertEqual(restored["status"], "new")
+                    self.assertTrue(set(AP._cli.RANK_FIELDS).isdisjoint(restored))
+                    receipt = restored["prev_verdict"]
+                    self.assertRegex(receipt.pop(date_key), r"^\d{4}-\d{2}-\d{2}$")
+                    self.assertEqual(receipt, {"判词": entry["rank_verdict"], "分": 58, "依据": "经验要求"})
+            before = path.read_bytes()
+            self.assertEqual(_run(root), [])
+            self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == "__main__":

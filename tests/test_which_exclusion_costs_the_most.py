@@ -237,17 +237,24 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
             self.skipTest("没有触发")
         self.assertNotIn("**", got[0][2])
 
-    def test_a_tiny_sample_says_nothing(self):
-        i = AUDIT.index("def check_which_exclusion_costs_the_most(")
-        self.assertIn("if len(fails) < 20:", AUDIT[i:i + 4000])
-
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("def check_which_exclusion_costs_the_most(")
-        seg = flat(AUDIT[i:AUDIT.index("    user = _cli.pick_user", i)])
-        self.assertRegex(seg, r"04 说该数的那张表，此前没有任何一处在数")
-        self.assertRegex(seg, r"照字面分组会把一条排除拆成四份")
-        self.assertRegex(seg, r"那个数是下限，必须说出来")
-        self.assertIn("2026-08-24", seg)
+    def test_small_sample_threshold_and_grouping(self):
+        from unittest.mock import patch
+        rule = "不投要求英语口语沟通或英语面试的岗位"
+        reasons = ["英语口语沟通", "英语面试"] * 9 + ["英语口语沟通", ""]
+        seen = {i: dict(rank_verdict="硬门 FAIL (候选人明确排除" +
+                        ("（" + reason + "）" if reason else "") + ")")
+                for i, reason in enumerate(reasons)}
+        with (patch.object(_cli, "pick_user", return_value="demo"),
+              patch.object(ap, "_exclusion_entries", return_value=[rule]),
+              patch.object(ap, "_exclusion_profile", return_value=rule)):
+            self.assertEqual(ap.check_which_exclusion_costs_the_most(dict(list(seen.items())[:-1]), {}), [])
+            result, = ap.check_which_exclusion_costs_the_most(seen, {})
+            self.assertEqual(result[0], "warn")
+            self.assertIn(ex.short_rule(rule), result[2])
+            self.assertRegex(result[2], r"挡掉\s*19\s*个")
+            self.assertRegex(result[2], r"1\s*个岗[^。]*下限")
+            self.assertIn("/job-setup --section exclusions", result[2])
+            self.assertIn("/job-rank --all", result[2])
 
 
 class TheLabelsAreCleanedTheSharedWay(unittest.TestCase):

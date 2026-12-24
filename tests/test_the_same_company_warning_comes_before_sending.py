@@ -47,74 +47,57 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import followups as fu  # noqa: E402
 
-EXPORT = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 JR = (ROOT / "web" / "src" / "components"
       / "JobReadout.tsx").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
 FU = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
 
 
-def counter_block() -> str:
-    """从注释开头到写字段那一行为止。
-
-    **按内容切，不按固定长度。** 第一版写 `funnels_of(j)` 之后 +200 字，
-    刚好没盖到 `if n:` 那两行 —— 断言当场落空。"""
-    i = EXPORT.index("**这家你已经投过几个了。**")
-    return EXPORT[i:EXPORT.index('j["sameCompanyWarn"] = _note', i) + 45]
-
-
 class TheCountIsComputedBeforeSending(unittest.TestCase):
-    def test_the_field_is_produced(self):
-        self.assertIn('j["sameCompanyWarn"] = _note', EXPORT,
-                      "还是只有投完之后那条路会说这件事")
+    def test_only_unsent_jobs_of_an_identifiable_company_get_its_latest_warning(self):
+        import datetime as dt
+        import json
+        import tempfile
+        from unittest.mock import patch
+        import export_web_data as ex
+        import tracker
+        from tests.test_dup_grouping import _mk, entry
 
-    def test_it_reuses_the_clustering_helper(self):
-        """**不许裸比公司名。** 脱敏串会把 158 家印成一家。
-
-        **两处都要走它**：算分母的那个 Counter，和逐岗回查那一次。
-        只验「出现过」的话，把 Counter 那处换成裸比照样绿（变异实测）——
-        而分母裸比正是「某知名公司 158 次」那个错法。"""
-        self.assertIn("from followups import cluster_key", EXPORT)
-        self.assertEqual(
-            EXPORT.count('cluster_key(j.get("company") or "")'), 2,
-            "两处（分母的 Counter、逐岗回查）必须都走 cluster_key")
-
-    def test_it_never_writes_a_second_matcher(self):
-        """自己重写一份归并逻辑是这个仓库最贵的错法之一。"""
-        block = counter_block()
-        self.assertNotIn("is_anonymous_employer", block,
-                         "在这儿又拆了一遍脱敏判定 —— 用 cluster_key")
-
-    def test_only_unsent_jobs_carry_it(self):
-        """已投的岗自己就是分子，给它带这个数会让人以为要重复处理。"""
-        block = counter_block()
-        self.assertIn('if not j.get("applied"):', block)
-
-    def test_zero_is_omitted(self):
-        """0 不是信息。缺字段直接不出现，是这一页一贯的做法。"""
-        self.assertRegex(" ".join(counter_block().split()),
-                         r"if _note:\s*j\[\"sameCompanyWarn\"\] = _note")
-
-    def test_it_runs_after_the_tracker_is_joined(self):
-        """算在回接之前的话，分母永远是 0。
-
-        **比的是代码的位置，不是注释的位置。** 第一版拿那句注释的下标去比 ——
-        把 `_sent_at` 那行整个挪到回接之前、注释留在原地，断言照样绿
-        （变异实测）。"""
-        self.assertLess(EXPORT.index('primary["applied"] = j["applied"]'),
-                        EXPORT.index("_sent_at: dict[str, list[str]]"))
-
-    def test_the_reason_is_recorded_with_numbers(self):
-        seg = " ".join(counter_block().split())
-        self.assertRegex(seg, r"最重的那家发完会是 \*\*6 个\*\*")
-        self.assertIn("2026-08-23", seg, "实测数没带日期")
-        self.assertRegex(seg, r"那是\*\*投完之后\*\*才跑的")
-
-    def test_it_names_both_costs(self):
-        """广撒网和撞单不是一回事，少说一个就少了一半理由。"""
-        seg = " ".join(counter_block().split())
-        self.assertIn("广撒网", seg)
-        self.assertRegex(seg, r"撞成重复候选人")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "dashboard"
+            entries = {}
+            ages = {}
+            for i, (company, age) in enumerate([
+                ("甲科技", 4), ("甲科技", ex.SAME_COMPANY_DAYS + 1), ("甲科技", None),
+                ("乙科技", ex.SAME_COMPANY_DAYS + 1), ("乙科技", None),
+                ("某知名公司", 1), ("某知名公司", None), ("丙科技", None),
+            ]):
+                url = f"https://www.liepin.com/job/{1100000000+i}.shtml"
+                entries[url] = dict(entry(url, f"岗位{i}", 81), company=company)
+                if age is not None:
+                    ages[url] = age
+            _mk(root, entries, {})
+            ledger = root / "users" / "张三" / "job_search_tracker.csv"
+            today = dt.date.today()
+            for url, age in ages.items():
+                date = (today - dt.timedelta(days=age)).isoformat()
+                tracker.set_status(ledger, None, entries[url], "applied", date)
+            with (patch.object(ex, "ROOT", root), patch.object(ex, "OUT_DIR", out),
+                  patch.object(ex, "PDF_DIR", out / "pdf"),
+                  patch.object(ex, "cluster_key", wraps=fu.cluster_key) as cluster,
+                  patch.object(ex, "_days_since", wraps=ex._days_since) as parse):
+                self.assertEqual(ex.main(show_next_step=False), 0)
+                self.assertCountEqual([c.args[0] for c in cluster.call_args_list],
+                                      [e["company"] for e in entries.values()])
+                for age in set(ages.values()):
+                    parse.assert_any_call((today - dt.timedelta(days=age)).isoformat(), today)
+            jobs = json.loads((out / "data.json").read_text(encoding="utf-8"))["jobs"]
+            self.assertEqual({j["url"] for j in jobs if j.get("applied")}, set(ages))
+            self.assertEqual({j["title"] for j in jobs}, {e["title"] for e in entries.values()})
+            self.assertEqual({j["title"]: j["sameCompanyWarn"] for j in jobs if "sameCompanyWarn" in j},
+                             {"岗位2": ex.same_company_note(2, 4),
+                              "岗位4": ex.same_company_note(1, ex.SAME_COMPANY_DAYS + 1)})
 
 
 class TheReadoutSaysItWhereHeDecides(unittest.TestCase):
@@ -122,8 +105,9 @@ class TheReadoutSaysItWhereHeDecides(unittest.TestCase):
     「渲不渲染、渲在哪」。措辞本身归 `..._has_no_clock.py`。"""
 
     def _seg(self) -> str:
-        i = JR.index("**这家你已经投过几个了。**")
-        return JR[i:i + 2000]
+        jsx = re.sub(r"\{/\*.*?\*/\}", "", JR, flags=re.S)
+        block, = re.findall(r"\{job\.sameCompanyWarn\s*&&\s*\(.*?\)\}", jsx, re.S)
+        return block
 
     def test_the_line_exists(self):
         self.assertIn("{job.sameCompanyWarn}", JR)
@@ -147,16 +131,15 @@ class TheReadoutSaysItWhereHeDecides(unittest.TestCase):
     def test_it_hides_at_zero(self):
         self.assertIn("{job.sameCompanyWarn && (", self._seg())
 
-    def test_it_says_why_not_on_the_list(self):
-        """不写理由，下一版会「顺手」把它挪到列表上，然后 92 行全是标记。"""
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"列表上挂 92 枚标记是噪音")
+    def test_only_the_job_readout_renders_the_warning(self):
+        components = ROOT / "web" / "src"
+        consumers = {p.name for p in components.rglob("*.tsx")
+                     if re.search(r"\.sameCompanyWarn\b", p.read_text(encoding="utf-8"))}
+        self.assertEqual(consumers, {"JobReadout.tsx"})
+        self.assertIn("{job.sameCompanyWarn}", self._seg())
 
     def test_the_type_declares_it(self):
         self.assertIn("sameCompanyWarn?: string;", TYPES)
-        i = TYPES.index("sameCompanyWarn?: string;")
-        self.assertIn("cluster_key", TYPES[max(0, i - 900):i],
-                      "类型里没说清公司身份是怎么归的")
 
 
 class TheHelperItLeansOnStillBehaves(unittest.TestCase):
@@ -174,11 +157,10 @@ class TheHelperItLeansOnStillBehaves(unittest.TestCase):
     def test_empty_does_not(self):
         self.assertEqual(fu.cluster_key("  "), "")
 
-    def test_the_docstring_still_explains_why(self):
-        i = FU.index("def cluster_key(")
-        seg = FU[i:i + 900]
-        self.assertIn("脱敏串归不了，返回空串", seg)
-        self.assertRegex(" ".join(seg.split()), r"158 次")
+    def test_cluster_keys_trim_whitespace_without_joining_distinct_employers(self):
+        self.assertEqual(fu.cluster_key("  甲科技 "), fu.cluster_key("甲科技"))
+        self.assertNotEqual(fu.cluster_key("甲科技"), fu.cluster_key("甲科技服务"))
+        self.assertFalse(fu.cluster_key(" 某知名公司 "))
 
 
 class TheAfterTheFactWarningIsUntouched(unittest.TestCase):

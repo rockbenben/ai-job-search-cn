@@ -69,28 +69,21 @@ class TheListLivesInExactlyOnePlace(unittest.TestCase):
     def test_the_rank_step_owns_the_list(self):
         self.assertIn(f"audit_pipeline.py --only {PER_BATCH}", RANK)
 
-    def test_the_rank_step_says_why_it_is_per_batch(self):
-        """只给一条命令不够 —— 不说清「为什么不能留到收尾」，下一个人会把它挪走。"""
-        self.assertIn("只活在读它的那一刻", RANK)
-
-    def test_the_fix_command_is_right_there(self):
-        """发现了要能马上补 —— 引导得给出该敲的那条（AGENTS.md 那条通则）。"""
-        self.assertIn("jd_store.py --save <职位链接> --apply", RANK)
-
-    def test_the_auto_run_points_at_it_instead_of_copying(self):
-        self.assertIn("job-rank.md", AUTO)
-        self.assertIn("每批都要跑", AUTO)
+    def test_audit_closes_the_batch_and_missing_body_can_be_saved_immediately(self):
+        import re
+        block, = [s for s in RANK.split("```") if f"audit_pipeline.py --only {PER_BATCH}" in s]
+        commands = [line.split("#")[0].strip() for line in block.splitlines() if "python tools/" in line]
+        self.assertIn("score.py --deep --apply", commands[-2])
+        self.assertEqual(commands[-1], f"python tools/audit_pipeline.py --only {PER_BATCH}")
+        follow_up = RANK.split(block, 1)[1].split("\n###", 1)[0]
+        self.assertRegex(follow_up, r"(?:每批|当批|本批)[\s\S]*JD[\s\S]*jd_store\.py --save <职位链接> --apply")
+        self.assertRegex(follow_up, r"(?:丢失|不在手里|重新打开|重开页面|跨批.*失效)")
 
     def test_the_auto_run_does_not_re_list_them(self):
-        """抄一份回去就等着它再分叉一次。
-
-        **只看「每批都要跑的机械步骤」那一节。** 收尾块里的
-        `writeback.py --apply` 是另一步（出完材料才跑），它在那儿是对的 ——
-        第一版没划范围，把收尾那条也当成了抄件。
-        """
-        i = AUTO.index("### 每批都要跑的机械步骤")
-        j = AUTO.index("\n## ", i)
-        section = AUTO[i:j]
+        import re
+        section, = [s for s in re.split(r"(?m)^#{2,3} ", AUTO)
+                    if re.search(r"job-rank\.md[^\n]*Step 0", s)]
+        self.assertRegex(section, r"每批|逐批|各批")
         for cmd in (f"audit_pipeline.py --only {PER_BATCH}",
                     "score.py --deep --apply", "score.py --apply",
                     "prescreen.py --annual-floor", "writeback.py --apply"):

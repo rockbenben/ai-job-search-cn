@@ -59,11 +59,14 @@ class TheJudgeLivesInTheSharedModule(unittest.TestCase):
         self.assertNotIn("def via_headhunter(", EX)
         self.assertIn("via_headhunter = _cli.via_headhunter", EX)
 
-    def test_the_move_is_explained(self):
-        i = EX.index("_AGENCY_WORDS = _cli._AGENCY_WORDS")
-        seg = " ".join(EX[max(0, i - 700):i].split())
-        self.assertRegex(seg, r"import 不动这个模块")
-        self.assertRegex(seg, r"66 个\*\*两处判定相反")
+    def test_the_shared_judge_has_no_exporter_dependency(self):
+        import ast
+        tree = ast.parse(type(ROOT)(_cli.__file__).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                self.assertNotEqual(node.module, "export_web_data")
+            if isinstance(node, ast.Import):
+                self.assertNotIn("export_web_data", [a.name for a in node.names])
 
 
 class TheThreeStatesSurvive(unittest.TestCase):
@@ -100,47 +103,38 @@ class TheFollowupsSideUsesIt(unittest.TestCase):
         整文件扫会撞上自己的解释 —— 这个坑本仓库踩过不止一次。"""
         self.assertNotIn('bool(e.get("isHeadhunter"))', strip_comments(FU))
 
-    def test_the_map_is_three_state(self):
-        """`.get()` 取不到也是 None —— 两种「不知道」并成一组是有意的。"""
-        self.assertIn("猎头代招 / 企业直招 / 没判过", FU)
-
-    def test_the_unknown_group_covers_both_reasons(self):
-        i = FU.index("拿不准是猎头还是直招 —— 按平台形态自己判断")
-        seg = " ".join(FU[i:i + 400].split())
-        self.assertRegex(seg, r"在职位库里找不到对应记录")
-        self.assertRegex(seg, r"抓取器没给「是不是猎头」这个字段")
-
-    def test_the_unknown_group_refuses_to_join_direct(self):
-        i = FU.index("拿不准是猎头还是直招")
-        seg = " ".join(FU[max(0, i - 500):i + 400].split())
-        self.assertRegex(seg, r"没判过不等于判过是「不是」")
-        self.assertRegex(seg, r"不能塞进直招")
-
-    def test_the_reason_is_recorded_with_numbers(self):
-        i = FU.index("**判据走 `_cli.via_headhunter`，不要在这里读字段。**")
-        seg = " ".join(FU[i:i + 900].split())
-        self.assertRegex(seg, r"2630 个岗里 66 个")
-        self.assertRegex(seg, r"85 条投递里 \*\*5 条\*\*受影响")
-        self.assertIn("2026-08-23", seg)
-
-    def test_the_two_real_groups_survive(self):
-        for g in ('(True, "猎头代招 —— 催顾问"', '(False, "企业直招 —— 催 HR"'):
-            with self.subTest(g=g):
-                self.assertIn(g, FU)
-
-    def test_the_referral_advice_is_still_on_the_direct_group(self):
-        """那句「具名的公司还能找人内推」正是不能给没判过的岗的那句。
-
-        **窗口只到这一组的 `why` 结束。** 下一组的注释里也写着「找人内推」
-        （在解释为什么不能给没判过的岗这条建议）—— 取固定长度会读到它，
-        于是把这一组的原句删掉照样绿（变异实测）。"""
-        i = FU.index('(False, "企业直招 —— 催 HR"')
-        # 到这一组的元组闭合为止。**不能切到下一个 `(None,`** ——
-        # 那之前还夹着第三组的注释块，「找人内推」就在那里面（第二版仍绿）。
-        j = FU.index('"),', i) + 3
-        seg = FU[i:j]
-        self.assertLess(len(seg), 400, f"切过头了：{seg[:120]}")
-        self.assertIn("找人内推", seg)
+    def test_followups_and_exporter_agree_on_missing_false_and_override(self):
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(fu, "ROOT", type(ROOT)(td)):
+            store = fu.ROOT / "users/demo/job_scraper/seen_jobs.json"
+            store.parent.mkdir(parents=True)
+            records = {"agency": dict(isHeadhunter=False, recruiter="某某猎头"),
+                       "direct": dict(isHeadhunter=False), "unknown": {}}
+            seen = {k: dict(v, url=k) for k, v in records.items()}
+            store.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+            mapping = fu.agency_map("demo")
+            self.assertEqual(mapping, {k: ex.via_headhunter(v) for k, v in seen.items()})
+            self.assertEqual(mapping, dict(agency=True, direct=False, unknown=None))
+            rows = [dict(source=k, company=k, role="岗位", date="2030-01-01", status="applied")
+                    for k in [*records, "manual"]]
+            with (patch.object(_cli, "pick_user", return_value="demo"),
+                  patch.object(fu, "load_rows", return_value=rows),
+                  redirect_stdout(io.StringIO()) as out):
+                self.assertEqual(fu.main(["--today", "2030-01-20"]), 0)
+            _, agency, direct, unknown = out.getvalue().split("【")
+            for group, item in ((agency, "agency"), (direct, "direct"),
+                                (unknown, "unknown"), (unknown, "manual")):
+                self.assertIn(item, group)
+            self.assertRegex(agency, "猎头.*顾问")
+            self.assertRegex(direct, "直招.*HR")
+            self.assertIn("内推", direct)
+            self.assertNotIn("内推", unknown)
+            self.assertRegex(unknown, "找不到|缺记录|无记录")
+            self.assertRegex(unknown, "没给|未标|缺字段")
 
 
 class TheDoctorCopyIsTheLegitimateOne(unittest.TestCase):

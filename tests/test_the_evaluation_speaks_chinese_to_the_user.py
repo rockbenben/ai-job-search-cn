@@ -44,12 +44,6 @@ EVAL = (ROOT / "workflows" / "reference"
 AGENTS = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def run(files: dict):
     """`files` 是 {文件名: 正文}，都放进同一个材料目录。"""
     old = ap.ROOT
@@ -156,21 +150,17 @@ class TheTwoChecksDoNotOverlap(unittest.TestCase):
              "## 打招呼开场白\n\n您好，这个岗的四维分很高。\n")
         self.assertIn("话术正文里有框架词", titles({"outreach.md": t}))
 
-    def test_the_evaluation_is_not_cut(self):
-        """深评没有「抬头」这个概念，别顺手也切一刀。"""
-        i = ap.__file__ and 0
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        j = src.index("def check_documents_speak_chinese_to_the_user")
-        seg = src[j:j + 3000]
-        self.assertIn('if kind == "outreach.md":', seg,
-                      "切抬头没有按文件类型分 —— 深评会被切掉开头一段")
-        del i
-
-    def test_the_reason_is_written_down(self):
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        j = src.index("def check_documents_speak_chinese_to_the_user")
-        seg = flat(src[j:j + 3000].replace("#", " "))
-        self.assertRegex(seg, r"那边 103 份、这边 104 份")
+    def test_only_outreach_headers_are_exempt(self):
+        for body, expected in (("正文", 1), ("四维", 2)):
+            text = self.HEAD + "\n## 打招呼开场白\n" + body
+            report = run({"outreach.md": text, "evaluation.md": text})
+            self.assertEqual(len(report), expected)
+            by_name = {title: detail for _, title, detail in report}
+            self.assertIn("判词 1 次", by_name["深评正文里有框架词"])
+            if expected == 2:
+                outreach = by_name["话术正文里有框架词"]
+                self.assertNotIn("判词", outreach)
+                self.assertIn("四维 1 次", outreach)
 
 
 class ReadableAlternatives(unittest.TestCase):

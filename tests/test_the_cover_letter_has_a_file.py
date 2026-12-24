@@ -33,7 +33,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import audit_pipeline as ap  # noqa: E402
 
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 READOUT = (ROOT / "web" / "src" / "components"
            / "JobReadout.tsx").read_text(encoding="utf-8")
@@ -47,38 +46,35 @@ def flat(s: str) -> str:
 
 class TheExportLooksForWhatTheWorkflowWrites(unittest.TestCase):
 
-    def test_it_uses_the_hyphenated_name(self):
-        i = EX.index('mats["coverLetter"] = True')
-        seg = EX[max(0, i - 500):i]
-        self.assertIn('f"cover-letter{ext}"', seg)
-
-    def test_the_underscore_spelling_is_gone(self):
-        """下划线那版**一次都没命中过**，留着只会让下一个人以为两种都行。"""
-        i = EX.index('mats["coverLetter"] = True')
-        seg = EX[max(0, i - 500):i + 100]
-        # 注释里点名了旧写法（那是验尸报告），判据行里不许再出现
-        code = "\n".join(l for l in seg.splitlines()
-                         if l.strip() and not l.lstrip().startswith("#"))
-        self.assertNotIn("cover_letter", code)
-
-    def test_it_takes_the_uploadable_forms_too(self):
-        """网申表单要的是能上传的那份 —— `.md` 之外也收编译产物。"""
-        i = EX.index('mats["coverLetter"] = True')
-        seg = EX[max(0, i - 300):i]
-        for ext in ('".md"', '".pdf"'):
-            with self.subTest(ext=ext):
-                self.assertIn(ext, seg)
+    def test_export_detects_only_the_workflow_files(self):
+        import io
+        import json
+        import tempfile
+        import export_web_data as ex
+        from contextlib import redirect_stdout
+        from tests.test_deep_eval_wins import _mk
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            user = _mk(root, with_eval=True)
+            directory, = (user / "documents/applications").iterdir()
+            out = root / "web/public"
+            with patch.multiple(ex, ROOT=root, OUT_DIR=out, PDF_DIR=out / "pdf"):
+                for name in ("cover-letter.md", "cover-letter.pdf", "cover-letter.typ",
+                             "cover_letter.md", "cover_letter.pdf", "cover_letter.typ", "other.md"):
+                    with self.subTest(name=name):
+                        file = directory / name
+                        file.touch()
+                        with redirect_stdout(io.StringIO()):
+                            self.assertEqual(ex.main([], show_next_step=False), 0)
+                        job, = json.loads((out / "data.json").read_text(encoding="utf8"))["jobs"]
+                        self.assertEqual(job["materials"].get("coverLetter", False), name.startswith("cover-"))
+                        file.unlink()
 
     def test_the_workflow_really_prescribes_that_name(self):
         """引的是流程原话 —— 它改了名，上面那几条就该跟着红。"""
         self.assertIn("/cover-letter.md", APPLY)
         self.assertNotIn("cover_letter.md", APPLY)
-
-    def test_the_reason_is_recorded(self):
-        i = EX.index('mats["coverLetter"] = True')
-        seg = flat(EX[max(0, i - 900):i])
-        self.assertIn("名字对不上永远不报错", seg)
-        self.assertIn("一次都没渲染过", seg)
 
     def test_the_panel_line_it_feeds_still_exists(self):
         """这一格没有消费方的话，修它就没有意义。"""
@@ -198,16 +194,17 @@ class TheDraftMustLeaveTheDraftFile(unittest.TestCase):
                         self.tmp)
         self.assertIn("要你交一份", got[0][2])
 
-    def test_the_docstring_records_the_false_positives(self):
-        """报错的那一版要留在原地 —— 不然下一个人会把判据改回去。"""
-        doc = flat(self._fn().__doc__ or "")
-        self.assertIn("全是误报", doc)
-        self.assertIn("2026-08-31", doc)
+    def test_only_a_real_draft_missing_its_file_is_reported(self):
+        files = {"一": {"outreach.md": "## 求职信\n" + self.LETTER},
+                 "二": {"outreach.md": "## 求职信\n不适用。" + self.LETTER},
+                 "三": {"outreach.md": "## 求职信\n" + self.LETTER, "cover-letter.md": self.LETTER}}
+        report, = self._run(files, self.tmp)
+        self.assertRegex(report[2], r"\b1\s*份")
 
     def test_the_two_step_rule_it_cites_really_exists(self):
-        """引的是渠道 4 那两句原话。"""
-        self.assertIn("草稿先并入 `outreach.md`", APPLY)
-        self.assertIn("两处内容必须\n  一致，不得分别起草", APPLY)
+        segment, = [p for p in APPLY.split("\n\n") if "cover-letter.md" in p and "草稿" in p and "一致" in p]
+        self.assertLess(segment.index("outreach.md"), segment.index("cover-letter.md"))
+        self.assertRegex(flat(segment), r"(?:不得|不能|禁止)[^。]*分别起草")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

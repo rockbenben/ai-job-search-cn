@@ -61,8 +61,8 @@ _MODULES = ("_cli", "_ex", "_sc", "_vp", "ap", "AP", "bd", "ex", "tk", "wb",
 #: 跨模块限定名 —— 那是契约，不是位置。
 _QUALIFIED = re.compile(r"^(?:" + "|".join(_MODULES) + r")\.")
 
-#: 实测 2026-08-31 的条数。**只许往下走。**
-BASELINE = 228
+#: 已知直接匹配实现代码的断言上限，只允许收紧。
+BASELINE = 187
 
 
 def _pins() -> list:

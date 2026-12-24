@@ -40,49 +40,35 @@ DOC = ROOT / "workflows" / "reference" / "cdp-portals.md"
 DOC_TXT = DOC.read_text(encoding="utf-8")
 
 
-def _section(title):
-    i = DOC_TXT.index(title)
-    j = DOC_TXT.find("\n## ", i + 1)
-    return DOC_TXT[i:j if j > 0 else len(DOC_TXT)]
+def _section():
+    import re
+    section, = [block for block in re.split(r"(?m)^## ", DOC_TXT)
+                if "/web/user/?intent=0" in block and "c.liepin.com/resume/edit" in block]
+    return section
 
 
 class TheLoginCheckRedirectsInsteadOfReadingTheNav(unittest.TestCase):
-    SEC = _section("## 开跑前先查登录态")
+    def test_site_specific_logged_out_and_logged_in_signals(self):
+        cases = (
+            ("前程无忧", "we.51job.com/pc/my/myjob", r"login\.51job\.com.*表单", "我的求职"),
+            ("智联招聘", "www.zhaopin.com/recommend", r"passport\.zhaopin\.com", r"/jobs/\?pageMode=recommend"),
+            ("BOSS 直聘", "/web/user/?intent=0", r"URL\s*不(?:动|变|会变).*标题.*登录", "标题"),
+            ("猎聘", "c.liepin.com/resume/edit", r"URL\s*不(?:动|变|会变).*登录", "昵称|姓名"),
+        )
+        for site, probe, out, logged_in in cases:
+            with self.subTest(site=site):
+                row, = [s for s in _section().splitlines() if s.startswith("|") and probe in s]
+                platform, link, negative, positive = map(str.strip, row.strip("|").split("|"))
+                self.assertEqual(platform, site)
+                self.assertIn(probe, link)
+                self.assertIn("https://", link)
+                self.assertRegex(negative, out)
+                self.assertRegex(positive, logged_in)
 
-    def test_it_says_not_to_use_the_nav_wording(self):
-        self.assertRegex(
-            self.SEC, r"不要用「页面顶上有没有",
-            "原来那条判据被撤了，但没写下来为什么 —— 下一个人会照旧用回去")
-
-    def test_it_names_the_redirect_as_the_criterion(self):
-        self.assertRegex(self.SEC, r"看 URL|跳不跳|不登录就跳走",
-                         "没有把「跳转」写成判据")
-
-    def test_each_site_has_a_page_to_probe(self):
-        """没有那张表，执行者又要自己挑页面 —— 而挑的多半是不需要登录的那个。"""
-        for host in ("login.51job.com", "passport.zhaopin.com"):
-            self.assertIn(host, self.SEC,
-                          f"没写 {host} 这个登录落点，判据落不到实处")
-        for probe in ("/web/user/?intent=0", "c.liepin.com/resume/edit"):
-            self.assertIn(probe, self.SEC, f"{probe} 没写进探针表")
-
-    def test_it_does_not_say_all_four_redirect(self):
-        """实测两家根本不动 URL —— 说成「看跳没跳」会把它们判反。"""
-        self.assertRegex(
-            self.SEC, r"URL 不动|URL 不会变",
-            "没记下 BOSS 与猎聘不换地址：照抄「看跳没跳」会判反")
-
-    def test_the_universal_criterion_is_the_account_marker(self):
-        """四种表现（跳转/标题/表单/姓名）之下得有那一条共同的话。"""
-        self.assertRegex(
-            self.SEC, r"账号专属",
-            "没把四种表现收成一条通则 —— 下一个人还是会照抄第一家")
-
-    def test_the_three_real_mistakes_are_recorded(self):
-        """实测数与日期要留在原地，不是留在 commit message 里。"""
-        for w in ("BOSS 直聘", "智联招聘", "前程无忧"):
-            self.assertIn(w, self.SEC, f"{w} 那一行实测没记")
-        self.assertIn("2026-10-12", self.SEC, "实测日期没留在原地")
+    def test_account_marker_required_and_navigation_alone_is_insufficient(self):
+        self.assertRegex(_section(), r"账号专属|账号特有|本人专属")
+        self.assertRegex(_section(), r"(?:不要|不能|不得|不凭)[^。]*(?:页面顶|导航栏)")
+        self.assertRegex(_section(), r"跳转|跳不跳|看 URL|跳走")
 
     def test_no_rows_need_an_explicit_empty_state(self):
         from tests import test_reference_behavior
@@ -95,8 +81,7 @@ class TheLoginCheckRedirectsInsteadOfReadingTheNav(unittest.TestCase):
 class TheOldCriterionIsGoneFromTheDoc(unittest.TestCase):
     def test_it_no_longer_teaches_the_nav_test(self):
         """正本里不许留着「页面顶部是不是『登录/注册』」当判据。"""
-        body = "\n".join(ln for ln in _section(
-            "## 开跑前先查登录态").splitlines()
+        body = "\n".join(ln for ln in _section().splitlines()
             if not ln.strip().startswith(">"))
         self.assertNotIn("页面顶部是不是", body,
                          "正文仍在教用导航栏那一格判登录态")

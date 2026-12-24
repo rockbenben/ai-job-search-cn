@@ -33,71 +33,40 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
-def seg() -> str:
-    i = AUDIT.index("两份词表，两个出处，报的时候要分得开")
-    return flat(AUDIT[i:AUDIT.index("_style = set(", i)].replace("#", " "))
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import audit_pipeline as ap
+import verify_pdf
 
 
 class TheScopeIsStatedHonestly(unittest.TestCase):
-    def test_it_separates_the_two_scopes(self):
-        self.assertRegex(
-            seg(), r"\*\*「所有对外文案」是那张表的适用范围，不是这里的检查范围。\*\*")
-
-    def test_it_says_the_resume_is_not_scanned(self):
-        s = seg()
-        self.assertRegex(s, r"这个检查只扫开场白")
-        self.assertRegex(s, r"简历、求职信同样是对外文案")
-
-    def test_it_says_the_omission_is_deliberate(self):
-        """不说「有意的」，下一个人会当成待办直接补上去。"""
-        self.assertRegex(seg(), r"\*\*这是有意的\*\*，不是漏了")
-
-    def test_the_original_two_tables_note_survives(self):
-        s = seg()
-        self.assertRegex(s, r"两份词表，两个出处，报的时候要分得开")
-        self.assertRegex(s, r"却把用户指去一张查不到「互联网黑话」的表")
-
-
-class TheMeasurementBehindItIsRecorded(unittest.TestCase):
-    def test_it_carries_the_split(self):
-        s = seg()
-        self.assertRegex(s, r"25 处落在 Typst 注释里")
-        self.assertRegex(s, r"15 处是同一句话")
-        self.assertRegex(s, r"1 处是真的")
-
-    def test_it_names_the_headline_ratio(self):
-        """一个比例比三个绝对数更容易被记住，也更难被稀释。"""
-        self.assertRegex(seg(), r"\*\*照着源文件扫，六成是排版注释\*\*")
-
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-24", seg())
-
-    def test_it_says_what_a_bad_check_costs(self):
-        """「误报多一点」听起来能忍 —— 要写清它的真实下场。"""
-        self.assertRegex(seg(), r"一直喊狼来了，然后被人整条关掉")
-
-
-class ItLeavesTheTwoPreconditionsForDoingItRight(unittest.TestCase):
-    def test_it_names_the_right_input(self):
-        s = seg()
-        self.assertRegex(s, r"输入得是 \*\*渲染出来的文本\*\*|\*\*渲染出来的文本\*\*")
-        self.assertIn("verify_pdf", s)
-
-    def test_it_remembers_the_encoding_flag(self):
-        """那个参数漏了，中文简历抽出来就是「没有汉字」——同一天栽过。"""
-        self.assertIn("-enc UTF-8", seg())
-
-    def test_it_says_to_dedupe_by_sentence(self):
-        self.assertRegex(seg(), r"按「不同的句子」去重、不按文件数")
+    def test_rendered_pdf_sentences_are_checked_once_across_files(self):
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)), \
+                patch.object(ap, "_USER", ["u"]):
+            user = pathlib.Path(tmp) / "users/u"
+            pdfs = [user / "resume/main.pdf", user / "documents/applications/甲/resume.pdf"]
+            pdfs[0].parent.mkdir(parents=True)
+            pdfs[0].with_suffix(".typ").write_text("// 我做过赋能抓手", encoding="utf8")
+            check = ap.check_resume_body_keeps_the_style_rules
+            self.assertIn(check, [fn for _, fn in ap.CHECKS])
+            self.assertEqual(check({}, {}), [])
+            for pdf in pdfs:
+                pdf.parent.mkdir(parents=True, exist_ok=True)
+                pdf.touch()
+            with patch.object(verify_pdf, "run_tool", return_value="我负责过库存系统。") as run:
+                self.assertEqual(check({}, {}), [])
+                self.assertCountEqual([call.args[0] for call in run.call_args_list],
+                                      [["pdftotext", "-layout", "-enc", "UTF-8", str(f), "-"] for f in pdfs])
+            with patch.object(verify_pdf, "run_tool", return_value="我负责过赋能抓手。"):
+                (severity, _, msg), = check({}, {})
+                self.assertEqual(severity, "warn")
+                self.assertRegex(msg, r"2\s*份.*?1\s*句")
+                self.assertIn("03-writing-style.md", msg)
+            with patch.object(verify_pdf, "run_tool",
+                              side_effect=verify_pdf.VerificationError("未安装", missing_tool="pdftotext")):
+                (severity, title, msg), = check({}, {})
+                self.assertEqual(severity, "warn")
+                self.assertRegex(title + msg, r"没查|未查|跳过|未安装")
 
 
 class TheTablesThemselvesAreIntact(unittest.TestCase):
@@ -144,10 +113,17 @@ class TheTablesThemselvesAreIntact(unittest.TestCase):
         self.assertIn("先谈钱", cats)
 
     def test_the_report_still_names_the_right_source_doc(self):
-        # 锚在 `where` 的**赋值**上，不锚它第一个字面量 —— 2026-08-24 接进
-        # 第三个出处时那串括号改了写法，这条当场 ValueError（不是 fail）。
-        i = AUDIT.index('where = "，以及 ".join(')
-        self.assertIn("03-writing-style.md 的「AI 味清单」", AUDIT[i:i + 400])
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)), \
+                patch.object(_cli, "pick_user", return_value="u"), patch.object(ap, "dir_urls", return_value={}), \
+                patch.object(ap, "sendable_state", return_value=lambda url: "已经投出去了"):
+            file = pathlib.Path(tmp) / "users/u/documents/applications/甲/outreach.md"
+            file.parent.mkdir(parents=True)
+            for body, style in (("我做过赋能抓手。", True), ("薪资期望是四万。", False)):
+                file.write_text("## 打招呼开场白\n您好，" + body, encoding="utf8")
+                (level, _, msg), = ap.check_greeting_keeps_the_five_rules({}, {})
+                self.assertEqual(level, "warn")
+                self.assertEqual("03-writing-style.md" in msg, style)
+                self.assertIn("06-outreach-templates.md", msg)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

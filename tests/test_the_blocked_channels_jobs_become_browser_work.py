@@ -1,28 +1,7 @@
-# -*- coding: utf-8 -*-
-"""撞停时印的那句话，指向一份按设计排掉了刚被封那一家的名单。
-
-`fetch_details` 只抓猎聘 CLI 那条；`--browser-list` 给的是**其余渠道**那批要人
-拿浏览器开的岗，所以它排掉 `CLI_PORTAL` —— 平时对。
-
-**撞限流之后不对**：那一刻猎聘那批恰好变成了只有浏览器够得着的活。而工具撞停时
-自己印的正是这份名单：
-
-    这段时间猎聘的浏览器那条一直是通的（自动放慢，不是停）：
-      名单跑 python tools/fetch_details.py --browser-list
-
-实测 2026-08-27 一次 `/job-auto`：CLI 抓到 24 份撞 RATE_LIMITED 停手，此时缺 JD 的
-**407 个**猎聘岗一个都不在名单里 —— 照提示走等于对着空名单干活，而
-`liepin-browser` 那条闸门当时是通的（放慢 ×3，不是停）。
-
-同一课这个仓库记过一次：限流时印「还剩约 8 小时 13 分」，用户照它等了三天，
-而同一时间浏览器那条一直通着没人走。**「这条路堵了」和「这批货没人能碰」是两回事。**
-
-## 判据要点名通道
-
-`block_state(..., lane="cli")`，不能省 `lane`：省了就是「有没有任何一条通道被封」，
-于是**浏览器自己被封**时会把猎聘那批塞进浏览器名单 —— 正好反了。
-那个口径差别 `block_state` 的 docstring 里已经写过（面板要不点名的，`check()` 必须点名）。
-"""
+"""Only a CLI hold transfers CLI jobs to the browser queue."""
+import io
+from contextlib import redirect_stdout
+from unittest import mock
 import datetime as dt
 import pathlib
 import sys
@@ -83,21 +62,30 @@ class ItAsksTheGateRatherThanGuessing(unittest.TestCase):
         for w in ("blocked_until", "isoformat", "timedelta"):
             self.assertNotIn(w, self.SEG, f"又在这里自己解析冷却（{w}）")
 
-    def test_the_measured_cost_is_recorded(self):
-        doc = fd.browser_todo.__doc__ or ""
-        self.assertIn("407", doc, "实测数没留下")
-        self.assertIn("2026-08-27", doc, "实测数没带日期")
+    def test_real_gate_redirects_the_whole_batch(self):
+        count = fd.DEFAULT_LIMIT * 2 + 1
+        rows = [dict(url=f"u{i}", title=str(i), portal=fd.CLI_PORTAL) for i in range(count)]
+        budget = {}
+        with (mock.patch.object(fd, "_missing_alive", return_value={fd.CLI_PORTAL: rows}),
+              mock.patch.object(pb, "load", return_value=budget)):
+            self.assertFalse(fd.browser_todo("u"))
+            pb.block(budget, fd.CLI_PORTAL, "RATE_LIMITED", dt.datetime.now())
+            self.assertCountEqual([r["url"] for r in fd.browser_todo("u")],
+                                  [r["url"] for r in rows])
 
 
 class TheMessageThatPointsHereStillPointsHere(unittest.TestCase):
-    """撞停那句话改了指向，这条守卫的由头就变了 —— 一起改，别只改一头。"""
-
-    SRC = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-
     def test_the_stop_message_still_sends_people_to_this_list(self):
-        i = self.SRC.index("撞风控就停，硬闯会把账号搭进去")
-        self.assertIn("--browser-list", self.SRC[i:i + 1200],
-                      "撞停提示不再指向这份名单了 —— browser_todo 那段特判要重新论证")
+        result = dict(ok=0, failed=[], stopped="RATE_LIMITED")
+        output = io.StringIO()
+        with (mock.patch.object(fd._cli, "pick_user", return_value="u"),
+              mock.patch.object(fd, "missing_urls", return_value=[dict(url="u")]),
+              mock.patch.object(fd, "missing_by_portal", return_value={}),
+              mock.patch.object(fd, "run", return_value=result) as run, redirect_stdout(output)):
+            self.assertEqual(fd.main(["--missing", "--apply"]), 0)
+            run.assert_called_once()
+        self.assertIn("python tools/fetch_details.py --browser-list", output.getvalue())
+        self.assertIn("python tools/liepin_health.py", output.getvalue())
 
 
 if __name__ == "__main__":

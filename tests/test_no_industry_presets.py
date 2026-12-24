@@ -1,36 +1,4 @@
-"""这个工具不预设用户是哪个行业。
-
-## 规则
-
-用户是什么行业、什么处境，**由 AI 读了他的资料再判断**——`/job-setup` 有 路线 A（文档夹）
-和 路线 B（简历导入）正是干这个的。框架**不提供也不需要职业分类**：给出一份清单，
-就等于替所有用户做了归类，而清单之外的人会当场认定这工具不是给他用的。
-
-## 这条被违反过六次，形状一模一样
-
-| 在哪 | 错的形状 |
-|---|---|
-| `resume_insight` 的词表 | 把**一个行业的词汇**（Prompt/Agent/RAG/Dify）当成所有人的 |
-| 判词天花板 70/50/30 | 把**一个人的分数分布**当成规则该长的样子 |
-| `/job-upskill` 的分档 | 同上 |
-| 「技术栈匹配」这个维度名 | 把**一个行业的说法**当成通用术语 |
-| `/job-upskill` 的**格式范例** | 主题清单、优先级表、学习条目、搜索查询、顺序表——16 处 Kubernetes / AWS / MLOps，整份是一位 DevOps 工程师的计划 |
-| `/job-expand` 的课程清单 | `(Coursera, edX, Udemy, DataCamp, fast.ai)` 六个全是技术方向的 MOOC |
-
-再加两处：`/job-setup` 问卷里写死「比如数据分析、后端开发、产品经理」；简历模板把
-「项目经历」当成人人都有的章节、把执业证书压在最后一行。
-
-> 后两条尤其说明「改一处不算改完」：`/job-upskill` 的**分档**上面第三行就记着改过了，
-> 例子却原封不动；`/job-expand` 的发现层（1e）和产出层（Step 3）都中性化过，
-> 中间那份课程清单和最后的写入层（Step 5）没跟上。**同一个文件里也会漏。**
-
-都是同一件事：**把「手上这个样本长什么样」误当成「规则该是什么样」**。
-
-## 这里钉什么
-
-工作流由 AI 按文档执行，没有可执行实现，所以钉的是规则本身还在、且反例没被写回去。
-"""
-
+"""问卷从个人材料推导职业背景，未知时先问开放问题。"""
 import re
 import unittest
 from pathlib import Path
@@ -84,14 +52,26 @@ def example_lists(text: str) -> list[str]:
     return out
 
 
+def asks_from_evidence(text):
+    """Check the connected A/B/C instruction, not unrelated mentions elsewhere."""
+    for paragraph in text.replace("*", "").split("\n\n"):
+        if (re.search(r"(?:不|禁止|避免|不得)(?:要)?(?:预设|假定|限定)[^。]*行业", paragraph)
+                and re.search(r"(?:举例|例子|示例)[^。]*(?:背景|资料|回答)|(?:背景|资料|回答)[^。]*举例", paragraph)
+                and re.search(r"A\s*[、/和与]\s*B[^。]*(?:文档|材料|资料|简历)[^。]*(?:确认|纠正|核实)", paragraph)
+                and re.search(r"C[^。]*开放[^。]*(?:不举例|不给示例|不提供例子|不列举)", paragraph)):
+            return True
+    return False
+
+
 class SetupDoesNotPresetAnIndustry(unittest.TestCase):
     def test_the_example_rule_is_stated(self):
-        t = SETUP.read_text(encoding="utf-8")
-        self.assertIn("不预设用户是哪个行业", t,
-                      "setup 里要写明这个工具不预设行业")
-        self.assertRegex(
-            t, r"从他自己的资料推|从这位用户已知的背景推导",
-            "举例必须从用户自己的背景推，规则要写出来")
+        t = _section(SETUP.read_text(encoding="utf-8"), "Section 10")
+        self.assertTrue(asks_from_evidence(t))
+        rule = "禁止假定行业。A/B 读资料后举例，请用户确认。C 先问开放问题，不举例。"
+        self.assertTrue(asks_from_evidence(rule))
+        for unsafe in ("禁止", "确认", "不举例", "资料"):
+            with self.subTest(unsafe=unsafe):
+                self.assertFalse(asks_from_evidence(rule.replace(unsafe, "")))
 
     def test_no_hardcoded_role_lists_in_examples(self):
         """问卷里不许出现写死的职业清单——清单之外的人会以为工具不是给他用的。"""
@@ -362,29 +342,21 @@ class FrameworkDoesNotEnumerateProfessions(unittest.TestCase):
 
     def test_the_generic_split_is_stated_without_examples(self):
         t = EVAL.read_text(encoding="utf-8")
-        self.assertIn("不要预设任何行业", t)
+        self.assertRegex(t, r"(?:不(?:要|得)?|禁止|避免)(?:预设|限定|假定)[^。]*行业")
 
 
 class TemplatesAdaptToTheUsersField(unittest.TestCase):
     def test_cv_section_order_is_per_industry_not_universal(self):
-        t = CV.read_text(encoding="utf-8")
-        self.assertIn("章节顺序按行业定", t,
-                      "简历章节顺序要按用户行业定一次，不能当成普适顺序")
-        self.assertIn("不是每个行业都有", t,
-                      "「项目经历」不是人人都有的章节，要写明")
-        self.assertRegex(t, r"执业资格|证书.*往前提",
-                         "执业资格类行业的证书要往前提，压在最后等于藏起来")
-
-    def test_cv_still_forbids_per_job_reordering(self):
-        """放宽的是「基线顺序按行业定」，**不是**「每个岗都能重排」——后者会让
-        同一个人的简历结构在不同岗位下不一致，而 HR 常同时看在线简历与 PDF。"""
-        t = CV.read_text(encoding="utf-8")
-        self.assertIn("不许为每个岗重排", t)
+        sections = re.split(r"(?m)^### ", CV.read_text(encoding="utf-8").replace("*", ""))
+        section, = [s for s in sections if all(key in s for key in ("项目经历", "执业资格", "行业"))]
+        self.assertRegex(section, r"章节顺序[^。]*行业|按行业[^。]*章节顺序")
+        self.assertRegex(section, r"项目经历[^。]*(?:不是每个|可选|并非|按需|不一定)")
+        self.assertRegex(section, r"执业资格[^。]*(?:前置|往前提|提前|前移)")
+        self.assertRegex(section, r"(?:不许|不得|禁止|不能)[^。]*岗[^。]*重排")
 
     def test_outreach_tag_comes_from_the_user_not_a_template(self):
         t = OUTREACH.read_text(encoding="utf-8")
-        self.assertRegex(t, r"从这位用户\s*自己的资料里挑|不要套模板",
-                         "邮件标签要从用户自己的资料里挑，不能给固定示例")
+        self.assertRegex(t, r"(?:本人|自己|候选人|用户)[^。]*资料[^。]*标签[^。]*(?:不|禁止)[^。]*模板")
 
 
 if __name__ == "__main__":

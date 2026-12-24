@@ -1,26 +1,7 @@
-# -*- coding: utf-8 -*-
-"""「某知名公司」不是公司名，是占位符——凡拿公司名当键的地方都得先过这道判据。
-
-猎聘给猎头岗打脱敏串。全库实测 2026-08-25：2262 个岗里 **1231 个脱敏（54%）**，
-其中 97.4% 是猎头岗（`/a/` 链接）；光「某知名公司」这一个串就出现 **138 次**——
-（这几个数原来写的是 1355 / 51% / 98.5%，标着同一天却在当天就对不上 ——
-`TheDocstringFiguresAreRecomputed` 现在现算着它们，所以每次归档、每批新抓
-都会把它们顶红一次，那是它该有的样子。）
-那是 138 家不同的用人方。判据本身早就有（`is_anonymous_employer`，含「某」
-「保密」「未公开」），可它此前**只有一个消费方**在用（「找人内推」那一处）。
-
-两处漏掉它，各是一种错法：
-
-| 哪里 | 拿脱敏串当身份的后果 |
-|---|---|
-| `build_dashboard.match_tracker` 的模糊回退 | 一条手工记的、没有链接的投递记录，把库里 6 个岗一起认成已投（实测活动用户），它们随即从可投名单消失 |
-| `followups.cluster_key`（本次新增的按公司聚拢） | 猎头那 38 条公司名全是脱敏串，不设防会误并 5 组 12 条，然后建议他「把这 4 个岗合成一条催」——而那是 4 家不同的公司 |
-
-第一处是**一把钥匙开了六把锁**，和 `match_tracker` 文档里那段「同一个岗有多把
-钥匙」正好互为反面：那边是漏认（多看见一个已投的岗，代价小），这边是错认
-（六个没投的岗永远消失，代价大）。判据正本因此搬进 `_cli`——
-`build_dashboard` 不能反过来 import `export_web_data`（循环）。
-"""
+"""A masked name cannot identify an employer for matching or group follow-ups."""
+import io
+from contextlib import redirect_stdout
+from unittest.mock import patch
 import sys
 import re
 import unittest
@@ -78,12 +59,12 @@ class MatchTrackerDoesNotMatchOnAMask(unittest.TestCase):
         self.assertIsNotNone(
             B.match_tracker({"company": "某知名公司", "title": "AI产品经理"}, url, [row]))
 
-    def test_the_reason_is_written_next_to_the_code(self):
-        """这一条读起来像「少了个判断」，注释必须说清为什么宁可漏认。"""
-        src = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-        seg = src[src.index("def match_tracker("):][:3000]
-        self.assertIn("is_anonymous_employer", seg)
-        self.assertRegex(seg, r"宁可漏认|不可错认", "没写清这条取舍朝哪边偏")
+    def test_identical_names_do_not_claim_other_jobs(self):
+        for company in ("保密", "某知名公司", "未公开企业"):
+            row = dict(self.ROW, company=company)
+            job = dict(company=company, title=row["role"])
+            for i in range(5):
+                self.assertIsNone(B.match_tracker(job, f"https://example.org/{i}", [row]))
 
 
 class FollowUpsClusterByCompanyButNotByMask(unittest.TestCase):
@@ -102,30 +83,24 @@ class TheClusterNoteSaysWhatToDo(unittest.TestCase):
 
     SRC = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
 
-    def test_rows_of_one_company_sit_together(self):
-        seg = self.SRC[self.SRC.index("组内按分数倒序"):][:2000]
-        self.assertIn("cluster_key", seg, "排序没用聚拢键")
-        self.assertIn("best[", seg, "位置不是由这家最高的那一笔决定")
-
-    def test_the_score_order_still_wins(self):
-        """聚拢**不许**改变优先级：分高的公司仍排在前面。"""
-        seg = self.SRC[self.SRC.index("组内按分数倒序"):][:2000]
-        self.assertRegex(seg, r"-best\[", "聚拢键成了第一排序位，分数被挤掉了")
-
-    def test_the_note_appears_once_per_company(self):
-        seg = self.SRC[self.SRC.index("组内按分数倒序"):][:2600]
-        self.assertIn("seen_key", seg, "同一家会重复提示 N 次")
-
-    def test_the_note_is_scoped_to_the_group(self):
-        """猎头挂的和企业直招是两个联系人。跨组合并会让他去跟猎头
-        问一个他其实是直投的岗。"""
-        seg = self.SRC[self.SRC.index("组内按分数倒序"):][:2600]
-        self.assertIn("这一组里", seg, "提示没说清数的是这一组内的")
-
-    def test_it_says_the_action_not_just_the_count(self):
-        """只报「你投了 5 个」是个观察。要说出该怎么做。"""
-        seg = self.SRC[self.SRC.index("组内按分数倒序"):][:2600]
-        self.assertRegex(seg, r"催一条", "没说该合并成一条")
+    def test_scores_cluster_named_jobs_and_leave_masks_and_other_groups_separate(self):
+        rows = [dict(company=c, role=f"角色{n}", score=n, channel="", due=True,
+                     agency=agency, n_followups=0, quiet_days=10, why_not="")
+                for c, n, agency in (("甲公司", 60, False), ("乙公司", 95, False),
+                                      ("甲公司", 98, False), ("保密", 93, False),
+                                      ("保密", 50, False), ("甲公司", 30, True))]
+        output = io.StringIO()
+        with (patch.object(F._cli, "pick_user", return_value="u"),
+              patch.object(F, "load_rows", return_value=rows),
+              patch.object(F, "agency_map", return_value={}),
+              patch.object(F, "score_map", return_value={}),
+              patch.object(F, "assess", side_effect=lambda row, *args: row),
+              redirect_stdout(output)):
+            self.assertEqual(F.main([]), 0)
+        text = output.getvalue()
+        self.assertEqual(re.findall(r"角色(\d+)", text), ["30", "98", "60", "95", "93", "50"])
+        self.assertEqual(len(re.findall(r"(?:催|发)一条", text)), 1)
+        self.assertRegex(text, r"角色98[^\n]*\n[^\n]*组[^。\n]*2 个岗[^。\n]*(?:催|发)一条")
 
     def test_no_sentinel_character_in_the_key(self):
         """公司名是自由文本，任何可打印前缀都可能真撞上；
@@ -140,24 +115,17 @@ class TheClusterNoteSaysWhatToDo(unittest.TestCase):
         self.assertNotRegex(seg, r'c \+ ["\']|f"\{c\}', "公司名被拼进了字符串键")
 
 
-class TheHistoricalSampleIsConsistent(unittest.TestCase):
-    """这组日期和计数描述历史样本，测试不读取活动用户的职位库。"""
-
-    def test_the_documented_percentage_matches_its_sample(self):
-        doc = _cli.is_anonymous_employer.__doc__ or ""
-        sample = re.search(r"(\d+) 个岗里 (\d+) 个\s*脱敏（(\d+)%）", doc)
-        self.assertIsNotNone(sample)
-        total, masked, share = map(int, sample.groups())
-        self.assertEqual(round(masked / total * 100), share)
+class MaskRecognition(unittest.TestCase):
+    def test_consumers_agree_when_the_sample_changes(self):
+        for names in (["某公司", "保密", "鲸涛科技"], ["甲公司", "乙公司", "未公开"]):
+            masked = [name for name in names if _cli.is_anonymous_employer(name)]
+            self.assertEqual(masked, [name for name in names if not F.cluster_key(name)])
 
     def test_adding_a_named_company_keeps_the_mask_count(self):
         names = ["某知名公司", "保密", "未公开", "测试公司"]
         self.assertEqual(sum(_cli.is_anonymous_employer(name) for name in names), 3)
         names.append("另一家测试公司")
         self.assertEqual(sum(_cli.is_anonymous_employer(name) for name in names), 3)
-
-    def test_the_early_sample_is_marked_as_one(self):
-        self.assertIn("最早那次抽样", _cli.is_anonymous_employer.__doc__ or "")
 
 if __name__ == "__main__":
     unittest.main()

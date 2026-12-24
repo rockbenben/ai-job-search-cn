@@ -30,6 +30,7 @@
 
 两条一起指向同一件事：**一个数字要能支撑一句因果话，得先问它是从什么材料上算的。**
 """
+from datetime import date, timedelta
 import re
 import sys
 import tempfile
@@ -76,7 +77,8 @@ def _run(fn, root):
         AP.ROOT, AP._cli.pick_user = old_root, old_pick
 
 
-SRC = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
+def _rule_day(offset):
+    return (date.fromisoformat(AP._ASK_RULE_SINCE) + timedelta(days=offset)).isoformat()
 
 
 class TheWatermarkSentenceHasOneHome(unittest.TestCase):
@@ -91,17 +93,29 @@ class TheWatermarkSentenceHasOneHome(unittest.TestCase):
     那天几个」。所以不是把它并进 `batch_note`，是给它自己一个家。
     """
 
-    def test_nobody_hand_writes_it_again(self):
-        n = SRC.count("最近一批是 {")
-        self.assertEqual(
-            n, 1,
-            f"这句话在源码里出现了 {n} 次 —— 只许 `watermark_note` 自己那一处")
+    def test_pay_and_missing_jd_reports_propagate_the_watermark(self):
+        from unittest.mock import patch
+        import jd_store
+        days = ["2031-02-01", "2031-02-02", "2031-02-02"]
+        seen = {str(i): dict(rank_date=day, url=f"https://x/{i}", salary="30-40k",
+                             rank_breakdown={"薪资与职级": 1, "来源": "读过 JD"})
+                for i, day in enumerate(days)}
+        with (patch.object(AP._cli, "pick_user", return_value="demo"),
+              patch.object(jd_store, "load", return_value=None),
+              patch.object(AP, "_annual_floor", return_value=20),
+              patch.object(AP, "_annual_expect", return_value=(30, 40)),
+              patch.object(AP, "watermark_note", return_value="批次标记") as note):
+            for check in (AP.check_pay_dim_matches_its_own_number, AP.check_jd_read_but_not_stored):
+                note.reset_mock()
+                report, = check(seen, {})
+                note.assert_called_once_with(days)
+                self.assertEqual(report[2].count("批次标记"), 1)
 
     def test_it_reports_the_latest_day_and_its_count(self):
         got = AP.watermark_note(["2026-08-20", "2026-08-26",
                                  "2026-08-26", "2026-08-19"])
-        self.assertIn("最近一批是 2026-08-26（2 个）", got)
-        self.assertIn("盯的是这个数会不会再涨", got)
+        self.assertRegex(got, r"2026-08-26\D+2\s*个")
+        self.assertRegex(got, r"再涨|增长|再增加|上升")
 
     def test_no_dates_means_no_sentence(self):
         """一个日期都没有就闭嘴 —— 「没查」和「查过没有」是两件事。"""
@@ -131,18 +145,12 @@ class TheWatermarkSentenceHasOneHome(unittest.TestCase):
                 "rank_breakdown": {"技能与经验": 50, "薪资与职级": 50,
                                    "强度与公司性质": 50, "发展与风险": 50},
             }
-        rows = AP.check_score_reconciles(seen, {})
-        self.assertEqual(len(rows), 1, "构造数据没触发这条检查")
-        self.assertIn("最近一批是 2026-08-30（3 个）", rows[0][2],
-                      "调用点绕过了助手 —— 那句话没印出去")
-
-    #: 这里原来还有一条 `test_the_three_callers_go_through_it`：
-    #: 在三个调用点的源码片段里查 `watermark_note(`。
-    #: **本仓库自己那条棘轮把它拦下了**（`test_a_guard_pins_behaviour_not_a_line`：
-    #: 钉在某一行代码上的断言不许再涨）—— 拦得对，它钉的是「那一行长什么样」。
-    #:
-    #: 上面那条 `test_nobody_hand_writes_it_again` 覆盖了真正要防的事：
-    #: 谁再手写一份，这句话在源码里就出现两次，当场红。
+        from unittest.mock import patch
+        with patch.object(AP, "watermark_note", wraps=AP.watermark_note) as note:
+            rows = AP.check_score_reconciles(seen, {})
+            note.assert_called_once_with(["2026-08-30"] * 3)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][2].count(AP.watermark_note(["2026-08-30"] * 3)), 1)
 
 
 class TheRuleDateIsPinnedToItsSource(unittest.TestCase):
@@ -179,7 +187,7 @@ class TheEvalDateComesFromTheFileNotTheFilesystem(unittest.TestCase):
 
 class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
     def test_it_says_so_when_everything_predates_the_rule(self):
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
+        before = _rule_day(-1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(20)])
@@ -191,7 +199,7 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
 
     def test_it_does_not_blame_the_rule_on_pre_rule_data(self):
         """这才是真正要防的那句话。"""
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
+        before = _rule_day(-1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(40)])
@@ -200,7 +208,7 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
         self.assertNotIn("不是存量遗留", msg)
 
     def test_it_tells_the_reader_what_to_do_instead(self):
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
+        before = _rule_day(-1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(20)])
@@ -210,8 +218,8 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
     def test_the_denominator_is_the_post_rule_batch(self):
         """有了生效后的样本才谈执行率 —— 而且分母只能是那一批，
         否则存量会把当下的问题稀释掉。"""
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
-        after = AP._ASK_RULE_SINCE.replace("-22", "-25")
+        before = _rule_day(-1)
+        after = _rule_day(1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(50)]
@@ -224,8 +232,8 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
 
     def test_it_says_when_the_post_rule_batch_is_clean(self):
         """全写了也要说 —— 否则读者以为那 61 份存量是当下的问题。"""
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
-        after = AP._ASK_RULE_SINCE.replace("-22", "-25")
+        before = _rule_day(-1)
+        after = _rule_day(1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(30)]
@@ -238,8 +246,8 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
         一份就说 —— 于是「缺的都是存量」结构上只可能往好的方向出现：
         同样是 6 份，全写了就下定论，有没写的反而什么都不说。
         """
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
-        after = AP._ASK_RULE_SINCE.replace("-22", "-25")
+        before = _rule_day(-1)
+        after = _rule_day(1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(30)]
@@ -250,8 +258,8 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
 
     def test_a_thin_post_rule_sample_does_not_get_a_verdict(self):
         """生效后只有三五份，报个规模可以，**不许下「更差」这种断语**。"""
-        before = AP._ASK_RULE_SINCE.replace("-22", "-17")
-        after = AP._ASK_RULE_SINCE.replace("-22", "-25")
+        before = _rule_day(-1)
+        after = _rule_day(1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(before, "可以考虑") for _ in range(30)]
@@ -262,7 +270,7 @@ class TheAskBeforeCheckRefusesToJudgeARuleItCannotSee(unittest.TestCase):
 
     def test_the_tier_filter_survives(self):
         """只查「可以考虑」—— 别的档没有这个要求，一并查就是假阳性。"""
-        after = AP._ASK_RULE_SINCE.replace("-22", "-25")
+        after = _rule_day(1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             _mk(root, [_eval(after, "值得投") for _ in range(20)])
@@ -413,8 +421,8 @@ class TheBackfillTableAndTheAuditAgree(unittest.TestCase):
         """正本是那张表 —— 表里属于 `evaluation.md` 的行就是这几节。"""
         apply_md = (ROOT / "workflows" / "job-apply.md").read_text(
             encoding="utf-8")
-        i = apply_md.index("| 这一节 | 什么岗该有 | 补法 |")
-        table = apply_md[i:apply_md.index("\n\n", i)]
+        table, = [t for t in re.findall(r"(?m)(?:^\|.*\|[ \t]*\n)+", apply_md)
+                  if "evaluation.md" in t and "投前必问" in t and "内推请托" in t]
         # 表里第一列写的就是「名（住在哪）」——`建议（`evaluation.md` 里）`。
         named = {c.split("（")[0].strip()
                  for ln in table.splitlines() if ln.strip().startswith("|")

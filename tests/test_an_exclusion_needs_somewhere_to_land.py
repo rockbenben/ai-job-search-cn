@@ -89,49 +89,42 @@ class TheLanguageLinePointsAtIt(unittest.TestCase):
         return flat(TPL[i:i + 900])
 
     def test_it_says_this_line_is_facts_only(self):
-        self.assertRegex(self._seg(), r"这一行只写\*\*事实\*\*")
+        self.assertRegex(self._seg(), r"(?:只|仅)[^。]*事实")
 
     def test_it_routes_the_conclusion_to_the_right_section(self):
-        seg = self._seg()
-        self.assertIn("「## 明确排除」", seg)
-        self.assertRegex(seg, r"硬门读的是那一节，不是这一行")
+        self.assertRegex(self._seg(), r"(?:结论|不投)[^。]*## 明确排除")
 
-    def test_it_records_what_happens_without_the_pointer(self):
-        """不写代价，下一个人会把这段注释当啰嗦删掉。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"事实写在这儿，后果无处可写，那道门就永远不响")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"29 条（26%）")
+    def test_a_language_fact_becomes_a_filter_only_after_an_explicit_decision(self):
+        import sys
+        import tempfile
+        sys.path.insert(0, str(ROOT / "tools"))
+        import _cli
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            path = root / "users/demo/profile/candidate.md"
+            path.parent.mkdir(parents=True)
+            base = "## 身份\n- 语言：英语只能读写\n## 求职偏好\n- 英文面试看情况\n"
+            path.write_text(base, encoding="utf-8")
+            self.assertEqual(_cli.exclusion_entries("demo", root), [])
+            rule = "不投要求英文面试的岗位"
+            path.write_text(base + "## 明确排除\n- " + rule, encoding="utf-8")
+            self.assertEqual(_cli.exclusion_entries("demo", root), [rule])
 
 
 class TheQuestionnaireAsksTheFollowUp(unittest.TestCase):
     def _seg(self) -> str:
-        i = SETUP.index("- 会哪些语言（各到什么水平）")
-        return flat(SETUP[i:i + 900])
+        block, = [p for p in SETUP.split("\n\n") if "语言" in p and "## 明确排除" in p and "## 求职偏好" in p]
+        return flat(block).replace("*", "")
 
     def test_it_asks_whether_to_exclude(self):
-        self.assertRegex(self._seg(), r"这类岗要不要直接不投")
-
-    def test_it_names_the_trigger(self):
-        """不给触发条件，执行者要么每次都问、要么一次都不问。"""
-        self.assertRegex(self._seg(), r"「不行 / 只能读写 / 不会说」")
+        self.assertRegex(self._seg(), r"语言.*(?:追问|询问|确认).*(?:不投|排除)")
+        self.assertRegex(self._seg(), r"不行.*读写.*不会说")
 
     def test_both_answers_have_a_destination(self):
         seg = self._seg()
-        self.assertRegex(seg, r"答「不投」→ 按 Section 7 的写法落进 `## 明确排除`")
-        self.assertRegex(seg, r"答「看情况」→ 不写排除，记进 `## 求职偏好`")
-
-    def test_it_says_how_to_word_it(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"写成\*\*什么样的岗不投\*\*")
-        self.assertRegex(seg, r"不要写成「英语口语不行」")
-
-    def test_it_states_the_cost_of_skipping_it(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"要求英语面试的岗照样满分排进「值得投」")
+        self.assertRegex(seg, r"不投[^。]*## 明确排除[^。]*岗[^。]*不投")
+        self.assertRegex(seg, r"看情况[^。]*不写排除[^。]*## 求职偏好")
+        self.assertRegex(seg, r"不要写成[^。]*英语口语")
 
 
 class TheGateReadsWiderThanOneSection(unittest.TestCase):

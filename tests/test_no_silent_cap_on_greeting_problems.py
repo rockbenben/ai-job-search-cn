@@ -110,26 +110,24 @@ class TheCapItselfIsNamedAndReasoned(unittest.TestCase):
         self.assertIn("_as_problems(", seg,
                       "开场白不再走那个共用的截断了")
 
-    def test_the_number_has_a_stated_basis(self):
-        src = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
-        i = src.index("GREETING_SHOW = ")
-        seg = " ".join(src[max(0, i - 400):i].split())
-        self.assertRegex(seg, r"37 份踩线的里 35 份只有 1-2 条",
-                         "这个数没说出处")
-        self.assertRegex(seg, r"列满不代表列全")
-
-    def test_the_measured_case_is_written_down(self):
-        src = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
-        i = src.index("def greeting_problems(")
-        # 取整个函数，不要固定字符窗口。原来是 `i + 2200` —— 那份 docstring 里
-        # 有一道逐次记录的台阶，每加一格就往后推一截；2026-08-27 加第六格时
-        # 把「沉默的截断」那句挤出了窗口，测试当场红，而它要验的东西一个字没变。
-        # 同一形状同一天在 `test_the_panel_reads_keys_that_are_written` 也踩过一次：
-        # **中文一占位，按字符数取的窗口就够不着后面。**
-        end = src.find("\ndef ", i + 10)
-        seg = " ".join(src[i:end if end > 0 else len(src)].split())
-        self.assertIn("期望 45-60k", seg, "没留下那个实测的四条例子")
-        self.assertRegex(seg, r"沉默的截断")
+    def test_limit_changes_display_but_never_changes_detection(self):
+        from unittest.mock import patch
+        text = _greeting("赋能", "抓手", "闭环", "颗粒度", "薪资期望", "期望 45-60k")
+        for detect, display in ((_cli.greeting_hits, _cli.greeting_problems),
+                                (_cli.style_hits, _cli.style_problems)):
+            hits = detect(text)
+            self.assertGreaterEqual(len(hits), 3)
+            for limit in (1, 2, len(hits), len(hits) + 1):
+                with self.subTest(display=display.__name__, limit=limit), \
+                        patch.object(_cli, "GREETING_SHOW", limit):
+                    rows = display(text)
+                    self.assertEqual(detect(text), hits)
+                    self.assertEqual(len(rows), min(limit, len(hits)) + int(len(hits) > limit))
+                    for row, (category, word) in zip(rows[:limit], hits):
+                        self.assertIn(category, row)
+                        self.assertIn(word, row)
+                    if len(hits) > limit:
+                        self.assertIn(f"{len(hits) - limit} 条", rows[-1])
 
 
 class TheJudgeItselfIsUnchanged(unittest.TestCase):
@@ -148,24 +146,23 @@ class TheJudgeItselfIsUnchanged(unittest.TestCase):
                            _cli.GREETING_SHOW)
 
     def test_the_audit_counts_files_not_listed_items(self):
-        """审计的总数按文件数走，所以它一直看不见这次的截断 ——
-        这句话解释了为什么这条守卫非有不可。"""
-        raw = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        # **判据要剥注释再查。** 那一段的注释里逐字写着「判据走
-        # `_cli.greeting_hits()`」—— 连注释一起扫，把真正那行换成 `[]`
-        # 这条照样绿（变异实测）。而「一份只记一次」是写在注释里的规矩，
-        # 要在原文里查。
-        code = strip_comments(raw)
-        i = code.index("def check_greeting_keeps_the_five_rules(")
-        self.assertIn("_cli.greeting_hits(", code[i:i + 2000], "审计改用别的判据了")
-        j = raw.index("def check_greeting_keeps_the_five_rules(")
-        # **窗口锚到函数末尾，不写定长。** `raw[j:j + 3000]` 那一版是随手写的，
-        # 而这个函数的说明后来长了一截（多了一张分档表），3000 字就切在
-        # 「一份只记一次」前面 —— 断言当场落空，而代码一个字没动。
-        # 同族前科在这个仓库里已经栽过四次（`src[i:i+3000]`、`_body()[i:]`、
-        # `PORTALS[i:i+2200]`、这一处）：**窗口有上界没下界，长一点就废。**
-        end = raw.index(NL + "def ", j)
-        self.assertIn("一份只记一次", raw[j:end])
+        import audit_pipeline as ap
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", Path(tmp)), \
+                patch.object(_cli, "pick_user", return_value="u"), patch.object(ap, "dir_urls", return_value={}), \
+                patch.object(ap, "sendable_state", return_value=lambda url: "已经投出去了"), \
+                patch.object(_cli, "GREETING_SHOW", 1), patch.object(_cli, "greeting_hits", wraps=_cli.greeting_hits) as hits:
+            apps = Path(tmp) / "users/u/documents/applications"
+            for i, body in enumerate(("薪资期望。随时到岗。", "随时到岗。", "我做过系统维护。")):
+                path = apps / str(i) / "outreach.md"
+                path.parent.mkdir(parents=True)
+                path.write_text("## 打招呼开场白\n" + body, encoding="utf8")
+            (_, _, report), = ap.check_greeting_keeps_the_five_rules({}, {})
+            self.assertEqual(hits.call_count, 3)
+            self.assertRegex(report, r"2\s*份开场白")
+            self.assertRegex(report, r"抢答到岗时间\s*2")
+            self.assertRegex(report, r"先谈钱\s*1")
 
 
 if __name__ == "__main__":

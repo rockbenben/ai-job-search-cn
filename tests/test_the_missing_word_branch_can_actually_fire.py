@@ -40,7 +40,6 @@ leader —— 双语职位名里的通用填充词。**噪音一进来这一栏�
 """
 import json
 import pathlib
-import re
 import sys
 import unittest
 
@@ -53,12 +52,6 @@ RREAD = (ROOT / "web" / "src" / "components"
          / "ResumeRead.tsx").read_text(encoding="utf-8")
 TYPES = (ROOT / "web" / "src" / "types.ts").read_text(encoding="utf-8")
 EXPORT = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*#:?\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 class TitleTermsNeedsNoSegmentation(unittest.TestCase):
@@ -81,10 +74,11 @@ class TitleTermsNeedsNoSegmentation(unittest.TestCase):
         self.assertNotIn("harness", got, "1/41 也过了门槛 —— 这一栏会被噪音淹掉")
 
     def test_the_floor_scales_with_the_corpus(self):
-        i = EXPORT.index("_TITLE_SHARE = ")
-        self.assertIn("floor = max(3, int(len(sweet) * _TITLE_SHARE))", EXPORT,
-                      "门槛写成了固定次数 —— 语料一大就全是通用词")
-        del i
+        for total in (20, 100, 200):
+            floor = max(3, int(total * 0.05))
+            for n in (floor - 1, floor):
+                rows = [dict(title="FDE 职位")] * n + [dict(title="工程师")] * (total - n)
+                self.assertEqual("fde" in dict(ex.title_terms(rows)), n >= floor)
 
     def test_a_tiny_corpus_reports_nothing(self):
         """三五个岗算不出「市场在用的叫法」，宁可不说。"""
@@ -111,90 +105,34 @@ class TheDeadBranchIsNowReachable(unittest.TestCase):
         self.assertIn("a.inResume === false && a.inProfile === false", RREAD)
         self.assertIn("别直接写进简历", RREAD)
 
-    def test_a_title_term_can_be_absent_from_the_profile(self):
-        """构造一遍：市场标题里有、而资料和简历里都没有的词，要走得到那一档。"""
-        rows = []
-        for term, n in ex.title_terms([{"title": "AI FDE 岗"}] * 20):
-            rows.append({"term": term, "n": n, "of": 20, "where": "标题",
-                         "inResume": "fde" in "我会 ai",
-                         "inProfile": "fde" in "我会 ai"})
-        hard = [r for r in rows if r["inResume"] is False
-                and r["inProfile"] is False]
-        self.assertTrue(hard, "标题词也进不了那一档，那个分支还是死的")
-        self.assertIn("fde", [r["term"] for r in hard])
-
-    def test_the_export_really_adds_the_second_source(self):
-        i = EXPORT.index("_have = {a[\"term\"].lower() for a in asks}")
-        seg = EXPORT[i:i + 700]
-        self.assertIn("for term, n in title_terms(sweet):", seg)
-        self.assertIn('"where": "标题"', seg)
-
-    def test_it_does_not_double_count_a_term_from_both_sources(self):
-        i = EXPORT.index("for term, n in title_terms(sweet):")
-        self.assertIn("if term in _have:", EXPORT[i:i + 200],
-                      "同一个词会在列表里出现两次")
-
-    def test_the_body_rows_are_tagged_too(self):
-        """只给新的那批打标，旧的那批 `where` 缺失，界面就得处处判 undefined。"""
-        self.assertIn('a["where"] = "正文"', EXPORT)
+    def test_resume_insight_preserves_the_missing_title_term_and_prefers_body_rows(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        seen = {str(i): dict(url=f"https://example.org/{i}", title="FDE python 工程师")
+                for i in range(25)}
+        with (TemporaryDirectory() as tmp,
+              patch.object(ex, "_read_pair", return_value=(90, 90)),
+              patch.object(ex, "profile_terms", return_value=["Python"]),
+              patch.object(ex, "profile_text", return_value="python"),
+              patch.object(ex, "resume_text", return_value="python")):
+            directory = pathlib.Path(tmp)
+            for row in list(seen.values())[:8]:
+                key = ex.stable_id(row["url"], row["title"])
+                (directory / (key + ".json")).write_text(json.dumps(dict(description="Python")))
+            rows = ex.resume_insight("u", seen, directory)["sweetSpot"]["asks"]
+        self.assertCountEqual([r["term"].lower() for r in rows], ["fde", "python"])
+        terms = {r["term"].lower(): r for r in rows}
+        for key, source, n, present in (("fde", "标题", 25, False), ("python", "正文", 8, True)):
+            row = terms[key]
+            self.assertEqual((row["where"], row["n"], row["of"]), (source, n, n))
+            self.assertEqual((row["inProfile"], row["inResume"]), (present, present))
 
 
 class TheTwoSourcesReadDifferently(unittest.TestCase):
-    def test_the_panel_says_which_is_which(self):
-        self.assertIn("function askNote(", RREAD)
-        self.assertIn("HR 搜人打的是这个词", RREAD)
-        self.assertIn("个行业对口的岗要", RREAD)
-
-    def test_the_reason_is_written_down(self):
-        i = RREAD.index("function askNote(")
-        seg = flat(RREAD[max(0, i - 700):i])
-        self.assertRegex(seg, r"\*\*两个词源说的不是同一件事\*\*")
-        self.assertRegex(seg, r"后者是「被搜到」那条路上的事")
-
-    def test_the_type_carries_it(self):
+    def test_each_note_describes_its_own_source_and_denominator(self):
         self.assertIn('where?: "正文" | "标题";', TYPES)
-
-    def test_the_type_says_why_two_sources_exist(self):
-        i = TYPES.index('where?: "正文" | "标题";')
-        seg = flat(TYPES[max(0, i - 700):i])
-        self.assertRegex(seg, r"`inProfile` 恒为真")
-
-
-class TheMeasurementIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EXPORT.index("def title_terms(")
-        return flat(EXPORT[i - 900:EXPORT.index("    if not sweet:", i)])
-
-    def test_it_says_what_the_old_docstring_got_wrong(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"那句话对\*\*中文散文\*\*成立，对\*\*职位名里的英文词不成立\*\*")
-
-    def test_it_names_the_dead_branch(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"`inProfile` \*\*恒为真\*\*")
-        self.assertRegex(seg, r"在结构上永远不会渲染")
-
-    def test_it_carries_the_three_rows(self):
-        seg = self._seg()
-        for row in (r"ai\s+68 个标题（64%）", r"agent\s+19 个标题（18%）",
-                    r"fde\s+10 个标题（ ?9%）"):
-            with self.subTest(row=row):
-                self.assertRegex(seg, row)
-
-    def test_the_threshold_shows_what_is_just_below_it(self):
-        """只写「5% 是量出来的」等于没写 —— 要给出门槛下面那几个长什么样。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"`engineer` 3、`harness` 3")
-        self.assertRegex(seg, r"通用填充词")
-
-    def test_it_admits_the_limit(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"只切英文")
-        self.assertRegex(seg, r"仍然归 `/job-upskill`")
-
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-24", self._seg())
-
+        note = RREAD.split("function askNote(", 1)[1].split("\n}", 1)[0]
+        self.assertRegex(note, r'(?s)a.where === "标题".*a.n.*a.of.*职位名.*搜.*:.*a.n.*a.of.*行业')
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     def _sweet(self):

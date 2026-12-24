@@ -48,12 +48,6 @@ APP = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
 CSS = (ROOT / "web" / "src" / "theme" / "cockpit.css").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?|//:?|\*)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 class TheHooksStayAboveTheEarlyReturn(unittest.TestCase):
     """**这一条最贵。** 违反它构建是绿的，页面是白的。"""
 
@@ -66,13 +60,9 @@ class TheHooksStayAboveTheEarlyReturn(unittest.TestCase):
         self.assertLess(APP.index("const [nsOpen, setNsOpen] = useState("),
                         APP.index("  if (snap === null) {"))
 
-    def test_the_incident_is_recorded(self):
-        i = APP.index("const [nsHead, nsWhy] = useMemo(")
-        seg = flat(APP[max(0, i - 900):i])
-        self.assertRegex(seg, r"必须留在下面那个提前 `return` 之前")
-        self.assertRegex(seg, r"页面整个空白")
-        self.assertRegex(seg, r"而构建是绿的")
-
+    def test_no_next_step_hook_can_be_skipped_during_loading(self):
+        after = APP.split("if (snap === null)", 1)[1]
+        self.assertNotRegex(after, r"\buse(?:Memo|State|Effect|Callback)\(")
 
 class TheNextStepIsOneLine(unittest.TestCase):
     def test_it_splits_at_the_first_sentence(self):
@@ -113,19 +103,13 @@ class TheNextStepIsOneLine(unittest.TestCase):
         i = APP.index('className="nextstep-more"')
         self.assertRegex(APP[i:i + 300], r'nsOpen \? "收起" : "为什么"')
 
-    def test_it_is_not_a_modal(self):
-        """它和「下一步」是同一件事 —— 弹窗会把它变成「另一页」。"""
-        i = APP.index("{/* ── 下一步：")
-        seg = flat(APP[i:i + 1200])
-        self.assertRegex(seg, r"不做成 Modal")
-
-    def test_the_reason_is_recorded(self):
-        i = APP.index("{/* ── 下一步：")
-        seg = flat(APP[i:i + 1200])
-        self.assertRegex(seg, r"206px、8 行")
-        self.assertRegex(seg, r"砍的是位置，不是内容")
-        self.assertIn("2026-08-24", seg)
-
+    def test_expansion_changes_only_the_inline_explanation(self):
+        panel = APP.split('<div className="nextstep">', 1)[1].split("</section>", 1)[0]
+        self.assertIn('aria-expanded={nsOpen}', panel)
+        self.assertIn("setNsOpen((v) => !v)", panel)
+        self.assertIn('className="nextstep-why"', panel)
+        self.assertNotIn("<Modal", panel.split("className=\"nextstep-why\"")[0])
+        self.assertLess(panel.index("<Cmd>{nextStep.command}</Cmd>"), panel.index("{nsWhy && nsOpen"))
     def test_the_toggle_is_not_dressed_as_an_action(self):
         """旁边那颗才是要他敲的东西 —— 两个长得一样会分掉注意力。"""
         i = CSS.index(".nextstep-more {")
@@ -143,20 +127,22 @@ class TheNextStepComesFirst(unittest.TestCase):
         n = APP.count('className="parked-note"')
         self.assertGreaterEqual(n, 3, f"提醒少了，现在只有 {n} 条")
 
-    def test_the_reorder_is_explained(self):
-        i = APP.index("{/* **「下一步」排在那几条提醒之前。**")
-        seg = flat(APP[i:i + 500])
-        self.assertRegex(seg, r"这一页存在的理由就是那一句")
-        self.assertRegex(seg, r"提醒一条没删")
+    def test_all_warning_rows_follow_the_next_step(self):
+        step = APP.index('className="nextstep"')
+        warnings = [m.start() for m in re.finditer('className="parked-note"', APP)]
+        self.assertGreaterEqual(len(warnings), 3)
+        for position in warnings:
+            self.assertLess(step, position)
 
 
 class TheRailKeepsItsCommands(unittest.TestCase):
     """散文可以收，命令不行 —— 那是 `test_pipeline_counts` 用实测换来的。"""
 
     def test_every_cell_still_renders_its_command(self):
-        i = APP.index('{s.cmd && (')
-        self.assertIn("<Cmd>{s.cmd}</Cmd>", APP[i:i + 300])
-
+        rail = APP.split('<nav className="rail"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn("pipeline.map(", rail)
+        self.assertIn("<Cmd>{s.cmd}</Cmd>", rail)
+        self.assertEqual(rail.count("s.does"), 1)
     def test_the_prose_moved_to_the_title(self):
         """收起来不等于删掉。"""
         self.assertIn("title={s.does || undefined}", APP)
@@ -164,37 +150,18 @@ class TheRailKeepsItsCommands(unittest.TestCase):
     def test_the_prose_is_no_longer_inline(self):
         self.assertNotIn('<span className="rail-does">', APP)
 
-    def test_the_lesson_it_must_not_break_is_quoted(self):
-        i = APP.index("{/* **每一格都留着「该敲什么」")
-        seg = flat(APP[i:i + 900])
-        self.assertRegex(seg, r"怎么让你继续抓取")
-        self.assertRegex(seg, r"从来没写在格子上")
-
-    def test_the_equal_height_trap_is_recorded(self):
-        """一格 96px 把五格都撑到 220 —— 下一个人会想再塞点东西进去。"""
-        i = APP.index("{/* **每一格都留着「该敲什么」")
-        seg = flat(APP[i:i + 900])
-        self.assertRegex(seg, r"五格是等高\s*栅格")
-        self.assertRegex(seg, r"每一格都撑到 220px")
-
-
 class TheDeskbarOnlyShoutsWhenItMatters(unittest.TestCase):
     def test_the_note_is_gated_on_the_alarm(self):
         self.assertIn('{d.note && (d.alarm || (d.chips ?? []).length > 0) && (',
                       APP)
 
-    def test_it_reuses_the_existing_alarm_judgement(self):
-        """`d.alarm || d.chips` 本来就在决定整颗按钮点不点亮 —— 别另判一次。"""
-        i = APP.index('{d.note && (d.alarm || (d.chips ?? []).length > 0) && (')
-        seg = flat(APP[max(0, i - 700):i])
-        self.assertRegex(seg, r"判据不新写")
-
-    def test_nothing_is_lost_in_the_modal(self):
-        i = APP.index('{d.note && (d.alarm || (d.chips ?? []).length > 0) && (')
-        seg = flat(APP[max(0, i - 700):i])
-        self.assertRegex(seg, r"点开\s*弹窗里一个字都没少")
-
-
+    def test_note_is_visible_on_the_button_and_opens_the_matching_desk(self):
+        button = APP.split("data-desk={d.key}", 1)[1].split("</button>", 1)[0]
+        self.assertIn("setDesk(d.key)", button)
+        self.assertIn("d.alarm", button)
+        self.assertIn('className="deskbtn-note">{d.note}', button)
+        self.assertIn("open={desk !== null}", APP)
+        self.assertIn("desks.find((d) => d.key === desk)", APP)
     def test_the_job_list_comes_before_the_tools_in_reading_order(self):
         self.assertLess(APP.index('id="positions"'), APP.index('className="deskbar"'))
 
@@ -227,13 +194,10 @@ class TheNewUserScreenIsNotAWallOfDeadLinks(unittest.TestCase):
         i = APP.index("{s.cmd && (shown > 0 || nudged) && (")
         self.assertIn("<Cmd>{s.cmd}</Cmd>", APP[i:i + 300])
 
-    def test_the_reason_is_recorded(self):
-        i = APP.index("{/* **还敲不动的格子不给命令。**")
-        seg = flat(APP[i:i + 1100])
-        self.assertRegex(seg, r"一条都敲不动")
-        self.assertRegex(seg, r"一条引导对应\*\*一条\*\*命令")
-        self.assertIn("2026-08-24", seg)
-
+    def test_a_zero_count_can_only_be_nudged_by_matching_the_next_command(self):
+        predicate = APP.split("const nudged =", 1)[1].split(";", 1)[0]
+        self.assertIn("Boolean(s.cmd) && Boolean(nextStep.command)", predicate)
+        self.assertIn('s.cmd!.split(" ")[0] === nextStep.command!.split(" ")[0]', predicate)
     def test_the_first_run_book_is_spine_only(self):
         i = APP.index(FIRSTRUN)
         self.assertIn("spineOnly", APP[i:i + 1200])

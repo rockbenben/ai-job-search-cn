@@ -123,14 +123,15 @@ class NeitherCheckAssertsADirectionAnyMore(unittest.TestCase):
         self.assertEqual(src.count("RECENT_EVALS = "), 1, "又多了一个窗口常量")
 
 
-class TheCoOccurrenceIsWrittenDown(unittest.TestCase):
-    def test_the_two_last_sections_go_missing_together(self):
-        """86 份里 84 份同时缺 —— 那是一种行为，不是两个问题。
-        不写下来，下一个人会分别去修「真伪信号」和「建议」。"""
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("def check_evaluation_sections(")
-        seg = src[i:src.index("\ndef ", i + 10)]
-        self.assertRegex(seg, r"84 份同时缺|不是两个问题")
+class SimultaneousGaps(unittest.TestCase):
+    def test_two_missing_sections_count_as_one_document_to_reassess(self):
+        only_advice = _FULL.split("## 建议")[0]
+        self.assertCountEqual(A.missing_sections(_CUT), ["职位真伪信号", "建议"])
+        self.assertEqual(list(A.missing_sections(only_advice)), ["建议"])
+        (_, _, message), = _run(A.check_evaluation_sections, [_CUT] * 2 + [only_advice, _FULL])
+        self.assertIn("职位真伪信号 2 份", message)
+        self.assertIn("建议 3 份", message)
+        self.assertRegex(message, r"另有 2 份[^。]*整份重跑")
 
     def test_the_gate_fail_exemption_survives(self):
         """硬门 FAIL 的文件本来就该短。这一条不许被这次改动带掉 ——

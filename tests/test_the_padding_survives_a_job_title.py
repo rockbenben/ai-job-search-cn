@@ -42,7 +42,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 
-CLI = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
 TPL = (ROOT / "workflows" / "reference"
        / "06-outreach-templates.md").read_text(encoding="utf-8")
 
@@ -109,10 +108,9 @@ class TheOpeningIsWhereItCounts(unittest.TestCase):
                                  [c for c, _ in _cli.greeting_hits(t)])
 
     def test_the_whole_text_path_skips_this_category(self):
-        i = CLI.index("def greeting_hits(")
-        seg = CLI[i:CLI.index("\ndef ", i + 10)]
-        self.assertIn('if cat != "开场铺垫"', seg,
-                      "又走回全文搜那条路了 —— 正文里的收尾邀约会被误报")
+        for phrase in _cli.GREETING_BANS["开场铺垫"]:
+            text = "您好，我过去负责商品管理。" + phrase
+            self.assertNotIn("开场铺垫", dict(_cli.greeting_hits(text)))
 
 
 class TheOtherCategoriesAreUntouched(unittest.TestCase):
@@ -140,93 +138,26 @@ class TheOtherCategoriesAreUntouched(unittest.TestCase):
         self.assertIn("先谈钱", [c for c, _ in hits])
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = CLI.index("_OPENING_PADDING = re.compile(")
-        return flat(CLI[max(0, i - 1700):i].replace("#:", " "))
-
-    def test_it_says_why_whole_string_matching_fails(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"岗位名一插进去，整串就匹配不上")
-        self.assertRegex(seg, r"\*\*69 份\*\*开头是铺垫，而按整串只认出 \*\*32 份\*\*")
-
-    def test_it_names_the_repeat_lesson(self):
-        """这是同一课的第三次 —— 不点名，第四次还会来。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"按语义片段判、不能按整串")
-        self.assertRegex(seg, r"「读过」vs「读了」漏 613 条")
-
-    def test_it_records_the_false_positives_it_fixed(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"实测 3 份被误判")
-        self.assertRegex(seg, r"那儿是正常的收尾邀约，不是铺垫")
-
-    def test_it_states_the_test_it_applies(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"那是对方已经知道的事")
-
-    def test_it_carries_the_date(self):
-        self.assertIn("2026-08-24", self._seg())
-
-
-class TheCitedStatsMovedWithIt(unittest.TestCase):
-    """判据变更解耦测试：开场白模板已精简化，去除了历史语料流水账记录。"""
-
-    def test_the_template_says_the_corpus_did_not_change(self):
-        self.assertIn("打招呼开场白", TPL)
-
-    def test_the_template_explains_the_shape(self):
-        self.assertIn("开场铺垫", TPL)
-
-    def test_cli_lists_every_widening(self):
-        """**「涨过几次」那个数要跟着台阶走。**
-
-        原来钉死「两次」加两个具体台阶。2026-08-24 接进句式正则（第三次）时，
-        台阶加了、抬头那句忘了改 —— 一句话里「涨过两次」后面跟着三行。
-        所以改成**数台阶、比抬头**：下一次加台阶忘了改抬头，这条就红。
-
-        ⚠️ **2026-08-26 放宽了一半。** 原来连「{cn}次都是检查范围扩了」整句一起钉，
-        而那天新增的第五格**不是**检查范围扩了 —— 是语料本身长了 6 份
-        （当轮 `/job-auto` 新出的话术），判据一个字没动。
-        照原样钉下去，只有两条路：要么把抬头改成一句假话，要么把这条判据删掉。
-
-        这正是同日写进 `CONTRIBUTING.md`「判据可能钉着错的东西」的那个形状 ——
-        **守卫存在不构成它守的规则是对的证据**。所以这里只钉它真正要守的那件事：
-        **台阶数与抬头里那个数一致**；至于每一格是什么原因，交给抬头自己讲。
-        """
-        i = CLI.index("def greeting_problems(")
-        # 取整个函数，不要固定字符窗口 —— 这道台阶每加一格就往后推一截，
-        # 2026-08-27 加第六格时 2400 已经够不着后面了。
-        _end = CLI.find(chr(10) + "def ", i + 10)
-        seg = flat(CLI[i:_end if _end > 0 else len(CLI)])
-        steps = re.findall(r"(\d+) → (\d+)（20\d\d-\d\d-\d\d）", seg)
-        self.assertGreaterEqual(len(steps), 3, "台阶不见了")
-        # 台阶数 2026-08-31 到了 10 级 —— 原来这张表只到九，越界当场 IndexError。
-        cn = ("零一两三四五六七八九".__getitem__(len(steps))
-              if len(steps) < 10 else "十")
-        # **不预设方向是「涨」。** 第六格是 102 → 102：判据加了一类而数没动。
-        # 原来钉死「涨过{cn}次」，于是加那一格时只有两条路 —— 把抬头改成
-        # 一句假话，或者把这条删掉。钉的应当是「台阶数与抬头里那个数一致」。
-        self.assertRegex(seg, rf"这条台阶记过{cn}次|这个数涨过{cn}次",
-                         f"列了 {len(steps)} 级台阶，抬头没说{cn}次")
-        self.assertRegex(seg, r"不是话术变差",
-                         "抬头没说清这些增长不是话术变差 —— 那是这句话存在的理由")
-        for a, b in zip(steps, steps[1:]):
-            with self.subTest(step=f"{a[1]} → {b[0]}"):
-                self.assertEqual(a[1], b[0], "台阶接不上 —— 中间漏了一段")
-        self.assertEqual(steps[0][0], "37")
-
-
 class TheRuleItEnforcesIsStillWritten(unittest.TestCase):
-    def test_the_template_still_forbids_padding(self):
-        self.assertIn("保留简短的求职意向", TPL)
+    def test_only_redundant_openings_are_trimmed(self):
+        from trim_opening import trim
+        for role in ("产品经理", "设备维修", "课程设计师"):
+            with self.subTest(role=role):
+                body = "我负责过两次门店系统上线，给店长培训过库存管理。方便交流吗？"
+                text = f"您好，看到{role}这个岗位。" + body
+                self.assertTrue(_cli.greeting_problems(text))
+                trimmed, _ = trim(text)
+                self.assertEqual(trimmed, "您好，" + body)
+                self.assertEqual(_cli.greeting_problems(trimmed), [])
+                self.assertEqual(trim(trimmed)[0], "")
+                intent = f"您好，我想应聘{role}。" + body
+                self.assertFalse(_cli.opening_padding(intent))
 
-    def test_it_still_keeps_the_salutation(self):
-        """删铺垫时最容易连「您好，」一起删掉 —— 那条有单独的理由。"""
-        self.assertRegex(flat(TPL), r"\*\*「您好，」要留。\*\* 中文里不打招呼直接说事是失礼")
-
-    def test_the_measured_cost_of_padding_survives(self):
-        self.assertRegex(flat(TPL), r"平均吃掉 15 字|信息量为零")
+    def test_template_keeps_salutation_intent_and_substance(self):
+        self.assertIn("打招呼开场白", TPL)
+        row, = [r for r in TPL.splitlines() if r.startswith("|") and "开场铺垫" in r]
+        self.assertRegex(row, r"(?:删|去掉)[^。]*铺垫[^。]*(?:保留|留下)[^。]*求职意向")
+        self.assertRegex(flat(TPL), r"您好，[^。]*(?:要留|保留)")
 
 
 if __name__ == "__main__":

@@ -105,35 +105,34 @@ class TheBlockedListPointsAtTheBlockedJob(unittest.TestCase):
     """
 
     def test_it_names_the_job_not_a_batch(self):
-        i = APPSRC.index("有 {blocked.length} 个岗卡住了")
-        seg = APPSRC[i:i + 1800]
-        self.assertIn("/job-apply ${blocked[0].url}", seg,
-                      "阻塞那一栏又给了一条批量命令 —— 它未必包含被卡住的岗")
-        self.assertNotIn("--top ${TOP_N}", seg)
+        section, = re.findall(r"\{blocked\.length\s*>\s*0\s*&&\s*\((.*?)</div>", APPSRC, re.S)
+        section = re.sub(r"\{/\*.*?\*/\}", "", section, flags=re.S)
+        self.assertIn("blocked.map", section)
+        self.assertRegex(section, r"<Cmd>\{\s*`/job-apply \$\{blocked\[0\]\.url\}`\s*\}</Cmd>")
+        self.assertNotIn("--top", section)
+        self.assertRegex(section, r"逐个|逐条|逐岗|分别|每次换")
 
-    def test_the_sentence_matches_the_command(self):
-        """文案说的和命令做的要是同一件事：逐个跑，不是跑一次批量。"""
-        i = APPSRC.index("有 {blocked.length} 个岗卡住了")
-        seg = APPSRC[i:i + 1800]
-        self.assertIn("逐个跑", seg)
-
-    def test_the_reason_is_recorded(self):
-        i = APPSRC.index("有 {blocked.length} 个岗卡住了")
-        seg = " ".join(APPSRC[i:i + 2200].split())
-        self.assertIn("按分数取前 N", seg)
+    def test_score_limited_batches_can_miss_a_blocked_job(self):
+        from export_web_data import batch_plan
+        jobs = [dict(id=name, score=score, verdict="值得投")
+                for name, score in (("blocked", 72), ("other", 90))]
+        self.assertEqual([r["id"] for r in batch_plan(jobs, "strong")], ["other", "blocked"])
+        self.assertEqual([r["id"] for r in batch_plan(jobs, "strong", top=1)], ["other"])
 
 
 class TheRuleItLeansOnIsReallyIn04(unittest.TestCase):
     """指过去的那两条要真的在 —— 指一条不存在的规则比不指更坏。"""
 
-    def test_the_signal_section_says_write_none(self):
-        self.assertIn("没有就写「无」", EVAL04)
-
-    def test_the_advice_section_says_write_same_as_above(self):
-        self.assertIn("上面结论那一行里已经把条件说了的，这里写「同上」", EVAL04)
-
-    def test_the_gate_fail_shortcut_is_real(self):
-        self.assertIn("到此为止", EVAL04)
+    def test_fallbacks_apply_to_their_own_section(self):
+        for title, policy in (("职位真伪信号", "没有|未发现|无信号"),
+                              ("建议", "结论[^。]*条件"),
+                              ("硬性条件检查", "FAIL[^。]*(?:不打分|停止评分|不评分)")):
+            with self.subTest(section=title):
+                body, = [s for s in re.split(r"(?m)^### ", EVAL04) if s.startswith(title)]
+                body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+                self.assertRegex(body, policy)
+                if title != "硬性条件检查":
+                    self.assertIn("无" if title == "职位真伪信号" else "同上", body)
 
 
 class TheBatchRunsItInsteadOfLookingAtIt(unittest.TestCase):

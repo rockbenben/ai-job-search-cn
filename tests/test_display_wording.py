@@ -720,9 +720,6 @@ class TerminalOutputIsNotMarkdown(unittest.TestCase):
     #: 星号成对出现才算强调标记。单个 `*` 可能是乘号或列表符号，不算。
     #: **反引号不在此列**，理由与实测见上面那段。
     #:
-    #: 这条豁免是**量过之后**定的，不是没想到 —— 下面
-    #: `test_the_backtick_exemption_is_deliberate` 钉住那段理由，
-    #: 免得有人照旧说明「补齐」判据，一次改 46 处。
     BOLD = re.compile(r"\*\*[^*\n]+\*\*")
 
     @staticmethod
@@ -734,17 +731,13 @@ class TerminalOutputIsNotMarkdown(unittest.TestCase):
                 and isinstance(x.body[0].value, ast.Constant)
                 and isinstance(x.body[0].value.value, str)}
 
-    def test_the_backtick_exemption_is_deliberate(self):
-        """判据窄于说明时，要写清窄在哪、为什么 —— 否则下一个人会去「补齐」。
-
-        实测 46 条带反引号的上屏文案里几乎全是字段名（`compIndustry`
-        这种），那是终端读得通的惯例；`**粗体**` 在终端上就是四个星号。
-        """
-        doc = TerminalOutputIsNotMarkdown.__doc__ or ""
-        self.assertIn("只查粗体，不查反引号", doc)
-        self.assertIn("46 条", doc, "没留实测数，这条豁免就成了口味")
-        self.assertIn("export_web_data.plain()", doc,
-                      "没说清面板那一侧仍然要剥 —— 两条规则会被混成一条")
+    def test_terminal_allows_field_delimiters_but_the_panel_strips_both_markers(self):
+        code = "字段 `compIndustry`"
+        bold = "**行业**"
+        self.assertIsNone(self.BOLD.search(code))
+        self.assertIsNotNone(self.BOLD.search(bold))
+        self.assertEqual(ex.plain(code + " " + bold), ex.plain("字段 compIndustry 行业"))
+        self.assertEqual(ex.plain(code), "字段所属行业")
 
     #: 产出 **markdown 文件**的函数：它们的字面量落进 `.md`，不上终端。
     #:

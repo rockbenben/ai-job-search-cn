@@ -40,21 +40,7 @@ INTERNAL = {
         # 用户永远不会敲 `/job-rank --off-track`。
         "--off-track": "转传给 prescreen 的降权词，来自 search-queries.md"
                        "「需要主动规避的方向」；只影响先评谁的顺序，不改任何判词",
-        # 2026-08-24 加：「回头补 JD」那一节列了 `fetch_details.py` 的三种模式。
-        # **它们是那个工具的参数，不是 `/job-rank` 的开关** —— 用户永远不会敲
-        # `/job-rank --recheck`。同 job-auto / job-scrape 那两组的形状。
-        # （`--urls` 不在这里：它在正文里只出现在 ```bash 块的行首，
-        # 按 `flags_in` 的口径不算「定义过」—— 给它豁免会被
-        # test_exemptions_are_not_stale 逮到。）
-        # 2026-08-26 加：落库那条规则原来只有 `--import-from <目录>` 一条路，
-        # 于是 191 个岗读了没存。加了 `jd_store.py --save <链接>`（正文从标准
-        # 输入进）之后，规则那一节才有一条能直接敲的命令。**同样是那个工具的
-        # 参数** —— 用户永远不会敲 `/job-rank --save`。
-        "--save": "jd_store 的入口：把刚读到的一份 JD 正文一步存进详情库",
-        # `--import-from` **不在这里**：它在正文里只出现在 ```bash 块的行首，
-        # 按 `flags_in` 的口径不算「定义过」。顺手给它一条豁免，当场被
-        # test_exemptions_are_not_stale 逮到 —— 和上面 `--urls`、`--protect`
-        # 是同一个坑，这已经是第三次。
+        "--save": "jd_store 从标准输入保存正文",
         "--missing": "fetch_details 的模式：抓「待评且缺 JD」的猎聘岗",
         "--recheck": "fetch_details 的模式：连「判过但没读过 JD 正文」的一起抓",
         # `--protect` **不在这里**：job-rank.md 里它只出现在行内散文
@@ -171,7 +157,13 @@ class IndexCoversWhatTheWorkflowsSupport(unittest.TestCase):
         for cmd, flags in INTERNAL.items():
             f = ROOT / "workflows" / f"{cmd}.md"
             self.assertTrue(f.is_file(), f"{cmd} 没有工作流文件")
-            real = flags_in(f.read_text(encoding="utf-8"))
+            text = f.read_text(encoding="utf-8")
+            real = flags_in(text)
+            if cmd == "job-rank":
+                for flag, tool in (("--save", "jd_store"), ("--missing", "fetch_details"),
+                                   ("--recheck", "fetch_details")):
+                    self.assertRegex(text, rf"(?m)^\s*python tools/{tool}\.py\s+{flag}\b")
+                    real.add(flag)
             for flag in flags:
                 with self.subTest(flag=f"{cmd} {flag}"):
                     self.assertIn(flag, real, f"{cmd} 早就没有 {flag} 了，豁免该删")

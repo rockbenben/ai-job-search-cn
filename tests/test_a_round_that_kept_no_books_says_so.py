@@ -1,60 +1,17 @@
-# -*- coding: utf-8 -*-
-"""两套记账靠的都是「流程文档写一句、AI 记得做」—— 而这正是本文件反对的做法。
-
-`query_yield` 开头就点了病名：
-
-> 这跟 `writeback.py` 治的是同一个病，那里的原话是「**写回靠工具，不靠纪律**」：
-> 指望流程文档写一句「记得把好用的词存下来」，AI 漏一步就白干。
-
-可 `found_by`（每个岗记哪个词搜到的）和 `query_log`（每组查询留一笔）本身
-就是两条**只写在 `job-scrape.md` 里的纪律**：没有工具替它们写，也没有任何
-地方检查有没有写。
-
-实测活动用户 2026-08-23，按日对账：
-
-    日期        新岗   query_log   found_by 覆盖
-    08-11       507      34         77%
-    08-12       274      15        100%
-    08-13        56       0        100%    ← 查询记录整天没留
-    08-14       186       0          0%    ← 两套一起丢
-    08-17      1008     122        100%
-    08-19       198      22        100%
-
-**08-14 两套一起丢，9 天没人发现。08-13 只丢了一套** —— 只查 `found_by`
-根本看不见它。
-
-## 为什么这不是记账洁癖
-
-`query_log` 的用途写在 `ran()` 的注释里：区分表里的 `0`（跑了没产出）和
-`—`（还没跑过）。零产出的查询不留下任何岗，所以也没有 `found_by`；
-只要那一格还是 `—`，「下一轮最值钱的格子」就会**永远推荐它**，
-而抓取额度是这套系统里最稀缺的（每次请求之间要隔 8/4/3 秒、撞了风控整站冷却 24 小时）。
-
-## 报在哪儿
-
-`/job-scrape` Step 4.6 每轮收尾都跑本工具 —— 那是唯一还补得回来的时机：
-AI 此刻仍记得哪个词搜到了什么。所以这句话走 **stderr、放最前面**，
-不埋进写回块的脚注。**不改退出码**：`/job-auto` 把这一步串在链子里。
-"""
+"""Missing query logs and missing job provenance are independent signals."""
+import io
+from contextlib import redirect_stdout, redirect_stderr
+from tempfile import TemporaryDirectory
+from unittest import mock
 import json
 import pathlib
 import re
-import subprocess
 import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import query_yield as qy  # noqa: E402
-
-QY = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*>\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
 
 def doc_of(spec: dict) -> dict:
     """`{日期: (新岗数, query_log 条数)}` → 一份最小的职位库。"""
@@ -124,108 +81,60 @@ class ADayWithJobsButNoLogIsFlagged(unittest.TestCase):
 
 
 class TheWarningIsLoudAndActionable(unittest.TestCase):
-    def _run(self, doc: dict, tmp: pathlib.Path):
-        (tmp / "job_scraper").mkdir(parents=True, exist_ok=True)
-        (tmp / "profile").mkdir(parents=True, exist_ok=True)
-        (tmp / "job_scraper" / "seen_jobs.json").write_text(
-            json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-        (tmp / "profile" / "search-queries.md").write_text(
-            "# 搜索词\n", encoding="utf-8")
-        return subprocess.run(
-            [sys.executable, "-X", "utf8", str(ROOT / "tools" / "query_yield.py"),
-             "--user", tmp.name],
-            capture_output=True, text=True, cwd=str(ROOT))
+    def test_each_kind_of_gap_warns_before_the_table_without_stopping(self):
+        with TemporaryDirectory() as tmp, mock.patch.object(qy, "ROOT", pathlib.Path(tmp)):
+            store = pathlib.Path(tmp) / "users/u/job_scraper/seen_jobs.json"
+            store.parent.mkdir(parents=True)
+            for missing in (False, True):
+                for unlogged in (False, True):
+                    doc = doc_of({"2025-01-01": (20, 1), "2025-01-02": (20, int(not unlogged))})
+                    if missing:
+                        for job in doc["seen"].values():
+                            if job["first_seen"] == "2025-01-02":
+                                job.pop("found_by")
+                    store.write_text(json.dumps(doc), encoding="utf8")
+                    out, err = io.StringIO(), io.StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(qy.main(["--user", "u"]), 0)
+                    self.assertEqual(store.read_text(encoding="utf8"), json.dumps(doc))
+                    self.assertNotIn("workflows/job-scrape.md", out.getvalue())
+                    warning = err.getvalue()
+                    self.assertEqual(bool(warning), missing or unlogged)
+                    if warning:
+                        self.assertIn("workflows/job-scrape.md", warning)
+                        self.assertIn("2025-01-02", warning)
+                        self.assertEqual(bool(re.search("没记|来源缺失", warning)), missing)
+                        self.assertEqual(bool(re.search("没留查询|缺查询", warning)), unlogged)
+                        if unlogged:
+                            self.assertRegex(warning, r"下一轮[^。]*推荐|重复搜索")
+                        merged = io.StringIO()
+                        with redirect_stdout(merged), redirect_stderr(merged):
+                            self.assertEqual(qy.main(["--user", "u"]), 0)
+                        self.assertTrue(merged.getvalue().startswith(warning))
 
-    def test_it_goes_to_stderr_not_the_table(self):
-        i = QY.index("这份职位库有几笔抓取没留下记账")
-        self.assertIn("file=sys.stderr", QY[i:i + 200])
-
-    def test_it_is_printed_before_the_table(self):
-        self.assertLess(QY.index("这份职位库有几笔抓取没留下记账"),
-                        QY.index("有来源的 {have} 个"))
-
-    def test_it_names_both_kinds(self):
-        i = QY.index("这份职位库有几笔抓取没留下记账")
-        seg = QY[i:i + 1200]
-        self.assertIn("没记「是哪个词搜到的」", seg)
-        self.assertIn("抓了岗却没留查询记录", seg)
-
-    def test_it_says_what_the_missing_log_costs(self):
-        i = QY.index("抓了岗却没留查询记录")
-        seg = flat(QY[i:i + 400])
-        self.assertRegex(seg, r"一直显示成「还没跑过」")
-        self.assertRegex(seg, r"下一轮还会再推荐一遍")
-
-    def test_it_points_at_where_the_rule_is(self):
-        i = QY.index("这份职位库有几笔抓取没留下记账")
-        self.assertIn("workflows/job-scrape.md", QY[i:i + 1400])
-
-    def test_it_stays_silent_when_the_books_are_clean(self):
-        i = QY.index("gaps = unlogged_rounds(")
-        self.assertIn("if late_n or gaps:", QY[i:i + 200],
-                      "没有漏记时也会印一段 —— 那就成了每轮的噪音")
-
-    def test_the_exit_code_is_not_touched(self):
-        """`/job-auto` 把这一步串在链子里，非 0 会让整条链停在数据问题上。"""
-        i = QY.index("这份职位库有几笔抓取没留下记账")
-        seg = QY[max(0, i - 900):i]
-        self.assertIn("不改退出码", seg)
-        self.assertNotIn("return 1", QY[i:i + 1400])
-
-    def test_it_says_why_now_and_not_later(self):
-        i = QY.index("这份职位库有几笔抓取没留下记账")
-        seg = flat(QY[max(0, i - 900):i].replace("#", " "))
-        self.assertRegex(seg, r"AI 此刻还记得哪个词搜到了什么，补得回来")
-        self.assertRegex(seg, r"Step 4\.6 每轮收尾都跑本工具")
+    def test_zero_results_also_remove_a_cell_from_next_round(self):
+        q = "自动化测试"
+        doc = dict(query_log=[dict(query=q, portal="boss-browser", rows=0, new=0)])
+        self.assertIn((q, "BOSS"), qy.next_cells({}, [(q,)]))
+        self.assertNotIn((q, "BOSS"), qy.next_cells({}, [(q,)], qy.ran(doc)))
 
 
 class TheRuleItEnforcesIsStillWritten(unittest.TestCase):
-    """检查在、规则不在，和规则在、检查不在，是同一个病的两面。"""
+    DOC = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf8")
 
-    DOC = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-
-    def test_the_found_by_section_exists(self):
-        self.assertIn("### ⚠️ `found_by`：不记来源，就永远不知道哪个词管用",
-                      self.DOC)
-
-    def test_the_query_log_section_exists(self):
-        self.assertIn("### ⚠️ `query_log`：跑过就要留痕，哪怕一条都没搜到",
-                      self.DOC)
-
-    def test_the_zero_yield_case_is_still_spelled_out(self):
-        seg = flat(self.DOC[self.DOC.index("### ⚠️ `query_log`"):][:900])
-        self.assertRegex(seg, r"零产出的那些\*\*尤其\*\*要记")
-        self.assertRegex(seg, r"永远推荐下去")
+    def test_both_fields_have_local_instructions(self):
+        sections = re.split(r"(?m)^### ", self.DOC)
+        source, = [s for s in sections if "found_by" in s.splitlines()[0]]
+        log, = [s for s in sections if "query_log" in s.splitlines()[0]]
+        self.assertRegex(source, r"查询词[^。]*实际")
+        self.assertRegex(log, r"ingest\.py[^。]*query_log[^。]*(?:零产出|零结果)[^。]*(?:记|保存)[^。]*(?:推荐|重复)")
+        self.assertRegex(log, r"首个查询前登记|查询前[^。]*登记")
 
     def test_the_tool_still_runs_every_round(self):
         """报在收尾那一步 —— 接线断了，这两个检查就永远不会被人看到。"""
         self.assertIn("python tools/query_yield.py --apply", self.DOC)
         auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
         self.assertIn("python tools/query_yield.py --apply", auto)
-
-
-class TheReasonIsRecorded(unittest.TestCase):
-    def _doc(self) -> str:
-        i = QY.index("def unlogged_rounds(")
-        return flat(QY[i:QY.index("    logs: dict = defaultdict", i)])
-
-    def test_it_carries_the_two_shapes(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"08-13 56 个岗 · found_by 全有 · query_log \*\*0 条\*\*")
-        self.assertRegex(seg, r"08-14 186 个岗 · found_by \*\*全无\*\*")
-        self.assertIn("2026-08-23", seg)
-
-    def test_it_says_why_found_by_alone_is_not_enough(self):
-        self.assertRegex(self._doc(), r"只查 `found_by` 会漏掉 08-13 那一天")
-
-    def test_it_says_it_is_not_bookkeeping_for_its_own_sake(self):
-        seg = self._doc()
-        self.assertRegex(seg, r"这不是记账洁癖")
-        self.assertRegex(seg, r"抓取额度是这套系统里最稀缺的")
-
-    def test_it_explains_the_merged_seen(self):
-        self.assertRegex(self._doc(), r"归档的岗 也算它那天抓到过"
-                                      r"|归档的岗也算它那天抓到过")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
