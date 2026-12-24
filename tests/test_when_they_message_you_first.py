@@ -92,10 +92,8 @@ class TheReplyVariantExists(unittest.TestCase):
         i = TPL.index("### 对方先开口时怎么写")
         return TPL[i:i + 2200]
 
-    def test_only_the_first_line_changes(self):
-        """2、3 和全部禁语照旧 —— 不说这句，读者会以为要另写一套。"""
-        seg = flat(self._seg())
-        self.assertRegex(seg, r"只有第 1 项换掉，2、3 和全部禁语照旧")
+    def test_reply_skips_repeating_the_posting(self):
+        self.assertIn("避免「看到这个岗」", self._seg())
 
     def test_it_answers_them_before_pitching(self):
         seg = self._seg()
@@ -115,8 +113,8 @@ class TheReplyVariantExists(unittest.TestCase):
     def test_the_pay_rule_still_holds_even_when_asked(self):
         """对面先问了薪资，也不在这 200 字里报 —— 那两个数留到第二轮。"""
         seg = flat(self._seg())
-        self.assertRegex(seg, r"即便他先问了也一样")
-        self.assertRegex(seg, r"留到第二轮")
+        self.assertIn("单独的人工回复中据实回答", seg)
+        self.assertIn("不把这些信息放进通用首条话术", seg)
 
     def test_it_carries_the_measurement_with_a_date(self):
         seg = flat(self._seg())
@@ -228,8 +226,8 @@ class TheOtherHalfOfTheLoopIsStillThere(unittest.TestCase):
 
 
 class TheOutboundRulesAreUntouched(unittest.TestCase):
-    def test_the_original_structure_table_survives(self):
-        self.assertIn("| 1 | **「您好，」+ 最硬的匹配点** | 中间不许有任何别的东西 |", TPL)
+    def test_the_outbound_message_precedes_submission(self):
+        self.assertIn("先打招呼，再投简历", TPL)
 
     def test_the_two_hundred_cap_survives(self):
         self.assertIn("**硬约束：≤200 字。**", TPL)

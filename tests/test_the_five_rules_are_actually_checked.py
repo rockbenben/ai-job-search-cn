@@ -195,7 +195,7 @@ class TheAuditCatchesWhatSlipsThrough(unittest.TestCase):
     #: 每一类给一个真会被写出来的句子。**类别名从 `_cli.GREETING_BANS` 取**，
     #: 不在这里抄第二份 —— 抄件和正本分叉正是这一族的病根。
     SAMPLES = {
-        "开场铺垫": "您好，我想应聘产品经理。我做过 A。",
+        "开场铺垫": "您好，看到这个岗位。我做过 A。",
         "先谈钱": "您好，我做过 A。想问下 98-99k 是按几薪算？",
         "抢答到岗时间": "您好，我做过 A。已离职、随时到岗。",
         "给短处加引子": "您好，我做过 A。先说清楚：这块我没做过。",
@@ -248,7 +248,7 @@ class TheAuditCatchesWhatSlipsThrough(unittest.TestCase):
                 self.assertEqual(A.check_greeting_keeps_the_five_rules({}, {}), [])
 
     def test_it_is_a_warning(self):
-        self.assertEqual(self._with_user("您好，我想应聘产品经理。")[0][0], "warn")
+        self.assertEqual(self._with_user("您好，看到这个岗位。")[0][0], "warn")
 
     def test_it_is_registered(self):
         self.assertIn(A.check_greeting_keeps_the_five_rules,
@@ -265,21 +265,21 @@ class TheAuditCatchesWhatSlipsThrough(unittest.TestCase):
 
         所以现在断言的是**分开报**：总数之外必须给出还能发的那个数。
         """
-        msg = self._with_user("您好，我想应聘产品经理。")[0][2]
+        msg = self._with_user("您好，看到这个岗位。")[0][2]
         self.assertRegex(msg, r"其中还发得出去的只有 \d+ 份")
         self.assertNotIn("等着发出去", msg,
                          "那句话已经被实测推翻了，别写回来")
 
     def test_it_names_the_ones_that_can_still_be_sent(self):
         """只给个数不够 —— 要能直接去改那几个。"""
-        msg = self._with_user("您好，我想应聘产品经理。", live=True)[0][2]
+        msg = self._with_user("您好，看到这个岗位。", live=True)[0][2]
         self.assertRegex(msg, r"其中还发得出去的只有 1 份")
         self.assertIn("就是这几个：", msg)
         self.assertIn("示例科技0", msg)
 
     def test_a_greeting_with_no_library_row_is_not_called_sendable(self):
         """对不上职位库的不算「还能发」—— 不知道就说不知道，别乐观地算进去。"""
-        msg = self._with_user("您好，我想应聘产品经理。", live=False)[0][2]
+        msg = self._with_user("您好，看到这个岗位。", live=False)[0][2]
         self.assertRegex(msg, r"其中还发得出去的只有 0 份")
         self.assertIn("对不上职位库", msg)
 

@@ -99,13 +99,9 @@ class TheRuleItSaysItEnforcesIsStillThere(unittest.TestCase):
     def test_the_placement_rule_is_in_the_framework(self):
         self.assertIn("一眼可见的也**不许排在匹配点前面**", REF)
 
-    def test_the_other_half_is_deliberately_not_checked(self):
-        """「写哪些」那一条留给人判断 —— 行业不符是**该写**的，别上正则。"""
+    def test_later_self_disqualification_also_needs_review(self):
         self.assertIn("行业背景与 JD 点名的不符", REF)
-        i = CLI.index("_GREETING_GAP = re.compile(")
-        seg = CLI[max(0, i - 700):i]
-        self.assertIn("点缺口本身是对的，不是违规", seg,
-                      "没写清这个正则不是用来抓「点了缺口」的 —— 下一个人会拿它去报警")
+        self.assertIn("主动强调短板", dict(_cli.greeting_hits("您好，我负责过理赔系统。"+GAP)))
 
     def test_the_ladder_records_a_criteria_change_with_no_count_change(self):
         """判据变了就要说一声，哪怕数没动。"""

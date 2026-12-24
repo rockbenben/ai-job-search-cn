@@ -3,7 +3,7 @@
 
 `06-outreach-templates.md` 渠道 1 那张表规定得很死：
 
-> | 1 | **「您好，」+ 最硬的匹配点** | 中间不许有任何别的东西 |
+> | 1 | **「您好，」+ 最硬的匹配点** | 保留简短的求职意向 |
 
 并且专门量过代价：铺垫「一句平均吃掉 15 字，信息量为零」，而上限是 200 字 ——
 **它占的正是会话列表里唯一看得见的那一行**。
@@ -60,7 +60,7 @@ class AJobTitleInTheMiddleDoesNotHideIt(unittest.TestCase):
         "您好，看到这个岗。我做过多智能体数据管线。",
         "您好，注意到贵司在招 AI 产品经理这个职位。我做过……",
         "您好，这个岗方向上很对：营销这条链路我做了十年。",
-        "您好，我想应聘智能体平台资深产品经理。",
+        "您好，看到智能体平台资深产品经理这个岗位。",
         "您好，想聊一下这个机会。",
     )
 
@@ -219,7 +219,7 @@ class TheCitedStatsMovedWithIt(unittest.TestCase):
 
 class TheRuleItEnforcesIsStillWritten(unittest.TestCase):
     def test_the_template_still_forbids_padding(self):
-        self.assertIn("中间不许有任何别的东西", TPL)
+        self.assertIn("保留简短的求职意向", TPL)
 
     def test_it_still_keeps_the_salutation(self):
         """删铺垫时最容易连「您好，」一起删掉 —— 那条有单独的理由。"""

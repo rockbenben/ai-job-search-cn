@@ -36,6 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+from _cli import opening_padding
 
 SPEC = ROOT / "workflows" / "reference" / "06-outreach-templates.md"
 
@@ -90,20 +91,6 @@ DISCLOSURE_LEAD = re.compile(
     r"(?:先说清楚|要说清楚的是|要说清楚|有一条要先说|有一点要先说|"
     r"两点先说清|两条先说清|先说明两点|先说清|坦白说|老实说|实话说|"
     r"得先说|要先说|[跟向]您说清楚)\s*[：:，]?")
-
-#: 开场铺垫（用户 2026-08-17：「『这个岗我想聊一下』这种都是废话，没必要吧」）。
-#: 四种形态说的都是对方已经知道的事：他自己写的岗位名、他自己发的招聘、
-#: 以及「我想跟你聊」这个从你发消息本身就能推出来的事实。
-#: 渠道 1 本来就写着「最硬的匹配点必须落在第一句，不许铺垫」——这些正是铺垫。
-#: 实测 152 份里 142 份带，一句平均吃掉 15 字（200 字预算的 7.5%），信息量为零。
-#: 「您好，」不在此列：中文里不打招呼直接说事是失礼。
-OPENER_FLUFF = re.compile(
-    r"^[您你]好[，,]\s*"
-    r"(?:这个岗(?:位)?我(?:很)?想聊(?:一下)?"
-    r"|看到[^。！？\n]{0,50}?(?:岗位?|职位)"
-    r"|看到贵司(?:在)?招[^。！？\n]{0,50}"
-    r"|我想应聘[^。！？\n]{0,50})"
-    r"[。！]")
 
 #: 求职状态（用户 2026-08-17：「『我目前离职随时到岗。』这不是很重要，没必要现在提」）。
 #: 它和铺垫是同一类：占着 200 字里最贵的位置，说的却不是「这人能不能干」。
@@ -395,10 +382,10 @@ class GreetingsAreChatNotReport(unittest.TestCase):
 
     def test_no_opener_fluff(self):
         """「您好，看到这个 X 的岗。」——岗位名是他自己写的，复述一遍等于没说。"""
-        bad = [f"{n}：「{m.group(0)}」" for n, t in greetings()
-               if (m := OPENER_FLUFF.match(t.strip()))]
+        bad = [f"{n}：「{m}」" for n, t in greetings()
+               if (m := opening_padding(t.strip()))]
         self.assertEqual(bad, [],
-                         "开场白在铺垫——「您好，」之后直接进最硬的匹配点"
+                         "开场白有空泛铺垫"
                          "（见 06 渠道 1「不许有开场铺垫」）：\n  " + "\n  ".join(bad))
 
     def test_no_availability_boilerplate(self):
@@ -496,15 +483,15 @@ class GreetingsAreChatNotReport(unittest.TestCase):
                 self.assertFalse(SALARY_TALK.search(s), f"误杀了正常句子：{s}")
         for s in ("您好，看到这个 AI 分析师的岗。Cursor 是我的日常",
                   "您好，这个岗我想聊一下。Agent 编排我天天在做",
-                  "您好，看到贵司在招 AI 产品经理。我做过完整产品",
-                  "您好，我想应聘 AI Manager 这个岗位。"):
+                  "您好，看到贵司在招 AI 产品经理这个岗位。我做过完整产品"):
             with self.subTest(s=s):
-                self.assertTrue(OPENER_FLUFF.match(s), f"没抓住铺垫：{s}")
-        for s in ("您好，Cursor、Claude Code 这类工具是我的日常。",
+                self.assertTrue(opening_padding(s), f"没抓住铺垫：{s}")
+        for s in ("您好，我想应聘 AI Manager 这个岗位。",
+                  "您好，Cursor、Claude Code 这类工具是我的日常。",
                   "您好，这个岗要设计 Harness 能力框架，任务拆解、工具选择这一串——",
                   "您好。"):
             with self.subTest(s=s):
-                self.assertFalse(OPENER_FLUFF.match(s), f"误杀了正常开头：{s}")
+                self.assertFalse(opening_padding(s), f"误杀了正常开头：{s}")
         for s in ("我目前离职随时到岗。", "我目前离职，随时可以到岗。",
                   "我离职、随时到岗。", "随时能到。"):
             with self.subTest(s=s):

@@ -49,7 +49,7 @@ class ItTrimsOnlyWhatIsSafe(unittest.TestCase):
         g = "您好，看到这个岗，我觉得挺合适的，一年 40 个开源项目都是我自己做的。"
         out, why = t.trim(g)
         self.assertEqual(out, "")
-        self.assertTrue("剩半句" in why or "太短" in why, why)
+        self.assertTrue("太长" in why or "保留原文" in why, why)
 
 
 class AWholePaddingSentenceGoes(unittest.TestCase):
@@ -60,7 +60,7 @@ class AWholePaddingSentenceGoes(unittest.TestCase):
     2026-08-30：23 份「开场铺垫」里 **22 份**后面不是句号或冒号 ——
     也就是说匹配到的那一截几乎都不是独立的铺垫句，而是**真句子的开头**：
 
-        我想应聘 + 智能体平台资深产品经理。   ← 整句都是铺垫，该删整句
+        我想应聘 + 智能体平台资深产品经理。   ← 旧版曾删，现保留明确意向
         看到岗   + 位写「不要求编程基础…」    ← 有内容，一个字都不该删
 
     只删匹配那一截会把话截成半句（`_SEP` 那条判据挡的就是这个，它是对的）。
@@ -71,13 +71,13 @@ class AWholePaddingSentenceGoes(unittest.TestCase):
     """
 
     def test_the_padding_sentence_is_dropped(self):
-        g = ("您好，我想应聘 AI 产品经理。ChatGPT、Claude、DeepSeek 各自能做"
+        g = ("您好，想聊一下这个机会。ChatGPT、Claude、DeepSeek 各自能做"
              "什么、边界在哪我都横着比过，Prompt、RAG、Function Call 也都落过地。")
         out, why = t.trim(g)
         self.assertTrue(out, "整句都是铺垫，却没删")
-        self.assertNotIn("我想应聘", out)
+        self.assertNotIn("想聊一下", out)
         self.assertIn("ChatGPT", out)
-        self.assertIn("我想应聘", why, "删掉的那句要原样报出来")
+        self.assertIn("想聊一下", why, "删掉的那句要原样报出来")
 
     def test_a_long_first_sentence_is_left_alone(self):
         """开头那句长了，多半带着正文 —— 不敢整句删。
@@ -89,10 +89,10 @@ class AWholePaddingSentenceGoes(unittest.TestCase):
              "这正是我这三年在做的事。一年 40 个开源项目都是这么出来的。")
         out, why = t.trim(g)
         self.assertEqual(out, "", "把带着正文的第一句整句删了")
-        self.assertIn("太长", why)
+        self.assertIn("没有铺垫", why)
 
     def test_it_still_needs_something_left(self):
-        g = "您好，我想应聘 AI 产品经理。"
+        g = "您好，想聊一下这个机会。"
         self.assertEqual(t.trim(g)[0], "", "删完什么都不剩，还删")
 
     def test_the_limit_is_a_named_constant(self):
@@ -165,13 +165,9 @@ class ItDropsWhatCarriesNoInformation(unittest.TestCase):
             self.assertNotIn("随时到岗", out)
             self.assertNotIn("45-60k", out, "整句该一起删，不做句内手术")
 
-    def test_it_keeps_a_question(self):
-        """删完不能只剩自述 —— 打招呼要留一个问题给对方。"""
-        g = ("您好，一年 40 个开源项目、累计 1 万 stars，代码由 AI 生成、"
-             "我负责设计和验收，主力产品有 10 万注册用户。我目前离职随时到岗？")
-        out, why = t.drop_when_available(g)
-        self.assertEqual(out, "")
-        self.assertIn("没有问句", why)
+    def test_a_statement_can_end_the_message(self):
+        g = "您好，我想应聘电商产品经理。之前我负责商家后台，把商品上架从逐条填写改成了批量导入。希望有机会交流。"
+        self.assertEqual(t.drop_when_available(g + "我目前离职随时到岗？")[0], g)
 
     def test_nothing_to_do_is_not_an_error(self):
         g = "您好，一年 40 个开源项目、累计 1 万 stars。这个岗现在到哪一步了？"

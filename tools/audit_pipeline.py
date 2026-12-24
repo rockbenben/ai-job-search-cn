@@ -1514,13 +1514,7 @@ _Q_SKELETON = (re.compile(r"[0-9０-９]+"), re.compile(r"[，。、；：？?�
 def check_greeting_questions_are_about_this_job(seen, details) -> list:
     """开场白结尾那个问题，**在几个不同的岗上问的是同一句**。
 
-    `06-outreach-templates.md`「结尾怎么收」那一节 2026-09-02 把渠道 1 的第三件事
-    从「一个真问题」改成了「引导看简历」，问题降为例外，三条判据里第一条是
-    「这句话里有一个词是从这个岗的 JD 里来的」。
-
-    **那一条机械判不了**（要 JD 正文、要分词、要词频过滤，还会漏两字专名），
-    但它有一个不需要判断力的推论：**同一句问话出现在两个以上不同的岗上，
-    那它按定义就不是关于某一个岗的。** 这条只查这个推论。
+    简单的聊天邀请可以重复，只比较具体问题。
 
     实测活动用户 2026-09-02（改之前）：321 个问句里 **39 句落在 17 个模子里**，
     最多的一句出现在 4 个不同的公司上。清完之后是 0。
@@ -1543,7 +1537,7 @@ def check_greeting_questions_are_about_this_job(seen, details) -> list:
             continue
         for s in re.split(r"(?<=[。！？?])", g):
             s = s.strip()
-            if s.endswith(("？", "?")):
+            if s.endswith(("？", "?")) and not _cli._CHAT_INVITE.fullmatch(s):
                 where[punct.sub("", num.sub("N", s))].append(
                     (f.parent.name.split("_")[0][:16], s))
     dups = {k: v for k, v in where.items() if len(v) > 1}
@@ -1557,8 +1551,8 @@ def check_greeting_questions_are_about_this_job(seen, details) -> list:
              f"{len(worst)} 个岗上（{eg}）。同一句问话问好几家，"
              f"那它就不是关于某一个岗的 —— 对方看得出来。"
              f"原话：「{worst[0][1][:34]}」。"
-             f"默认结尾不该是问题（见 06「结尾怎么收」）："
-             f"删掉它、换成引导看简历，问题移进评估的「投前先问清楚」，"
+             f"可以用简短邀约收尾，"
+             f"把具体问题移进评估的「投前先问清楚」，"
              f"等对方回话再问。要重出这几份：/job-apply <职位链接>")]
 
 
@@ -1617,8 +1611,7 @@ def check_greeting_keeps_the_five_rules(seen, details) -> list:
 
     逐条核过都是真的（**注意上面那张分档表**：这些多数已经发出去了，不是「等着发出去」）：
 
-    - 「您好，我想应聘智能体平台资深产品经理。」—— 岗位名是对方写的，
-      发消息当然是想聊。第一行是会话列表里唯一看得见的那行，被这句吃掉了。
+    - 「您好，我想应聘智能体平台资深产品经理。」—— 旧版当作铺垫。现允许说明意向，随后要讲一件做过的事。
     - 「想先问下薪资口径：30-50k 是按几薪算？」—— 那张表里逐字列着的反例。
     - 「已离职、随时到岗，期望 45-60k。」—— 期望薪资与到岗时间**两样都不写**
       是用户 08-17 亲自裁定的，这一份两样都写了。

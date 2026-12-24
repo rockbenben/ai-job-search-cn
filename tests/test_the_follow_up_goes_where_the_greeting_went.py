@@ -4,7 +4,7 @@
 `_cli.has_chat_box` 对**猎头代招一律返回「有聊天框」**（它的判据 1：猎头本人
 可联系，平台不影响），`send_hint` 据此给这批岗印的是：
 
-> 粘到和猎头顾问的对话框，直接发
+> 粘到和猎头顾问的对话框，先打招呼，再投简历
 
 也就是说，开场白是发进会话里的。而 `job-outcome.md` Step 2b 那张形态表原来
 只有一行管猎头：「猎头有自己的联系方式（邮件 / 微信居多），**有主题行**，
@@ -113,7 +113,7 @@ class TheReasonIsRecorded(unittest.TestCase):
         self.assertRegex(flat(table()), r"粘到和猎头顾问的对话框")
 
     def test_the_send_side_really_prints_that(self):
-        self.assertEqual(_cli.send_hint("猎聘", True), "粘到和猎头顾问的对话框，直接发")
+        self.assertEqual(_cli.send_hint("猎聘", True), "粘到和猎头顾问的对话框，先打招呼，再投简历")
 
     def test_the_send_side_really_says_chat(self):
         self.assertIs(_cli.has_chat_box("猎聘", True), True)

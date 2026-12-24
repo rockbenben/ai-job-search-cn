@@ -188,9 +188,8 @@ class TheTableSaysWhatChanges(unittest.TestCase):
         self.assertIn("别讲职业规划与稳定性", seg)
         self.assertIn("他当场就能拍板", seg)
 
-    def test_it_says_the_greeting_layer_is_unchanged(self):
-        """开场白这一层三档没有区别 —— 不说清就会有人给第三档另写一版。"""
-        self.assertIn("开场白这一层三者没有区别", self._seg())
+    def test_first_message_depends_on_the_recipient(self):
+        self.assertIn("第一条就按对方身份选内容", self._seg())
 
     def test_the_retired_rule_stays_retired(self):
         seg = flat(self._seg())

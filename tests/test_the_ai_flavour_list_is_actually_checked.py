@@ -170,7 +170,7 @@ class TheListIsMechanicallyChecked(unittest.TestCase):
 
     def test_the_five_rules_still_fire(self):
         """新加的不能把原来那五类挤掉。"""
-        probs = _cli.greeting_problems("您好，看到贵司在招，我目前离职随时到岗。")
+        probs = _cli.greeting_problems("您好，看到这个岗位。我目前离职随时到岗。")
         self.assertTrue(any("开场铺垫" in p for p in probs))
         self.assertTrue(any("抢答到岗时间" in p for p in probs))
 

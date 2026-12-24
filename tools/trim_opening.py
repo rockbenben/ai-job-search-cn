@@ -33,7 +33,7 @@
 
 - **铺垫之后不是一个完整句子的**（后面接的是「，」而不是「。」「：」）：
   删了会剩下半句，那种要人重写，工具不动。
-- **「我想应聘…」这类整句都是铺垫的**：删完开头就空了，同样跳过。
+- 保留明确的应聘意向、聊天邀请和真实经历，不自动截断长消息。
 """
 from __future__ import annotations
 
@@ -65,31 +65,28 @@ _PAD_SENTENCE_MAX = 34
 #: 按句切开。中文句末三种收尾都认；分号不算 —— 分号两边常常是一句话的两半。
 _SENT = re.compile(r"[^。？！]*[。？！]|[^。？！]+$")
 
-#: 「抢答到岗时间」在句子里长什么样。正本判据是 `_cli.GREETING_BANS`，
-#: 这里只是**定位到哪一句**，不重新定义什么算违规。
-_WHEN = ("到岗", "入职时间", "可入职")
+# 只删独立的到岗说明。含经历、薪资或其他信息的混合句交给人改。
+_AVAILABILITY_ONLY = re.compile(
+    r"我?(?:目前|现在)?(?:已?离职[，、,]?)?(?:随时|立即|即可|可立即)(?:可以|能|可)?到岗[。？！]?")
 
 
 def drop_when_available(greeting: str) -> tuple[str, str]:
     """删掉「抢答到岗时间」那一整句。删不动返回 `("", 原因)`。
 
-    **整句删，不做句内手术。** 「我目前离职随时到岗，期望 45-60k、16 薪。」
-    这种一句里塞了两类违规的，切一半会留下不通的残句；整句删掉之后
-    再让检查器验收，干净就收、不干净就整条跳过。
+    保留问候和其他所有正文，不要求以问句收尾。
     """
     g = (greeting or "").strip()
-    sents = [s for s in _SENT.findall(g) if s.strip()]
-    keep = [s for s in sents
-            if not (any(w in s for w in _WHEN)
-                    and any((h[0] if isinstance(h, (tuple, list)) else str(h))
-                            == "抢答到岗时间" for h in _cli.greeting_hits(s)))]
+    hello = _cli._GREETING_OPENING.match(g)
+    prefix = hello.group() if hello else ""
+    sents = [s for s in _SENT.findall(g[len(prefix):]) if s.strip()]
+    keep = [s for s in sents if not _AVAILABILITY_ONLY.fullmatch(s.strip())]
     if len(keep) == len(sents):
         return "", "没有抢答到岗时间那一句"
-    out = "".join(keep).strip()
+    out = prefix + "".join(keep).strip()
     if len(re.sub(r"\s", "", out)) < 40:
         return "", "删完剩下的太短"
-    if "？" not in out and "？" in g:
-        return "", "删完就没有问句了 —— 打招呼要留一个问题给对方"
+    if len(re.sub(r"\s", "", out)) > _cli.GREETING_MAX:
+        return "", "删完仍然超字数"
     before = {h[0] if isinstance(h, (tuple, list)) else str(h)
               for h in _cli.greeting_hits(g)}
     after = {h[0] if isinstance(h, (tuple, list)) else str(h)
@@ -113,28 +110,15 @@ def trim(greeting: str) -> tuple[str, str]:
     if ms:
         rest = rest[ms.end():].lstrip()
     else:
-        # **整句就是铺垫时，删整句。**
-        #
-        # 实测 2026-08-30：23 份「开场铺垫」里 **22 份**后面不是句号或冒号 ——
-        # 也就是说匹配到的那一截几乎都不是独立的铺垫句，而是**真句子的开头**。
-        # 那 22 份里两类：
-        #
-        #     我想应聘 + 智能体平台资深产品经理。   ← 整句都是铺垫，该删整句
-        #     看到岗   + 位写「不要求编程基础…」    ← 有内容，一个字都不该删
-        #
-        # 只删掉匹配那一截会把话截成半句 —— `_SEP` 那条判据挡的就是这个，
-        # 它是对的。而**整句删掉**之后剩下的正是该占第一行的东西：实测那
-        # 16 份删完从「Claude、Cursor、Dify 这些平台我每天…」
-        # 「JD 那句「技术是门票…」」起头。
-        #
-        # 三道闸门保着：这一句要短（`_PAD_SENTENCE_MAX`，长了多半带着正文）、
-        # 后面要真有正文、以及下面那道**检查器验收**（新的必须是旧的真子集）。
+        # 只删独立短句，带有后半句时不能保证不丢失经历。
         e = _SENT_END.search(body)
         if not e:
             return "", "铺垫后面不是句号或冒号，删了会剩半句"
         sent, rest = body[:e.end()], body[e.end():].lstrip()
         if len(sent) > _PAD_SENTENCE_MAX:
             return "", "开头那句太长，多半带着正文，不敢整句删"
+        if re.search(r"[，,；;]", sent):
+            return "", "首句可能含有经历，保留原文"
         if not rest:
             return "", "删完剩下的太短"
         pad = sent.strip()
@@ -211,12 +195,18 @@ def main(argv=None) -> int:
         print(f"  …另有 {len(rows) - 5} 份")
     # 「先谈钱」不删 —— 那是该问的问题，只是问错了地方。报出来让人挪。
     money = []
+    resume_hints = 0
     for f in sorted((ROOT / "users" / user / "documents" / "applications")
                     .glob("*/outreach.md")):
         g = _ap._greeting_of(f.read_text(encoding="utf-8", errors="replace"))
+        if g and _cli._RESUME_CLAIM.search(re.sub(r"\s", "", g)):
+            resume_hints += 1
         if g and any((h[0] if isinstance(h, (tuple, list)) else str(h)) == "先谈钱"
                      for h in _cli.greeting_hits(g)):
             money.append(f.parent.name)
+    if resume_hints:
+        print(f"  {resume_hints} 份含已投递或查阅简历的提示，投递前需改写，未自动删除。"
+              "用 python tools/check_outreach.py 查看具体内容。")
     if money:
         print(f"\n另有 {len(money)} 份在打招呼里谈钱 —— 不自动删："
               f"「30-50k 按几薪算」是该问的问题，只是不该问在这里"

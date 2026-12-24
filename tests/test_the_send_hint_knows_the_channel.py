@@ -76,7 +76,11 @@ class TheHintTellsHimWhereToPasteIt(unittest.TestCase):
 
     def test_the_no_chat_branch_names_the_alternative(self):
         """只说「没有聊天框」等于把他丢在原地。要说出该走哪儿。"""
-        self.assertIn("站内信", _cli.send_hint("猎聘", False))
+        hint = _cli.send_hint("猎聘", False)
+        self.assertIn("站内信", hint)
+        self.assertIn("没有就跳过", hint)
+        for args in (("猎聘", True), ("BOSS", False), ("猎聘", None)):
+            self.assertIn("再投简历", _cli.send_hint(*args))
 
     def test_the_unjudged_branch_does_not_assert(self):
         h = _cli.send_hint("猎聘", None)
@@ -144,7 +148,7 @@ class TheThreePlacesTellTheSameStory(unittest.TestCase):
 
     def test_the_template_no_longer_says_liepin_is_a_chat_box(self):
         """铁律 0 与渠道 1 的标题原来都写死「猎聘/BOSS 的聊天框」。"""
-        head = TPL[:TPL.index("### 这 200 字在回答一个问题")]
+        head = TPL[:TPL.index("### 主动联系时，先打招呼，再投简历")]
         self.assertNotIn("粘进猎聘/BOSS 的聊天框", head, "铁律 0 还是旧说法")
         self.assertNotIn("（猎聘 / BOSS 直聘聊天框）", head, "渠道 1 标题还是旧说法")
 

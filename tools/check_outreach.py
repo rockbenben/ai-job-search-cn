@@ -118,6 +118,12 @@ def problems_in(text: str) -> list:
     return out
 
 
+def _length_hint(text: str, label: str) -> None:
+    n = _dense(text)
+    if _cli.GREETING_TARGET < n <= _cli.GREETING_MAX:
+        print(f"提示 {label} 开场白有 {n} 字，建议精简到 50–{_cli.GREETING_TARGET} 字，复杂岗位可保留。")
+
+
 def _report(label: str, probs: list) -> None:
     print(f"✗ {label}")
     for section, p in probs:
@@ -140,6 +146,7 @@ def main(argv=None) -> int:
     bad = 0
     if a.stdin:
         text = sys.stdin.read()
+        _length_hint(text, "（标准输入）")
         probs = [("打招呼", p) for p in _cli.greeting_problems(text)]
         if probs:
             _report("（标准输入）", probs)
@@ -162,7 +169,9 @@ def main(argv=None) -> int:
             print(f"✗ {f}：找不到这个文件")
             bad += 1
             continue
-        probs = problems_in(f.read_text(encoding="utf-8", errors="replace"))
+        text = f.read_text(encoding="utf-8", errors="replace")
+        _length_hint(_ap._named_section(text, "打招呼"), str(f))
+        probs = problems_in(text)
         if probs:
             _report(str(f), probs)
             bad += 1

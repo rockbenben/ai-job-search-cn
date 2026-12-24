@@ -155,6 +155,10 @@ class TheSameQuestionOnManyJobsIsReported(unittest.TestCase):
                                                lambda *a, **k: "u"):
                 return ap.check_greeting_questions_are_about_this_job({}, {})
 
+    def test_chat_invitations_can_repeat(self):
+        self.assertEqual(self._run({"甲_岗": "您好，我做过商品管理。方便聊聊吗？",
+                                    "乙_岗": "您好，我负责过商家后台。方便聊聊吗？"}), [])
+
     def test_the_same_question_on_two_jobs_is_reported(self):
         q = "您好，我做过很多。想了解这个岗主要服务哪几类团队？"
         out = self._run({"A公司_岗": q, "B公司_岗": q})
