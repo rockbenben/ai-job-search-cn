@@ -65,11 +65,12 @@ export function loadDelta(user = ""): Delta {
   try {
     // 按活动用户分键（同 `hidden.ts` 的 `userKey`）：这份增量是**按岗位 id 存的**，
     // 而同一个岗被两个用户抓到时 id 相同——不分键，甲标的「不投」会盖在乙的名单上。
-    const raw = localStorage.getItem(userKey(KEY, user))
-      ?? (user ? localStorage.getItem(KEY) : null);
+    const raw = localStorage.getItem(userKey(KEY, user));
     if (raw) return new Map(Object.entries(JSON.parse(raw) as Record<string, boolean>));
-    // v1 存的是「本机排除的 id」的扁平数组——那时盘上那份根本没参与，
-    // 所以里面每一条都正好是「我在这里标的不投」，直接当 true 收下。
+    // 旧全局键没有所有者，只有匿名快照还能读它。新用户不能继承他人的
+    // 「不投」增量，即使同一个岗位恰好有相同 ID。
+    if (user) return new Map();
+    // v1 存的是「本机排除的 id」的扁平数组，匿名模式收为 true。
     const old = localStorage.getItem(KEY_V1);
     if (old) return new Map((JSON.parse(old) as string[]).map((id) => [id, true]));
   } catch {

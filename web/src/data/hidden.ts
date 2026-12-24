@@ -97,9 +97,9 @@ export const EMPTY: HiddenPrefs = {
 
 export function loadHidden(user = ""): HiddenPrefs {
   try {
-    // 这个用户自己那份；没有就退回旧的全局键（升级前存的，归当时在用的人）。
-    const raw = localStorage.getItem(userKey(KEY, user))
-      ?? (user ? localStorage.getItem(KEY) : null);
+    // 旧全局键没有所有者，不能推断归属。命名用户只读自己的键，
+    // 否则升级后每个新用户都会继承旧用户的隐藏规则，静默少看职位。
+    const raw = localStorage.getItem(userKey(KEY, user));
     if (!raw) return EMPTY;
     const d = JSON.parse(raw);
     // 逐字段兜底：**存量结构少一个键不该让整份偏好失效**。
