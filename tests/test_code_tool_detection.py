@@ -255,7 +255,9 @@ class TestCodeToolDetection(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("已识别为 Codex", out)
         self.assertIn("按当前会话提供的浏览器工具自动选择", out)
-        self.assertNotIn("Claude Code 用浏览器扩展", out)
+        self.assertIn("优先用浏览器扩展", out)
+        self.assertIn("无需提前安装", out)
+        self.assertNotIn("Claude Code 优先用浏览器扩展", out)
         self.assertNotRegex(out, doctor._SLASH_CMD)
 
     def test_main_says_which_tool_it_thinks_it_is_for_everyone(self):

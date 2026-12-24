@@ -233,15 +233,15 @@ python tools/doctor.py
 | 并行子代理 / 双角色审稿 / parallel sub-agents | Agent tool | 单会话分两轮：先按起草者产出，再显式切换为审稿者重读并修订；两轮都不省略 |
 | Gmail 读取 | mcp__claude_ai_Gmail__*（Connectors 连接 Gmail） | 无 → `workflows/job-gmail-sync.md` 全流程跳过并说明原因 |
 | Notion 写入 | Notion MCP（OAuth） | 无 → `workflows/job-notion-sync.md` 全流程跳过并说明原因 |
-| 浏览器取数与页面操作（含登录态） | 用你所在工具自带的浏览器能力；逐家落点与登录态差异见 `workflows/reference/cdp-portals.md` | `site:` 域名限定搜索兜底（见 `workflows/job-scrape.md`） |
+| 浏览器取数与页面操作（含登录态） | 按「执行时自动选择浏览器」选择工具并核实账号，见 `workflows/reference/cdp-portals.md` | `site:` 域名限定搜索兜底（见 `workflows/job-scrape.md`） |
 | PDF 编译与文本层校验 | typst compile / **`pdftotext -layout -enc UTF-8`**（**`-enc UTF-8` 不是可选的**：不给它，中文 Windows（cp936）上抽出来的中文简历会变成一份「没有汉字」的文本，结论就是灾难性假警报）；装了 Python 还可以 `tools/verify_pdf.py <pdf> --cjk --contains <手机号>`，一次查完乱码、汉字占比、联系方式 | 无 typst → 交付 .typ 源文件并说明编译方法 |
 
 ### 取数渠道的顺位（别搞反）
 
 1. **平台自己的公开 API** —— 有就用：结构化 JSON、免登录、不碰用户账号。
    猎聘在这一档，对它来说 CLI **优于**浏览器提取，不是退而求其次
-2. **你所在工具自带的浏览器能力** —— 要登录态、要在页面上点填滚，或平台挂了反爬时的首选
-3. **web-access skill（CDP 代理）** —— 工具自带能力够不着时才用；第三方全局技能，本仓库不附带
+2. **浏览器扩展与直控工具** —— 按 `workflows/reference/cdp-portals.md`「执行时自动选择浏览器」选择，优先 Agent 官方浏览器扩展，其次 Ego Lite，再用其他直控工具。
+3. **CDP 调试连接** —— 直控工具不可用时先用已连接的 CDP，最后才用 CDP 代理（如 `web-access`）。
 4. **`site:` 域名限定网络搜索** —— 都没有时的兜底，信息更少，要如实说明。
 
 **不要为了凑第 1 层去破解反爬。** BOSS 直聘 / 前程无忧 / 智联这三家没有可用的免登录

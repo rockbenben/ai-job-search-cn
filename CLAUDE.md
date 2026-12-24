@@ -17,11 +17,9 @@
 - Notion 写入 → Notion MCP（OAuth）
 - 浏览器取数与页面操作（含登录态） → **先用 Claude 浏览器扩展**
   （`mcp__claude-in-chrome__*`：`tabs_context_mcp` 拿标签页上下文、`navigate`、
-  `computer` 点击/输入/截图、`read_page` 读可达性树）。它驱动的就是用户自己那个
-  已登录的 Chrome，登录态天然带着，用户不必再装第三方东西。
-  **只有扩展不可用或够不着时**，才退到 `web-access` skill 的 CDP 代理
-  （第三方全局技能，本项目不附带，自管代理与封号风险提示）。
-  两者都没有 → `site:` 域名限定搜索兜底。
+  `computer` 点击/输入/截图、`read_page` 读可达性树）。先核实当前窗口和网站账号。
+  扩展不可用时按 `workflows/reference/cdp-portals.md`「执行时自动选择浏览器」继续，先尝试已有的 Ego Lite 和其他直控工具。
+  所有浏览器方式都不可用时再用 `site:` 搜索公开内容。
   ⚠️ 但**先看平台有没有公开 API**（猎聘就有，走它的 CLI 比读页面干净得多）——
   完整顺位见 `AGENTS.md`「取数渠道的顺位」，浏览器只是其中的第 2、3 层。
 

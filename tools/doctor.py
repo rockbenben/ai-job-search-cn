@@ -322,13 +322,13 @@ CJK_FONTS = ("noto sans sc", "source han sans", "microsoft yahei", "simhei", "de
 #: Claude 扩展那句「登录态天然带着」写，那是假话；差异写在 SETUP.md 3.1 与
 #: `workflows/reference/cdp-portals.md`。
 BROWSER_BACKEND = {
-    "claude": "Claude Code 用浏览器扩展",
-    "codex": ("Codex 按当前会话提供的浏览器工具自动选择；"
-              "桌面浏览器或已连接的浏览器工具优先，登录状态以实际页面为准"),
-    "workbuddy": ("WorkBuddy 自带浏览器自动化（agent-browser），首次使用会自动装好；"
-                  "它开的是独立浏览器，BOSS / 智联要在里面各登录一次"),
+    "claude": "Claude Code 优先用浏览器扩展",
+    "codex": ("Codex 按当前会话提供的浏览器工具自动选择，"
+              "优先用浏览器扩展，再尝试已有的 Ego Lite 和其他工具"),
+    "workbuddy": ("WorkBuddy 优先用浏览器扩展，其次用已有的 Ego Lite 或其他工具。"
+                  "使用自带的 agent-browser 时可能要单独登录"),
 }
-BROWSER_BACKEND_DEFAULT = "先检查当前会话提供的工具，再使用可用的浏览器能力"
+BROWSER_BACKEND_DEFAULT = "自动选择现有浏览器，优先用浏览器扩展，登录状态以页面为准"
 
 
 def browser_backend(tool: str) -> str:
@@ -443,35 +443,11 @@ def probe_env() -> list[dict]:
                "缺它时 /job-apply 的视觉检查会如实标注「未执行」，不影响出 PDF",
     })
 
-    # 浏览器能力**不是这个仓库的依赖**，它由你所在的 AI 工具提供：Claude Code
-    # 是浏览器扩展（驱动用户已登录的 Chrome），WorkBuddy 是自带的 agent-browser
-    # （独立 Chromium，登录态要在里面登一次）——落点正本见 BROWSER_BACKEND。
-    # web-access 那个 CDP skill 只是**工具自带能力够不着时的兜底**。
-    #
-    # 所以这里不能像探 typst 那样报「未检测到 → 快去装」：脚本探不到 MCP 连接，
-    # 探不到 CDP skill 也不代表用户没有浏览器能力。误报会把人推去装一个第三方
-    # 全局技能，而他其实已经有扩展了。ok=None 表示「这项由工具决定，不作判定」。
-    home = Path(os.path.expanduser("~"))
-    tool = detect_code_tool()
-    cdp = False
-    # WorkBuddy 不读 `~/.claude/skills/`（5.9.3 bundle 里 `.claude/` 只出现在写权限
-    # 白名单，`CLAUDE.md` 0 命中），那份为 Claude 装的 CDP skill 在它这边用不上；
-    # 照旧探测会白送一句「你另外还装了一个备用的抓取方式」——是一句假话。
-    if tool == "codex":
-        # Codex 的技能发现根与旧版安装位置；别把只装给 Claude 的技能报成可用。
-        cdp = any((home / folder / "skills" / "web-access").is_dir()
-                  for folder in (".agents", ".codex"))
-    elif tool != "workbuddy" and (home / ".claude").is_dir():
-        cdp = (home / ".claude" / "skills" / "web-access").is_dir() or bool(
-            list((home / ".claude" / "plugins").glob("**/web-access")))
+    # 本机文件无法证明当前会话能控制浏览器。连接与账号由执行工作流时核实。
     items.append({
         "key": "browser", "label": "浏览器取数", "optional": True,
         "ok": None,
-        # 面板与终端都会原样显示这句，所以不写「CDP skill」这种未解释的英文码；
-        # 「兜底技能」同理——「技能」是本仓库的内部概念，用户不该为了看懂一句提示
-        # 先去认识 skill 是什么。说它做的事就够了。
-        "detail": (f"由你的 AI 工具提供，{browser_backend(tool)}"
-                   + ("；你另外还装了一个备用的抓取方式" if cdp else "")),
+        "detail": browser_backend(detect_code_tool()),
         "unlocks": "登录后抓 BOSS 直聘、智联招聘、前程无忧",
         "fix": "",
     })
@@ -503,7 +479,7 @@ def check_env() -> dict:
         if it["fix"]:
             print(f"      {it['fix']}")
     for it in notes:
-        print(f"\n      {it['label']}不用你装：{it['detail']}。")
+        print(f"\n      {it['label']}无需提前安装。{it['detail']}。")
         print(f"      用来{it['unlocks']}。")
     return {it["key"]: it["ok"] for it in items}
 

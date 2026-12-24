@@ -43,7 +43,7 @@
 | **② 要出简历 PDF 就装** | Typst（中文字体一般已自带） | `/job-cv` 编译定制简历（不装则交付 `.typ` 源文件）、`/job-resume` 用它验页数（不装就跳过页数这项并说明）。**`/job-apply` 不出简历**——它发主简历，定制走 `/job-cv` |
 | **③ 强烈建议装** | Python 3.10+（流水线全程只用标准库） | 总览页和搜索记录、预筛、刷新数据等辅助步骤，详见 [Python 用途](#python-用途) |
 | ④ 可选 | poppler（提供 `pdftotext` 与 `pdftoppm`） | 简历 PDF 的文本层校验与视觉检查（不装则跳过并说明；两个都在 poppler 里，一条安装命令带齐） |
-| ⑤ 可选·进阶 | 能开浏览器的 AI 工具（Claude Code 装 Claude 浏览器扩展；WorkBuddy 用自带的 `agent-browser`） | BOSS 直聘 / 智联 / 前程无忧（没有则退 `site:` 兜底）。见 3.1 |
+| ⑤ 可选·进阶 | AI 工具可操作的浏览器（自动选择，无需提前配置） | BOSS 直聘 / 智联 / 前程无忧（没有则退 `site:` 兜底）。见 3.1 |
 | ⑥ 可选·进阶 | Gmail / Notion MCP 连接器 | `/job-gmail-sync`、`/job-notion-sync`（不装则整体跳过） |
 | ⑦ 只有改 CLI 代码才需要 | Bun | 跑 `bun test`（CLI 的单元测试）。日常使用完全不需要 |
 
@@ -316,86 +316,44 @@ Pop-Location
 
 ### 3.1 可选：BOSS 直聘 / 智联招聘 / 前程无忧要怎么开
 
-这三家没有免登录接口，只能**通过浏览器**读（页面结构与实测见
-[`workflows/reference/cdp-portals.md`](workflows/reference/cdp-portals.md)）。
-驱动浏览器有两个顺位，**先看第一个够不够**：
+**先用现有工具跑一轮。** 填好基本资料后输入 `/job-auto`，助手会自动选择浏览器。你不用先装插件、开调试端口或挨个登录招聘网站。
 
-#### 顺位 1（推荐）：用你 AI 工具自带的浏览器能力
+- **能看到职位**就继续用。想让推荐更贴合，可以在招聘网站里设置期望岗位和城市。
+- **提示缺少网站权限**时，核对域名后在扩展里允许访问。需要登录、扫码或验证时，在助手提示的窗口完成，回到对话说「已处理」。助手会在原标签页继续。
+- **没有可用浏览器**时，猎聘仍可免登录搜索。其余三家会改搜公开网页，能看到的信息可能较少。
 
-**这一档不需要装本仓库以外的任何东西**，按你用的工具对号入座：
+#### 什么时候值得加装浏览器工具
 
-- **Claude Code**：装了 Claude 浏览器扩展就已经具备。它驱动你自己那个日常
-  Chrome，**登录态天然带着**——你在 BOSS / 智联登录过，它就能读到你能读的东西；
-  在页面上点、填、滚动这类 GUI 操作也是它的强项。
-- **WorkBuddy**：自带 `agent-browser` 浏览器自动化，首次使用自动装好。
-  ⚠️ 它开的是**独立的 Chromium**，不是你日常那个 Chrome——BOSS 直聘与智联招聘
-  要在这台浏览器里各登录一次，之后同一会话内登录态保留。命令形态与会话模型见
-  `workflows/reference/cdp-portals.md`「WorkBuddy：自带的 `agent-browser`」。
-- **其它工具**：用它自带的浏览器能力即可。
+如果公开网页的结果不够用，优先连接 AI 工具的官方浏览器扩展，方便沿用日常浏览器里的账号。
+如果没有合适的扩展，也没有其他能用的浏览器，可以考虑安装 [Ego Lite](https://github.com/citrolabs/ego-lite#quick-start)。
+首次启动时，你可以选择从 Chrome 导入数据，包括已有登录状态。这次导入只在首次设置时进行。以后在 Chrome 里重新登录，Ego Lite 不会自动跟着更新。登录失效时，需要在 Ego Lite 窗口里手动登录。
+不想导入数据，也可以只在需要时登录对应网站。
 
-三者都由工具提供，**不是本仓库要你装的东西**；别把「要装什么」列成缺失去催用户。
+<details>
+<summary>助手如何选择浏览器</summary>
 
-你最少要做的一件事：**在 BOSS 直聘和智联招聘各登录一次**（前程无忧不用登录也能读）。
-登录后顺手在站内把「求职期望」设准——`/job-scrape` 会先读你的站内期望，搜出来的岗明显更对口。
+你指定了窗口，或任务已经在某个窗口进行时，助手会沿用它。新任务默认依次尝试现有的工具，找到能用的就停。
 
-#### 顺位 2（没有扩展时）：装一个 CDP skill
+1. AI 工具的官方浏览器扩展。
+2. Ego Lite。
+3. 其他能直接操作浏览器的工具，例如 WorkBuddy 的 `agent-browser`。它使用独立浏览器，可能需要单独登录。
+4. 已连接的浏览器调试工具，例如 Chrome DevTools。
+5. 已配置的调试代理，例如 `web-access`。
 
-1. **一个能驱动登录态 Chrome 的 CDP skill —— ⚠️ 本项目不附带，需你自己装一次。**
+具体规则见[执行时自动选择浏览器](workflows/reference/cdp-portals.md#执行时自动选择浏览器)。
 
-   仓库里只有各族 `skills/` 下那几个自带技能（族名见 `tools/_entries.py` 的
-   `SHELL_FAMILIES`，技能清单见 `workflows/INDEX.md`）。CDP 那一层
-   （连上你日常 Chrome、取 DOM、开关后台 tab）是**独立的第三方 skill**，装在你的用户
-   全局目录（`~/.claude/skills/`），不在本仓库里。
-
-   实测可用的一个是 **[`web-access`](https://github.com/eze-is/web-access)**
-   （MIT，作者 一泽 Eze）。装法任选其一：
-
-   ```bash
-   # Plugin 方式（推荐，可随上游更新）
-   claude plugin marketplace add https://github.com/eze-is/web-access
-   claude plugin install web-access@web-access --scope user
-
-   # 或者手动 clone
-   git clone https://github.com/eze-is/web-access ~/.claude/skills/web-access
-   ```
-
-   也可以直接让 Claude 装：`帮我安装这个 skill：https://github.com/eze-is/web-access`
-
-   **本项目不绑定这一个实现。** `workflows/reference/cdp-portals.md` 的流程只用到四种
-   能力——连 Chrome 的 remote-debugging 端口、按 CSS 选择器取 DOM、开关后台 tab、截图。
-   任何提供这四种能力的 skill 都能替代；换了别的实现，把该文件里出现的 `web-access`
-   读作「你那个 CDP skill」即可。
-
-   > 装完后**它自己还有前置条件**：Node.js 22+，以及在 Chrome 地址栏打开
-   > `chrome://inspect/#remote-debugging` 勾选「Allow remote debugging for this browser
-   > instance」（可能要重启浏览器）。这些由该 skill 自己的前置检查负责提示，不是本项目管的。
-
-   **没有这层能力也完全能用本项目**：猎聘走 `liepin-search` CLI（免登录、仓库自带），
-   BOSS/智联/前程自动退到 `site:` 网络搜索兜底。覆盖不如 CDP 完整，`/job-scrape` 会在
-   报告里如实标注实际走的是哪条路径。
-2. **一个已在对应网站登录、并开启了 remote-debugging 的 Chrome**——`web-access` 复用
-   这个已登录会话，天然带着你的登录态；没有登录态浏览器，或 `web-access` 的前置检查
-   （`check-deps`）没通过，这三家就退到 `site:` 兜底（网络搜索检索公开索引页）。
-3. **在 BOSS / 智联站内设好你的「求职期望」**（岗位 + 城市，智联还能设到区）。
-   实测**智联**登录后裸搜索页已按期望过滤好（20/20 命中）；**BOSS 的裸页不行**（2/15），
-   必须带关键词查询——所以 `/job-scrape` 对这两家分开处理。站内期望仍值得设准
-   （它影响两家的推荐流），但它不是 BOSS 这一轮的替代方案。
-   **前程无忧看登录态**：登录后同样完全个性化（裸入口的页面标题直接变成你的期望岗位
-   与城市），未登录才退回关键词搜索——那时裸入口给的是本地泛招聘。2026-08-19 实测，
-   逐家记录见 cdp-portals.md。
+</details>
 
 **诚实说明（务必读）**：要点如下，**账号安全铁律与诚实边界的完整、权威版本以
 [`workflows/reference/cdp-portals.md`](workflows/reference/cdp-portals.md)
 为单一来源**（「账号安全铁律」「诚实边界」两节）——本处只列要点，日后收紧规则时
 以 cdp-portals.md 为准，不在此逐字重述：
 
-- **交互式 / 半自动，不是批量采集**：CDP 一次拿到的是当前页可见的有限结果，不承诺
+- **交互式 / 半自动，不是批量采集**：浏览器一次拿到的是当前页可见的有限结果，不承诺
   覆盖全站，更不是能像 `liepin-search` 那样跑批量的 CLI。
 - **有账号风控 / 封号风险**：走的是你自己的登录会话——保持低频、不批量开页，撞到
   验证码/滑块/风控提示立即停手、不硬闯，风险自担（细则见 cdp-portals.md）。
-- 覆盖方式是 **走浏览器为主、`site:` 兜底**——浏览器按上面那两个顺位取（先看工具
-  自带的，没有才装 CDP skill）。两个顺位都够不着、或浏览器结果稀薄时才退/补 `site:`，
-  报告里如实标注该轮实际走的是哪一层，不谎称走了浏览器。
+- 无法使用浏览器或只搜到少量结果时，助手会用 `site:` 限定招聘网站搜索公开网页，并在报告里说明实际使用的渠道。
 
 ## 4. 填写个人资料
 

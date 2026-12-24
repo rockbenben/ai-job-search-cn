@@ -259,37 +259,11 @@ Codex 桌面本次实测提供 `mcp__cua_repl` 与 `mcp__chrome_devtools`；CLI 
 `allowed-tools` 对其它宿主的声明不替代 Codex 自身工具与权限；咨询转入已授权的
 执行流程时，不再要求用户重新输入命令。
 
-「浏览器取数」这一行以前只写了 Claude 的落点。换到 WorkBuddy 时，AI 照着
-`AGENTS.md` 那句「Claude 浏览器扩展」去找 `mcp__claude-in-chrome__*`，找不到就
-判定「这个工具没有浏览器能力」，**直接退到 `site:` 兜底** —— 能力明明在，却用不上。
-三处一起改掉，让落点按当前工具对号入座：
+选择时区分控制方式。扩展连接优先，Ego Lite 排在其他直控工具之前。只有这些方式都不可用时才考虑调试连接，已有连接优先于代理。
+自检只提示使用方法，实际账号必须在目标页面核实。Ego Lite 仅首次设置可选迁移 Chrome 数据，后续登录失效需在自己的窗口里手动登录。WorkBuddy 的 `agent-browser` 使用独立浏览器。
 
-1. **能力对照表**（`AGENTS.md`）那一行改成中立的「用你所在工具自带的浏览器能力」，
-   逐家落点指向 `workflows/reference/cdp-portals.md`（它是权威）。
-2. **自检输出**（`tools/doctor.py::BROWSER_BACKEND`）按 `detect_code_tool()` 渲染那句，
-   不再写死「Claude Code 用浏览器扩展」。WorkBuddy 下会明说自带的 `agent-browser`
-   首次使用自动装好，并**如实说明它开的是独立 Chromium、登录态要登一次**；
-   `~/.claude/skills/web-access` 那份 CDP skill 在 WorkBuddy 下也不再被误报为
-   「你还装了备用抓取方式」（这家工具不读那个目录）。
-3. **壳的 `allowed-tools`**（`tools/_entries.py::BROWSER_BASH`）：WorkBuddy 的
-   `agent-browser` 是 Bash CLI，不是 MCP 工具。壳里没有 `Bash(agent-browser:*)`
-   时 `/job-scrape` 走顺位 1 会被逐次弹授权。现在按「工作流正文提到这项能力」
-   自动派生**程序名级**白名单（与 `PORTAL_BASH` / `_uses_portal()` 同构），
-   各族壳逐字一致，权限文件 `.claude/settings.json` 也由 `shared_grants()` 同步。
-   落点**不写进共用工作流正文** —— `AGENTS.md` 要求正文只写能力名、不点名工具。
-
-2026-11-19 补一格：**ego lite**（`ego-browser`，Citro Labs 的独立 Chromium，
-自带 Node 运行时）也是这一层的落点，**排在浏览器扩展之后、`web-access` 之前**
-（用户裁定，理由是登录态成本：扩展用日常 Chrome 不用额外做什么，ego 要单独维护登录，
-`web-access` 还要装并配一次代理）。它同样用命令行驱动，所以 `BROWSER_BASH` 里多了
-`Bash(ego-browser:*)`；登录态是 onboarding 时从 Chrome 导入的，之后独立维护。
-形状、API 与权限弹窗的处理见 `workflows/reference/cdp-portals.md`「ego lite」专节。
-
-⚠️ **登录态不是白来的，别把一家的说法照抄给另一家**：Claude 浏览器扩展驱动用户
-日常那个已登录的 Chrome，登录态天然带着；`agent-browser` 开的是**独立的
-Chromium**，BOSS / 智联要在它里面各登录一次，之后同一 daemon 会话内 cookies 才保留
-（见它 SKILL.md 里讲 daemon 与会话保留的那一节）。差异写进 `SETUP.md` 3.1 与
-`workflows/reference/cdp-portals.md`，自检那句也照实说。
+`tools/_entries.py` 的 `BROWSER_BASH` 只管程序名级授权，包括 `Bash(ego-browser:*)` 和 `Bash(agent-browser:*)`。
+各族入口与 `.claude/settings.json` 由生成器同步，授权列表的先后不决定执行顺序。
 
 ## 命令形式：正本带斜杠，显示时按宿主适配
 

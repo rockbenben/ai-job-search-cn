@@ -1,43 +1,4 @@
-"""讲「怎么用浏览器取数」的地方，三层顺位不能只讲两层。
-
-## 漏的总是第 1 层
-
-`AGENTS.md`「取数渠道的顺位（别搞反）」定的是四层，最上面那层根本不经过浏览器：
-
-| 顺位 | 用什么 | 为什么在这个位置 |
-|---|---|---|
-| 1 | **你所在 AI 工具自带的浏览器能力** | 驱动的就是用户自己那个已登录的 Chrome，登录态天然带着，用户不必装任何第三方东西 |
-| 2 | `web-access` skill 的 CDP 代理 | 只在没有第 1 层、或它够不着时才用。**第三方全局技能，本项目不附带** |
-| 3 | `site:` 域名限定搜索 | 前两层都没有时的兜底，字段少得多 |
-
-这套顺位在仓库里有五份副本。实测 `workflows/reference/search-queries.md` 写的是：
-
-    有 `web-access` skill 时走 CDP 流程，否则退到下面的 `site:` 兜底。
-
-**第 1 层整个不见了。** 执行者照它办，会跳过用户已经登录好的浏览器，
-直接去要求他装一个本项目并不附带的第三方全局技能——而那一层恰恰是
-`AGENTS.md` 反复强调「不要搞反」的那一层，也是唯一不需要用户额外做任何事的。
-
-`AGENTS.md` 还专门写过一句：「**「浏览器能力」不是这个仓库要你装的东西**，
-它由你所在的 AI 工具提供」。漏掉第 1 层，正好把这句话推翻了。
-
-## 2026-09-29 搬家之后：清单与实测各在一个地方
-
-顺位是四层（公开 API → 工具自带的浏览器扩展 → `web-access` 的 CDP 代理 → `site:`
-兜底）。上面那三条判据数的是**浏览器那三层**，一个字没放宽。
-
-`AGENTS.md` 那一节同时是常驻入口，agy / Codex 会静默截断它，所以逐家实测记录
-（BOSS 的 `code:37`、前程的阿里云 WAF、智联的端点 404）搬到了
-`workflows/reference/cdp-portals.md`「顺位的逐家实测」——那一份现在是权威，
-不再回头把权威指出去。`TheLadderStaysWhereItIsExecutable` 钉的就是这条边界：
-**四层清单按顺序 + 禁令 + 「浏览器能力不是要你装的」留在 `AGENTS.md`，
-逐家实测只能在 `cdp-portals.md` 那一节里。**
-
-## 判据
-
-一份文件只要同时讲到第 2 层（`web-access`）和第 3 层（`site:` 兜底），
-它就是在描述这套顺位——那它必须也讲第 1 层。判据不看措辞，看**这三层在不在**。
-"""
+"""核对 Agent 读到的浏览器选择顺序和各入口的指引。"""
 
 import re
 import unittest
@@ -45,73 +6,63 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-TIER1 = re.compile(r"工具自带的浏览器|自带的浏览器能力|浏览器扩展")
-TIER2 = "web-access"
-TIER3 = re.compile(r"`site:`|site: 兜底")
 
+class BrowserSelection(unittest.TestCase):
 
-def docs():
-    yield from sorted((ROOT / "workflows").rglob("*.md"))
-    # **`profile.example/` 也要扫** —— 上一版只在这里加了一段说明、没加这一行，
-    # 变异实测当场露馅：把旧文案放回去，整套测试照样全绿。
-    yield from sorted((ROOT / "profile.example").glob("*.md"))
-    # **`profile.example/` 也要扫。** `/job-setup` 从这里起手生成
-    # `profile/search-queries.md`（`job-setup.md` 第 5 步），所以模板里那份阶梯
-    # 会**原样进到每个新用户的资料里**。2026-10-14 那里还写着旧的两层
-    # （「有 web-access skill 时走 CDP，否则退 site:」——把第 1 层整个漏了），
-    # 而这份名单里没有它，所以没人拦。这已经是同一处漏网第二次了：
-    # 第一版只扫 workflows + AGENTS/CLAUDE，`SETUP.md` 里那句「CDP 为主、
-    # site: 兜底」也一直没人拦，直到把名单扩开。
-    # SETUP.md / README.md 也讲这套顺位，而且是**用户先读到**的那两份——
-    # 第一版只扫 workflows + AGENTS/CLAUDE，于是 SETUP.md 里那句
-    # 「覆盖方式是 CDP 为主、site: 兜底」（跳过第 1 层）一直没人拦。
-    for name in ("AGENTS.md", "CLAUDE.md", "SETUP.md", "README.md"):
-        p = ROOT / name
-        if p.is_file():
-            yield p
+    def test_browser_priority(self):
+        guide = section(CDP.read_text(encoding="utf-8"), "### 执行时自动选择浏览器")
+        rows = re.findall(r"^ +[|] (\d+) [|] ([^|]+) [|] (.+)$", guide, re.M)
+        self.assertEqual([(n, name.split("（")[0]) for n, name, _ in rows], [
+            ("1", "Agent 官方浏览器扩展"),
+            ("2", "Ego Lite"),
+            ("3", "其他直控工具"),
+            ("4", "已连接的 CDP"),
+            ("5", "CDP 代理"),
+        ])
+        for row, tool in zip(rows, ("扩展", "ego-browser", "agent-browser", "Chrome DevTools", "web-access")):
+            self.assertIn(tool, " ".join(row))
 
+    def test_ego_login_guidance(self):
+        for path in (CDP, ROOT / "README.md", ROOT / "SETUP.md"):
+            with self.subTest(path=path):
+                text = path.read_text(encoding="utf-8")
+                self.assertRegex(text, r"首次[^。]*导入[^。]*登录状态")
+                self.assertRegex(text, r"登录(?:失效|过期)[^。]*Ego Lite[^。]*手动登录")
 
-def describes_tiering(text: str) -> bool:
-    return TIER2 in text and bool(TIER3.search(text))
+    def test_no_guide_shortcuts_to_proxy_and_search(self):
+        files = [ROOT / name for name in ("AGENTS.md", "CLAUDE.md", "SETUP.md", "README.md")]
+        for folder in ("workflows", "profile.example", "docs"):
+            files.extend((ROOT / folder).rglob("*.md"))
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            if "web-access" in text and "site:" in text:
+                with self.subTest(path=path):
+                    self.assertIn("浏览器扩展", text)
+                    self.assertIn("Ego Lite", text)
+                    self.assertIn("执行时自动选择浏览器", text)
 
+    def test_browser_commands_send_agents_to_the_selector(self):
+        for family in (".agents", ".claude", ".codebuddy", ".workbuddy"):
+            for command in ("job-auto", "job-scrape", "job-apply", "job-refresh"):
+                with self.subTest(family=family, command=command):
+                    entry = ROOT / family / "skills" / command / "SKILL.md"
+                    self.assertIn("执行时自动选择浏览器", entry.read_text(encoding="utf-8"))
 
-class EveryCopyStatesAllThreeTiers(unittest.TestCase):
-
-    def test_the_scan_finds_copies(self):
-        """控制用例：真扫到了讲这套顺位的文件。"""
-        found = [p.name for p in docs()
-                 if describes_tiering(p.read_text(encoding="utf-8"))]
-        self.assertGreaterEqual(
-            len(found), 3,
-            f"只扫到 {found} 在讲浏览器顺位——判据大概失效了")
-
-    def test_the_authority_still_defines_it(self):
-        """控制用例：AGENTS.md 里那节还在，否则本测试没有依据。"""
-        self.assertIn(
-            "取数渠道的顺位", (ROOT / "AGENTS.md").read_text(encoding="utf-8"),
-            "AGENTS.md 里「取数渠道的顺位」一节不见了——本测试失去依据")
-
-    def test_no_copy_drops_tier_one(self):
-        bad = []
-        for p in docs():
-            text = p.read_text(encoding="utf-8")
-            if not describes_tiering(text):
-                continue
-            if not TIER1.search(text):
-                bad.append(p.relative_to(ROOT).as_posix())
-        self.assertEqual(
-            bad, [],
-            "这些地方讲了第 2、3 层，却没讲第 1 层：\n  " + "\n  ".join(bad)
-            + "\n执行者照它办，会跳过用户已经登录好的浏览器，"
-            "\n直接要求他装一个本项目并不附带的第三方全局技能。"
-            "\n（AGENTS.md：「「浏览器能力」不是这个仓库要你装的东西」）")
+    def test_entry_points_refer_to_the_shared_order(self):
+        for path in ("AGENTS.md", "CLAUDE.md", "workflows/job-scrape.md", "workflows/job-add-portal.md",
+                     "workflows/job-auto.md", "workflows/job-apply.md", "profile.example/search-queries.md",
+                     "docs/codex.md", "docs/tool-entries.md", "SETUP.md"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("执行时自动选择浏览器", text)
+                self.assertNotRegex(text, "两个浏览器顺位|两个顺位都|没有才装 CDP|已连接的浏览器工具优先")
 
 
 CDP = ROOT / "workflows" / "reference" / "cdp-portals.md"
 
 #: 四层清单，按顺序。少一层、换一层、把第 1 层挪到浏览器之后，都在这里红。
-LADDER = ("平台自己的公开 API", "你所在工具自带的浏览器能力",
-          "web-access skill（CDP 代理）", "`site:` 域名限定网络搜索")
+LADDER = ("平台自己的公开 API", "浏览器扩展与直控工具",
+          "CDP 调试连接", "`site:` 域名限定网络搜索")
 
 #: 从 `AGENTS.md` 搬走的逐家实测记录。它们出现在 `AGENTS.md` 就是搬家搬漏了，
 #: 出现在 `cdp-portals.md` 的「顺位的逐家实测」之外就是权威没落到位。
