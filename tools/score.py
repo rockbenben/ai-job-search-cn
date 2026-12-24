@@ -55,7 +55,8 @@ import scoring  # noqa: E402
 #: 两代的差别：分数带不带 `/100`、「综合得分」带不带 `**`、结论是 `##` 还是
 #: `###`、表里有没有那一行「综合」。
 _EV_PAY = re.compile(
-    r"^(\|\s*薪资与职级\s*\|\s*)(\d+|信息缺失（不计入）|信息缺失|不计入|—|-)(\s*(?:/\s*100\s*)?\|\s*)(.*?)(\s*\|\s*)$", re.M)
+    r"^(\|[ \t]*薪资与职级[ \t]*\|[ \t]*(?:\d+%[ \t]*\|[ \t]*)?)"
+    r"(\d+|信息缺失（不计入）|信息缺失|不计入|—|-)([ \t]*(?:/[ \t]*100[ \t]*)?\|[ \t]*)([^|\n]*?)([ \t]*\|[ \t]*)$", re.M)
 #: 这一行**可有可无**（老格式没有），有就跟着改。
 _EV_TOTAL = re.compile(
     r"^(\|\s*\*{0,2}综合\*{0,2}\s*\|\s*\*{0,2})(\d+)(\s*(?:/\s*100\s*)?\*{0,2}\s*\|)", re.M)
@@ -80,7 +81,8 @@ def patch_evaluation(text, old, new):
     mp, ms, mv = (_EV_PAY.search(text), _EV_SCORE.search(text),
                   _EV_VERDICT.search(text))
     mt = _EV_TOTAL.search(text)          # 老格式没有这一行
-    if not (mp and ms and mv):
+    if not (mp and ms and mv) or any(rx.search(text, match.end()) for rx, match in (
+            (_EV_PAY, mp), (_EV_SCORE, ms), (_EV_VERDICT, mv), (_EV_TOTAL, mt)) if match):
         return None
     vm = _EV_VSCORE.match(mv.group(2).strip())
     v_word = vm.group(1) if vm else mv.group(2).strip()
@@ -111,7 +113,7 @@ def _bounds(user: str):
             salary_profile.annual_expect(user, ROOT))
 
 
-def plan(user: str, deep: bool = False) -> tuple[list, dict]:
+def plan(user: str, deep: bool = False, *, keys=None) -> tuple[list, dict]:
     """算出要改哪些。返回 `(改动列表, 计数)`，不写盘。
 
     `deep=True` 换成盯**深评**那一批，而且只动薪资那一维（连带综合分与结论）。
@@ -153,6 +155,8 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
                      "要判断的三维不全": 0, "薪资信息缺失": 0,
                      "评估文件和库对不上": 0, "深评但没找到评估文件": 0}
     for key, v in seen.items():
+        if keys is not None and key not in keys:
+            continue
         if not isinstance(v, dict):
             continue
         b = v.get("rank_breakdown") or {}
@@ -210,6 +214,14 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
             # 会把旧数顶回来（这正是原来整块跳过深评的理由）。
             doc_stamp = _cli._stamp_of(doc)
             txt = doc.read_text(encoding="utf-8")
+            # 复核明确要求保留数字，或原总分无法由已有加减分复算时，避免覆盖人工决策。
+            import export_web_data as ex
+            saved = {x["name"]: x["score"] for x in ex.parse_dimensions(txt)}
+            if ("保留原数字" in txt
+                    or any(saved.get(k) != val for k, val in dims.items())
+                    or scoring.composite(dims, scoring.adjust_of(b), weights=weights) != v["rank_score"]):
+                skip["需核对原评分或复核记录"] = skip.get("需核对原评分或复核记录", 0) + 1
+                continue
             got = patch_evaluation(
                 txt,
                 (dims["薪资与职级"], v["rank_score"],
@@ -222,8 +234,24 @@ def plan(user: str, deep: bool = False) -> tuple[list, dict]:
             row["doc"], row["text"] = doc, got
             row["doc_stamp"] = doc_stamp
             row["original_text"] = txt
+            outreach = doc.with_name("outreach.md")
+            if outreach.is_file():
+                stamp = _cli._stamp_of(outreach)
+                source = outreach.read_text(encoding="utf-8")
+                updated = patch_outreach_header(source, *row["old"][1:], score, verdict)
+                if updated != source:
+                    row["outreach"] = dict(doc=outreach, doc_stamp=stamp, text=updated,
+                                           original_text=source)
         out.append(row)
     return out, skip
+
+
+def patch_outreach_header(text, old_score, old_verdict, score, verdict):
+    """仅同步与旧评分完全一致的抬头，保留正文和历史说明。"""
+    head, sep, body = text.partition("\n## ")
+    old = f"- 评分：{old_score} 分，属于「{_cli.strip_triage(old_verdict)}」"
+    new = f"- 评分：{score} 分，属于「{_cli.strip_triage(verdict)}」"
+    return re.sub("^" + re.escape(old), new, head, count=1, flags=re.M) + sep + body
 
 
 def apply(user: str, rows: list, today: str) -> None:
@@ -260,8 +288,11 @@ def apply(user: str, rows: list, today: str) -> None:
             v["rank_score"] = r["score"]
             v["rank_verdict"] = r["verdict"]
             if r.get("doc") is not None:
-                written_stamp = _cli.atomic_write(r["doc"], r["text"], expect=r["doc_stamp"])
-                written.append((r, written_stamp))
+                for change in (r, r.get("outreach")):
+                    if change:
+                        written_stamp = _cli.atomic_write(change["doc"], change["text"],
+                                                          expect=change["doc_stamp"])
+                        written.append((change, written_stamp))
         _cli.atomic_write(p, json.dumps(store, ensure_ascii=False, indent=1),
                           encoding="utf-8", expect=stamp)
     except Exception:
@@ -277,6 +308,7 @@ def main(argv=None) -> int:
     ap_.add_argument("--deep", action="store_true",
                      help="改深评那一批的薪资维（连评估文件一起改）")
     ap_.add_argument("--user", default="", help=_cli.HELP_USER)
+    ap_.add_argument("--key", action="append", help="只处理指定的岗位编号，可重复传入")
     ap_.add_argument("--today", default="")
     a = ap_.parse_args(argv)
     # **在任何一条早退之前就验。** 这几个工具都有「只报不写」的那条路，
@@ -285,7 +317,7 @@ def main(argv=None) -> int:
     _today = _cli.parse_today(a.today)
     user = _cli.pick_user(a.user or "", root=ROOT)
     try:
-        rows, skip = plan(user, deep=a.deep)
+        rows, skip = plan(user, deep=a.deep, keys=a.key)
     except ValueError as exc:
         ap_.error(str(exc))
     if skip.get("读不出底线或期望区间"):
@@ -300,7 +332,7 @@ def main(argv=None) -> int:
             if _cli.strip_triage(r["old"][2]) != _cli.strip_triage(r["verdict"])]
     for r in rows[:12]:
         o = r["old"]
-        print(f"  {str(o[1]):>3}→{r['score']:<3} "
+        print(f"  {r['key']} {str(o[1]):>3}→{r['score']:<3} "
               f"{_cli.strip_triage(o[2]) or '—':<8}→ "
               f"{_cli.strip_triage(r['verdict']):<8}"
               f"{(r['entry'].get('title') or '')[:30]}")

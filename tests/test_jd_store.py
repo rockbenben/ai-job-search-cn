@@ -109,6 +109,19 @@ class RoundTrip(unittest.TestCase):
 
 
 class MergeFillsBlanksOnly(unittest.TestCase):
+    def test_conflicting_offers_do_not_mix_months_and_salary(self):
+        for existing, blocked in [({"salary": "20-35k"}, "salaryMonths"),
+                                  ({"salaryMonths": 13}, "salary")]:
+            with self.subTest(existing=existing), _Repo() as r:
+                job = {"url": "https://x/1", "title": "某岗"}
+                r.seen({"a": {**job, **existing}})
+                st.save("张三", {**job, "description": BODY, "salary": "15-25k·14薪",
+                               "salaryMonths": 14, "eduLevel": "本科"})
+                result = st.merge_into_seen("张三", apply=True)
+                self.assertNotIn(blocked, r.read()["a"])
+                self.assertEqual(r.read()["a"]["eduLevel"], "本科")
+                self.assertEqual(len(result["conflicts"]), 1)
+
     def test_blank_fields_are_filled(self):
         with _Repo() as r:
             r.seen({"a": {"url": "https://x/1", "title": "某岗", "status": "new"}})

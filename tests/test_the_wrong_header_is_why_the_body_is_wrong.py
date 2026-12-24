@@ -276,8 +276,9 @@ class TheCausalClaimIsAlreadyInTheSpec(unittest.TestCase):
 
     def test_the_field_is_the_source_of_truth(self):
         """文件错、字段对 —— 反过来就不该改抬头了。"""
-        i = AUDIT.index('real = "猎头" if e.get("isHeadhunter") else "直招"')
-        self.assertIn("said != real", AUDIT[i:i + 200])
+        self.assertTrue(_cli.via_headhunter({"isHeadhunter": True}))
+        self.assertFalse(_cli.via_headhunter({"isHeadhunter": False}))
+        self.assertIsNone(_cli.via_headhunter({"isHeadhunter": None}))
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

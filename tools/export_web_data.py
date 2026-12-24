@@ -1209,7 +1209,7 @@ def short_rule(t: str, cap: int = 26) -> str:
     return (t[:cut] if cut >= 8 else t[:cap]) + "…"
 
 
-def top_exclusions(jobs: list, user: str) -> list:
+def top_exclusions(jobs: list, user: str, verified=None) -> list:
     """他自己划的那几条排除，各挡掉了多少个岗。按个数倒序，最多三条。
 
     ## 面板上原来只有一个总数
@@ -1241,7 +1241,7 @@ def top_exclusions(jobs: list, user: str) -> list:
         gate, _inner = _cli.gate_in_verdict(raw)
         if gate != "候选人明确排除":
             continue
-        reasons.append(_cli.exclusion_reason(raw))
+        reasons.append(_cli.exclusion_reason(raw) or (verified or {}).get(j.get("id"), ""))
     if len(reasons) < 20:
         return []                       # 样本太小，排不出「哪条最贵」
     # **搁置的不算，和上面那一行同一个口径。** 于是这几个数会比自检报的
@@ -4460,9 +4460,15 @@ def main(argv=None, *, show_next_step=True) -> int:
             exact_files[path.stem] = detail
             if detail.get("url"):
                 cached_details.add(detail)
+    from validate_evaluations import verified_exclusion
+    candidate_path = ud / "profile" / "candidate.md"
+    candidate = candidate_path.read_text(encoding="utf-8", errors="replace") if candidate_path.is_file() else ""
+    verified = {}
     for job in jobs:
         entry = source_entries[job["id"]]
         actual = exact_files.get(job["id"]) or detail_for(cached_details, entry)
+        if rule := verified_exclusion(entry, candidate, actual):
+            verified[job["id"]] = rule
         job["roleFit"] = role_fit(entry, actual, job.get("score"))
         if actual and is_partial(actual):
             job["partialDescription"] = True
@@ -4939,13 +4945,12 @@ def main(argv=None, *, show_next_step=True) -> int:
     # （「先建资料：跑 /job-setup」）**永远触发不到**。资料还是占位符时，面板会跳过
     # 这一条、直接建议去抓职位/去投递，而那时候投出去的材料里全是 [YOUR_NAME]。
     # 这是整条流水线最靠前的一道守卫，不能靠一个常量绕过去。
-    cand = ud / "profile" / "candidate.md"
     # 判据只有一份，在 `build_dashboard.profile_ready`。这里原来自己写了条
     # `\[YOUR_[A-Z_]+\]` —— 只认模板 74 种占位符里的 38 种，学历 `[DEGREE]`、
     # 能力边界禁区 `[FORBIDDEN_CLAIM_1]` 全在它视野之外（实测：一份还剩 36 个
     # 占位符的资料被判为已就绪）。同一条规则的第二份副本，改一处不改另一处，
     # 面板和自检就会各说各的。
-    profile_ok = profile_ready(cand)
+    profile_ok = profile_ready(candidate_path)
     # 「抓到但没评」的数量也要传——见底分支靠它区分「先评库存」与「真要去抓」。
     # 两个调用方原来传的参数不相交（build_model 传 n_unranked 不传 n_sellable，
     # 这里反过来），于是「抓了 543 个、0 个已评」的新用户状态在面板上落进
@@ -5003,7 +5008,7 @@ def main(argv=None, *, show_next_step=True) -> int:
         "gateFailTally": gate_fail_tally(jobs),
         # 那一行只给得出一个总数（十一条加起来）。他打开清单时十一条
         # 一样长，看不出该动哪一条 —— 最贵的那条一个人挡掉 102 个。
-        "topExclusions": top_exclusions(jobs, user),
+        "topExclusions": top_exclusions(jobs, user, verified),
         # 库里明写薪数的岗，薪数中位数。给「按 12 薪保守算」那句话一个参照量级。
         # 判据与「为什么不拿它去改折算」见 `observed_months`。
         "observedMonths": observed_months(jobs),

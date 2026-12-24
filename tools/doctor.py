@@ -335,6 +335,19 @@ def browser_backend(tool: str) -> str:
     return BROWSER_BACKEND.get(tool, BROWSER_BACKEND_DEFAULT)
 
 
+def find_pdftotext():
+    """优先使用 PATH 上的版本，Windows 也检查 Git 自带的副本。"""
+    found = shutil.which("pdftotext")
+    if found or sys.platform != "win32":
+        return found
+    base = os.environ.get("ProgramFiles")
+    if base:
+        reader = Path(base) / "Git/mingw64/bin/pdftotext.exe"
+        if reader.is_file():
+            return str(reader)
+    return None
+
+
 def probe_env() -> list[dict]:
     """探测各项能力，返回**结构化**结果，不打印任何东西。
 
@@ -426,7 +439,7 @@ def probe_env() -> list[dict]:
     # 没有 `pdftoppm` 的机器（本仓库的开发机就是）。而 `/job-apply` 第 5d 步「视觉检查」
     # 要用 Read 工具读 PDF —— 那一步靠 `pdftoppm` 渲染页面。只探 pdftotext 就报「已安装」，
     # 用户要到 /job-apply 跑到一半才撞上，而第 5 步标着「强制，不得跳过」。
-    _t, _p = shutil.which("pdftotext"), shutil.which("pdftoppm")
+    _t, _p = find_pdftotext(), shutil.which("pdftoppm")
     items.append({
         "key": "pdftotext", "label": "pdftotext（可选）", "optional": True,
         "ok": _t is not None,

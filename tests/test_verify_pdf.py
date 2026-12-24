@@ -8,6 +8,25 @@ from tools.verify_pdf import (VerificationError, count_pages, parse_page_count,
                               run_tool, verify_pdf)
 
 
+class WindowsPdfTools(unittest.TestCase):
+    def test_git_copy_is_only_used_when_path_has_no_pdftotext(self):
+        import doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reader = root / "Git/mingw64/bin/pdftotext.exe"
+            reader.parent.mkdir(parents=True)
+            reader.touch()
+            with patch.object(doctor.sys, "platform", "win32"), \
+                    patch.dict(doctor.os.environ, {"ProgramFiles": tmp}), \
+                    patch.object(doctor.shutil, "which", return_value=None):
+                self.assertEqual(doctor.find_pdftotext(), str(reader))
+                with patch.object(doctor.shutil, "which", return_value="preferred"):
+                    self.assertEqual(doctor.find_pdftotext(), "preferred")
+                reader.unlink()
+                self.assertIsNone(doctor.find_pdftotext())
+
+
 class CountPagesFallbackTests(unittest.TestCase):
     """`--pages` 不能因为 pdfinfo 缺席而误报。
 

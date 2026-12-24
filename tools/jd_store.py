@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -150,12 +151,14 @@ def is_partial(detail: dict) -> bool:
     return detail.get("partial") is True or "登录查看完整内容" in str(detail.get("description") or "")
 
 
-def save(user: str, detail: dict) -> Path | None:
+def save(user: str, detail: dict, *, only_if_missing: bool = False) -> Path | None:
     """存一份详情。`detail` 至少要有 `url`，最好有 `title`。"""
     d = store_dir(user)
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{key_for(detail.get('url') or '', detail.get('title') or '')}.json"
     with _cli.file_lock(p):
+        if only_if_missing and p.exists():
+            return None
         if is_partial(detail):
             previous = load(user, detail.get("url") or "", detail.get("title") or "")
             if has_body(previous) and not is_partial(previous):
@@ -263,6 +266,12 @@ def merge_into_seen(user: str, apply: bool) -> dict:
         if not detail:
             continue
         changed = False
+        # 月薪和薪数属于同一份报价。任一字段有冲突，都不能从另一份报价补空。
+        pay_conflict = any(
+            entry.get(field) and detail.get(field)
+            and not is_refinement(field, str(entry[field]), str(detail[field]))
+            for field in ("salary", "salaryMonths")
+        )
         for f in (*MERGE_FIELDS, *MERGE_RENAME):
             new = detail.get(f)
             if new in (None, "", []):
@@ -270,6 +279,8 @@ def merge_into_seen(user: str, apply: bool) -> dict:
             f = MERGE_RENAME.get(f, f)      # 详情里的名字 → 职位库里的名字
             old = entry.get(f)
             if old in (None, "", []):
+                if pay_conflict and f in ("salary", "salaryMonths"):
+                    continue
                 entry[f] = new
                 filled[f] = filled.get(f, 0) + 1
                 changed = True
@@ -397,6 +408,70 @@ def import_dir(user: str, src: Path, apply: bool) -> dict:
             "retained": retained, "untitled": untitled}
 
 
+def _posting_bodies(text: str):
+    """只读明确标为原文的完整段，不把指针、摘要或下方评估当作职位描述。"""
+    header, *sections = re.split(r"(?m)^## ", text)
+    links = re.findall(r"(?m)^(?:- )?(?:原始|职位)?链接： *(https?://\S+) *$", header)
+    if len(links) != 1:
+        return
+    for section in sections:
+        name, _, body = section.partition("\n")
+        if name.strip() not in {"JD 原文", "JD 正文（浏览器实抓）", "职位描述（原文）"}:
+            continue
+        body = re.split(r"(?m)^### (?:公司介绍|页面标注的福利)", body, maxsplit=1)[0]
+        if re.search(r"节选|摘要|截断|登录查看|展开全部|没取到|未获取|仅部分|…|\.\.\.", body):
+            continue
+        # 尾部引用是整理者的备注。正文中间出现引用则不确定边界，整段跳过。
+        body, _, notes = body.partition("\n> ")
+        if any(line.strip() and not line.startswith(">") for line in notes.splitlines()[1:]):
+            continue
+        body = body.strip()
+        if not has_body({"description": body}):
+            continue
+        if re.search(r"(?s)(?:岗位|工作|主要)职责.+任职(?:资格|要求).+", body):
+            yield links[0], header.partition("\n")[0].strip(), body
+
+
+def recover_postings(user: str, apply: bool) -> list[str]:
+    """按链接、职位全名和公司全名共同核对，只新增缺失的详情文件。"""
+    _, data = _seen(user)
+    matches = {}
+    for job in _cli.seen_of(data).values():
+        url, title, company = (job.get(k) for k in ("url", "title", "company"))
+        if not all(isinstance(v, str) and v.strip() for v in (url, title, company)):
+            continue
+        for left, right in ((title, company), (company, title)):
+            for sep in (" - ", " — "):
+                matches.setdefault((url, f"# {left}{sep}{right}"), set()).add((title, company))
+    candidates = {}
+    apps = ROOT / "users" / user / "documents" / "applications"
+    for path in apps.glob("*/posting.md"):
+        if not path.resolve().is_relative_to(apps.resolve()):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            print(f"无法读取职位快照，已跳过 {path}（{exc}）", file=sys.stderr)
+            continue
+        for url, heading, body in _posting_bodies(text):
+            jobs = matches.get((url, heading), ())
+            if len(jobs) == 1:
+                (title, company), = jobs
+                candidates.setdefault(key_for(url, title), set()).add((url, title, company, body))
+    recovered = []
+    for key, records in sorted(candidates.items()):
+        dest = store_dir(user) / f"{key}.json"
+        if len(records) != 1 or dest.exists():
+            continue
+        (url, title, company, body), = records
+        if apply:
+            detail = dict(url=url, title=title, company=company, description=body, source="posting.md")
+            if save(user, detail, only_if_missing=True) is None:
+                continue
+        recovered.append(f"{key} {company} · {title}")
+    return recovered
+
+
 def status(user: str) -> dict:
     _, data = _seen(user)
     seen = _cli.seen_of(data)
@@ -413,6 +488,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="职位详情库：抓过的 JD 存下来，不重抓")
     ap.add_argument("--import-from", metavar="目录",
                     help="导入含原始职位链接、标题和正文的详情 JSON")
+    ap.add_argument("--recover-postings", action="store_true",
+                    help="从本地职位快照补回缺失的职位正文，默认预览，不覆盖已有详情")
     ap.add_argument("--save", metavar="职位链接",
                     help="把一份 JD 正文存进库，正文从标准输入读。"
                          "标题与结构化字段从 seen_jobs.json 那条取——"
@@ -434,6 +511,13 @@ def main(argv=None) -> int:
     # ——错误指错方向，还凭空造出一个幽灵用户目录。
     user = _cli.pick_user(args.user or "", root=ROOT)
     did = False
+
+    if args.recover_postings:
+        rows = recover_postings(user, args.apply)
+        print(f"{'已恢复' if args.apply else '可恢复'}职位正文 {len(rows)} 份")
+        for row in rows:
+            print(f"  {row}")
+        did = True
 
     if args.save:
         r = save_from_text(user, args.save, sys.stdin.read(), args.apply, partial=args.partial)

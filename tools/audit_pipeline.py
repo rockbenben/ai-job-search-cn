@@ -128,7 +128,9 @@ def check_orphan_consumers(seen, details) -> list:
     for name in watched:
         if name not in wf:
             continue
-        n = sum(1 for e in seen.values() if e.get(name))
+        # 详情字段入库后可能已经改名。统计实际消费的字段。
+        stored = st.MERGE_RENAME.get(name, name)
+        n = sum(1 for e in seen.values() if e.get(stored))
         nd = sum(1 for j in details.values() if j.get(name))
         if n == 0 and nd == 0:
             # **区分两种「没有」**：链路断了（我们的 bug，要修）vs 源头不给
@@ -1308,15 +1310,16 @@ def check_outreach_header_says_who_youre_talking_to(seen, details) -> list:
             # 还发得出去的那几份要点名并给命令 —— 这一行原来只报一个数字。
             _kind_live.append((m.group(1) if m else "", f.parent.name))
         # 2) 说了的，跟库里那个字段对一遍
-        if e and said:
-            real = "猎头" if e.get("isHeadhunter") else "直招"
+        agency = _cli.via_headhunter(e) if e else None
+        if agency is not None and said:
+            real = "猎头" if agency else "直招"
             if said != real:
                 wrong_kind.append(f"{who}（写「{said}」，库里是「{real}」）")
                 _dir_wrong_kind.add(f.parent.name)
             elif real == "猎头":
                 _dir_right_kind.add(f.parent.name)
         # 3) 猎头岗别对着顾问说「贵司」
-        if e and e.get("isHeadhunter"):
+        if agency:
             g = _greeting_of(text)
             hit = _WRONG_ADDRESSEE.search(g) if g else None
             if hit:
@@ -1642,6 +1645,7 @@ def check_greeting_keeps_the_five_rules(seen, details) -> list:
     # 「这一份还发得出去吗」走 `sendable_state` —— 判定只有一个住址。
     _where = sendable_state(user, seen)
     _state = collections.Counter()
+    fallback_urls = None
     _live_urls = []
     _live = []
     for f in sorted(apps.glob("*/outreach.md")):
@@ -1668,12 +1672,15 @@ def check_greeting_keeps_the_five_rules(seen, details) -> list:
             # **这一份还发得出去吗。** 见下面那段说明：不分开报的话，
             # 这个数会被当成待办，而四分之三根本动不了。
             _m = LINK_LINE.search(text)
-            _w = _where(_m.group(1) if _m else "")
+            if not _m and fallback_urls is None:
+                fallback_urls = dir_urls(user)
+            url = _m.group(1) if _m else fallback_urls.get(f.parent.name, "")
+            _w = _where(url)
             _state[_w] += 1
             if _w == "还能发":
                 _live.append(f.parent.name.split("_")[0][:16])
-                if _m:
-                    _live_urls.append(_m.group(1))
+                if url:
+                    _live_urls.append(url)
     if not hit:
         return []
     # **两份词表，两个出处，报的时候要分得开。**
@@ -1723,7 +1730,8 @@ def check_greeting_keeps_the_five_rules(seen, details) -> list:
              f"其中还发得出去的只有 {_state['还能发']} 份"
              f"（其余：{'、'.join(f'{k} {n}' for k, n in _state.most_common() if k != '还能发')}）"
              f"{'，就是这几个：' + '、'.join(_live[:4]) + '。' if _live else '。'}"
-             f"第一行是会话列表里唯一看得见的那行，被铺垫吃掉就没了；"
+             + (_cli.NO_LIVE + "无需改写。" if not _live and not _state["对不上职位库"] else "")
+             + f"第一行是会话列表里唯一看得见的那行，被铺垫吃掉就没了；"
              f"期望薪资与到岗时间是 2026-08-17 裁定两边都不写。"
              # 「判据见某某文件」不是下一步 —— 用户不知道该敲什么
              # （`AGENTS.md`「每一处引导都要写出该敲的命令」：指一个文件名不够）。
@@ -2212,10 +2220,10 @@ def check_claimed_reads_are_stored(seen, details) -> list:
              + (f"其中 {len(fresh)} 个是这一批刚判的 —— 正文现在多半还在"
                 f"手上，当场跑 `python tools/jd_store.py --save <职位链接> --apply`，"
                 f"就存下了；等这一轮过去就得重开页面。" if fresh else "")
-             + (f"复核队列认得其中 {seen_by_recheck} 个，其中 {reach} 个 "
-                f"`fetch_details --recheck --apply` 补得回来 —— "
+             + (f"复核规则识别出 {seen_by_recheck} 个，其中 {reach} 个 "
+                f"来自可用脚本查询的渠道。已关闭的岗会跳过，平台也可能已撤掉原文。运行 `python tools/fetch_details.py --recheck` 查看实际名单，"
                 f"但先跑一次不加 `--apply` 的试运行看账单 —— "
-                f"这一批按每次隔几秒发，几十分钟量级，而且抓回正文之后"
+                f"确认后运行 `python tools/fetch_details.py --recheck --apply`。每次间隔几秒，大批量时可能到几十分钟量级。抓回正文之后"
                 f"那些判定还要人工重审（判据见 `job-rank.md`"
                 f"「回头补 JD」那一节）。" + tail
                 if wired else
@@ -2680,6 +2688,7 @@ def check_panel_text_is_not_cut_off(seen, details) -> list:
     sample: dict = {}
 
     def bad(s: str) -> bool:
+        s = s.replace("（", "(").replace("）", ")")
         return any(s.count(a) != s.count(b) for a, b in _PAIRS)
 
     def walk(o, field):
@@ -3439,7 +3448,10 @@ def check_an_exclusion_fail_must_name_the_rule(seen, details) -> list:
              if isinstance(e, dict)
              and "FAIL" in str(e.get("rank_verdict") or "")
              and _gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"]
-    bare = [e for e in fails if not _exclusion_reason(e)]
+    profile = _exclusion_profile() if fails else ""
+    missing = [(e, not _exclusion_reason(e, profile, jd_store.detail_for(details, e)))
+               for e in fails]
+    bare = [e for e, absent in missing if absent]
     if not bare:
         return []
     # `details` 的键是**原样 URL**（`_load` 里 `details[j["url"]] = j`），
@@ -3453,8 +3465,8 @@ def check_an_exclusion_fail_must_name_the_rule(seen, details) -> list:
     # 实测 2026-08-30 接上之后：最近那个像样的批次（08-27，36 个）里
     # **13 个没写是哪一条**，也就是说这不是存量遗留，是现在还在犯。
     # 分组用 `rank_date`（344 个判死的全都有），不是文件时间。
-    _bn = batch_note([(str(e.get("rank_date") or "")[:10], not _exclusion_reason(e))
-                      for e in fails if e.get("rank_date")])
+    _bn = batch_note([(str(e["rank_date"])[:10], absent)
+                      for e, absent in missing if e.get("rank_date")])
     return [("warn", "判了排除却没说是哪一条",
              f"{len(bare)} 个岗的判词只写了「明确排除」四个字"
              f"（这道门一共判死 {len(fails)} 个）。"
@@ -3513,7 +3525,8 @@ def check_gate_is_one_of_the_seven(seen, details) -> list:
         b = e.get("rank_breakdown")
         hc = b.get("硬性条件") if isinstance(b, dict) else None
         if isinstance(hc, dict):
-            bad = [k for k in hc if not _cli.gate_of(k)]
+            bad = [k for k, state in hc.items()
+                   if not _cli.gate_of(k) and not _cli.location_note(k, state)]
             if bad:
                 hit.append(("+".join(bad), e))
     if not hit:
@@ -3571,7 +3584,8 @@ def check_gate_table_names_are_one_of_the_seven(seen, details) -> list:
         except OSError:
             continue
         bad = [(g.get("name") or "").strip() for g in rows
-               if not _cli.gate_of(g.get("name") or "")]
+               if not _cli.gate_of(g.get("name") or "")
+               and not _cli.location_note(g.get("name"), g.get("state"))]
         if bad:
             hit.append((f.parent.name, bad))
             by.update(bad)
@@ -3623,9 +3637,17 @@ def _exclusion_anchors(user: str) -> set:
     text = "".join(re.findall(r"[一-鿿A-Za-z]+", "".join(keep)))
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
-def _exclusion_reason(e: dict) -> str:
-    """判据正本在 `_cli.exclusion_reason`（面板那一侧同一个函数）。"""
-    return _cli.exclusion_reason(e.get("rank_verdict"))
+def _exclusion_profile():
+    user = _SELECTED_USER.get() or _cli.read_active_user(ROOT)[0]
+    path = ROOT / "users" / user / "profile" / "candidate.md"
+    return path.read_text(encoding="utf-8") if user and path.is_file() else ""
+
+
+def _exclusion_reason(e: dict, candidate="", detail=None) -> str:
+    """旧记录在结论括号里点名，新记录单列两段可核实的引文。"""
+    from validate_evaluations import verified_exclusion
+    return (_cli.exclusion_reason(e.get("rank_verdict"))
+            or verified_exclusion(e, candidate, detail))
 
 
 def _orphan_exclusions(fails, anchors) -> dict:
@@ -4208,8 +4230,9 @@ def check_which_exclusion_costs_the_most(seen, details) -> list:
              and _gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"]
     if len(fails) < 20:
         return []                       # 样本太小，排不出「哪条最贵」
+    profile = _exclusion_profile()
     tally, blank, orphan = _cli.exclusion_tally(
-        ents, [_exclusion_reason(e) for e in fails])
+        ents, [_exclusion_reason(e, profile, jd_store.detail_for(details, e)) for e in fails])
     if not tally:
         return []
     # 资料原文是 markdown，而这句话直接上终端 —— 走面板那份正本

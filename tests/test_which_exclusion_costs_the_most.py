@@ -177,13 +177,15 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
         if not got:
             self.skipTest("没有触发")
         seen, _d = ap.load(user_or_skip())
+        candidate = ap._exclusion_profile()
         blank = sum(
             1 for e in seen.values()
             if "FAIL" in str(e.get("rank_verdict") or "")
             and ap._gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"
-            and not ap._exclusion_reason(e))
+            and not ap._exclusion_reason(e, candidate, ap.jd_store.detail_for(_d, e)))
         if not blank:
-            self.skipTest("这批已经全写清了 —— 好事，去把这一节的数更新掉")
+            self.assertNotIn("个岗只写了「明确排除」", got[0][2])
+            return
         m = got[0][2]
         self.assertIn(str(blank), m, "没报出有多少个进不了这张表")
         self.assertIn("是下限，不是全貌", m)
@@ -289,6 +291,7 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         if not ents:
             self.skipTest("还没填排除条款")
         seen, _d = ap.load(user)
+        candidate = ap._exclusion_profile()
         fails = [e for e in seen.values()
                  if "FAIL" in str(e.get("rank_verdict") or "")
                  and ap._gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"]
@@ -298,7 +301,7 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         import collections
         t, blank, orphan = collections.Counter(), 0, 0
         for e in fails:
-            r = ap._exclusion_reason(e)
+            r = ap._exclusion_reason(e, candidate, ap.jd_store.detail_for(_d, e))
             if not r:
                 blank += 1
                 continue

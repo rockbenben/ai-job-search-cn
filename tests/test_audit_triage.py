@@ -81,6 +81,8 @@ class AuditTriageTests(unittest.TestCase):
     def test_nonstandard_pass_field_is_not_reported_as_rejection(self):
         seen = {"a": {"title": "产品经理", "rank_verdict": "可以考虑",
                       "rank_breakdown": {"硬性条件": {"地点（跨城搬迁）": "PASS"}}}}
+        self.assertEqual(audit.check_gate_is_one_of_the_seven(seen, {}), [])
+        seen["a"]["rank_breakdown"]["硬性条件"] = {"额外条件": "PASS"}
         message = audit.check_gate_is_one_of_the_seven(seen, {})[0][2]
         self.assertIn("不能据此认定这些岗位都被排除", message)
         self.assertNotIn("个岗判了硬门", message)

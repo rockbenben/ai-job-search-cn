@@ -23,6 +23,7 @@ from __future__ import annotations
 import importlib
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +38,23 @@ def job(url: str, verdict: str, title: str = "某岗") -> dict:
 
 
 class ABareExclusionFailIsAFinding(unittest.TestCase):
+
+    def test_structured_evidence_requires_both_sources(self):
+        e = job("u1", "硬门 FAIL (候选人明确排除)")
+        e["rank_breakdown"] = {"排除依据": {"个人条件": "不接受长期出差", "职位原文": "每月出差"}}
+        with patch.object(ap, "_exclusion_profile", return_value="不接受长期出差"):
+            self.assertEqual(CHECK({"a": e}, {"u1": {"description": "每月出差"}}), [])
+            self.assertTrue(CHECK({"a": e}, {"u2": {"description": "每月出差"}}))
+            e["rank_breakdown"]["排除依据"]["个人条件"] = "不接受轮班"
+            self.assertTrue(CHECK({"a": e}, {"u1": {"description": "每月出差"}}))
+
+    def test_only_informational_location_rows_are_allowed(self):
+        check = ap.check_gate_is_one_of_the_seven
+        for name, state, warn in (("地点（跨城搬迁）", "FLAG（通勤远）", False),
+                                  ("地点", "PASS", False), ("地点", "FAIL", True),
+                                  ("专业", "PASS", True)):
+            seen = {"a": {"rank_breakdown": {"硬性条件": {name: state}}}}
+            self.assertEqual(bool(check(seen, {})), warn, (name, state))
 
     def test_the_bare_form_is_caught(self):
         seen = {"a": job("u1", "硬门 FAIL (候选人明确排除)")}

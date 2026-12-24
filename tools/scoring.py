@@ -149,16 +149,16 @@ def pay_note(entry: dict, floor: float, expect) -> str | None:
     if low >= floor:
         return (f"{how}。下沿 {low:g} 万过了 {floor:g} 万底线，"
                 f"还没进 {expect[0]:g}-{expect[1]:g} 万的期望区间")
+    # 12 薪的上沿已经达到底线时，直接解释区间，无需假设有更多薪。
     if (pkg.get("assumed12") and high is not None
-            and high / 12 * OPTIMISTIC_MONTHS >= floor):
+            and high < floor <= high / 12 * OPTIMISTIC_MONTHS):
         return (f"{how}。12 薪下沿 {low:g} 万够不着 {floor:g} 万底线，"
                 f"按 {OPTIMISTIC_MONTHS} 薪算上沿 "
                 f"{high / 12 * OPTIMISTIC_MONTHS:.0f} 万就过了"
                 f"——所以这一项是「几薪」说了算")
     if high is not None and high >= floor:
-        return (f"{how}。下沿 {low:g} 万低于 {floor:g} 万底线，但上沿 {high:g} 万过了"
-                f"——按 2026-10-15 定的口径，区间跨过底线即按「过了底线」计这一档，"
-                f"真实区间得在沟通时问")
+        return (f"{how}。下沿 {low:g} 万低于 {floor:g} 万底线，上沿 {high:g} 万已达到底线。"
+                "按薪资区间覆盖底线计分，实际能拿到多少还需确认。")
     return f"{how}。下沿 {low:g} 万够不着 {floor:g} 万底线"
 
 

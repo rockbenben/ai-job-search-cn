@@ -47,6 +47,20 @@ def exclusion_errors(entry, candidate, detail):
     return errors
 
 
+def verified_exclusion(entry, candidate, detail):
+    """只使用同时能从当前资料和该岗原文核实的结构化排除依据。"""
+    breakdown = entry.get("rank_breakdown")
+    evidence = breakdown.get("排除依据") if isinstance(breakdown, dict) else None
+    if not isinstance(evidence, dict) or not all(
+            isinstance(evidence.get(key), str) for key in ("个人条件", "职位原文")):
+        return ""
+    if _cli.gate_in_verdict(entry.get("rank_verdict") or "")[0] != "候选人明确排除":
+        return ""
+    if exclusion_errors(entry, candidate, detail or {}):
+        return ""
+    return evidence["个人条件"].strip()
+
+
 def rank_errors(entry, detail=None):
     breakdown = entry.get("rank_breakdown") or {}
     if entry.get("status") != "ranked":
@@ -69,7 +83,7 @@ def rank_errors(entry, detail=None):
             errors.append("硬性条件应按名称填写判定")
             continue
         for name, result in decisions.items():
-            if not isinstance(name, str) or not (_cli.gate_of(name) or name in ("地点", "工作地点")):
+            if not isinstance(name, str) or not (_cli.gate_of(name) or _cli.location_note(name, result)):
                 errors.append(f"请核对硬性条件名称：{name}")
             if result not in ("PASS", "FLAG", "FLAG，非 FAIL", "FAIL", "未知", "不适用", "待确认",
                               "不过", "不过关", "不减分", "需留意", "需处理"):

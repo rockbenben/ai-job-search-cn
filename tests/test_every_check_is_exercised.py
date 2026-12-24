@@ -229,6 +229,16 @@ class ADeductionOnlyInProseIsNotADeduction(unittest.TestCase):
             ap.check_the_deduction_was_actually_deducted(seen, {}), [])
 
 
+class StoredFieldNames(unittest.TestCase):
+    def test_mapped_dates_are_consumed_under_the_stored_names(self):
+        empty = str(ap.check_orphan_consumers({}, {}))
+        saved = str(ap.check_orphan_consumers({"k": {"date": "2026-01-01",
+                                                    "deadline": "2026-02-01"}}, {}))
+        for name in ("validThrough", "datePosted"):
+            self.assertIn(name, empty)
+            self.assertNotIn(name, saved)
+
+
 class AnUnclosedQuoteMeansItWasCutOff(unittest.TestCase):
     """引号开了没关，几乎只有一种成因：这句话被截断了。
 
@@ -258,6 +268,10 @@ class AnUnclosedQuoteMeansItWasCutOff(unittest.TestCase):
     def test_a_balanced_quote_is_clean(self):
         self.assertEqual(
             self._run([{"askBefore": ["职责 1 是「定义 AI 参与开发的边界」"]}]), [])
+
+    def test_mixed_width_parentheses_do_not_hide_a_cutoff(self):
+        self.assertEqual(self._run([{"linkReview": {"observed_title": "产品经理(上海或南京）工作"}}]), [])
+        self.assertTrue(self._run([{"askBefore": ["这个岗位（负责产品设计和开发"]}]))
 
     def test_a_missing_question_mark_is_not_a_cutoff(self):
         """中文列表里省略句末问号是正常写法 —— 按标点判会报 196 条噪音。"""

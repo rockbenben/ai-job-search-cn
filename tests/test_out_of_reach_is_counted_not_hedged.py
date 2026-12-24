@@ -181,7 +181,13 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         user = _cli.pick_user("", root=ROOT)
         seen, details = ap.load(user)
         ap._USER[:] = [user]
+        self.details = details
         return seen, ap.check_claimed_reads_are_stored(seen, details)
+
+    def _reported_count(self, message):
+        match = re.search(r"其中 (\d+) 个 ", message)
+        self.assertIsNotNone(match, message)
+        return int(match.group(1))
 
     def test_it_fires_today(self):
         _seen, got = self._got()
@@ -220,27 +226,21 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
             self.skipTest("都补齐了")
         msg = got[0][2]
         tot = int(re.search(r"^(\d+) 个岗的判词", msg).group(1))
-        reach = int(re.search(r"其中 (\d+) 个 `fetch_details", msg).group(1))
+        reach = self._reported_count(msg)
         m = re.search(r"另有 (\d+) 个这个工具够不着", msg)
         rest = int(m.group(1)) if m else 0
         self.assertEqual(reach + rest, tot, f"{reach} + {rest} ≠ {tot}")
 
     def test_a_hand_count_agrees(self):
-        """独立数一遍 —— 判据断掉时它会静默地把所有岗算成够得着。
-
-        ⚠️ 「够不着」那一批可以合法地归零（JD 全补齐了），这时本条无从复算，
-        按本文件其余几条同一个办法跳过；判据本身由 `test_it_fires_today` 盯着。
-        """
+        """逐个对照详情库，即使所有缺失记录都来自同一渠道也能验证。"""
         seen, got = self._got()
-        if not got:
-            self.skipTest("都补齐了")
-        msg = got[0][2]
-        reach = int(re.search(r"其中 (\d+) 个 `fetch_details", msg).group(1))
-        tot = int(re.search(r"^(\d+) 个岗的判词", msg).group(1))
-        if reach >= tot:
-            self.skipTest("这一批没有够不着的了 —— 无从手工复算")
-        self.assertLess(reach, tot,
-                        "全算成够得着了 —— 那个渠道判据多半没生效")
+        saved = {_cli.norm_url(j.get("url")) for j in self.details.values()
+                 if ap.jd_store.has_body(j)}
+        expected = sum(1 for job in seen.values()
+                       if job.get("portal") == fd.CLI_PORTAL
+                       and "读过 JD" in str((job.get("rank_breakdown") or {}).get("来源") or "")
+                       and _cli.norm_url(job.get("url")) not in saved)
+        self.assertEqual(self._reported_count(got[0][2]) if got else 0, expected)
 
 
 if __name__ == "__main__":

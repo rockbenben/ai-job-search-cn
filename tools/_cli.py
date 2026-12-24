@@ -1212,6 +1212,13 @@ def is_triage(verdict) -> bool:
     return bool(_TRIAGE.match(str(verdict or "").strip()))
 
 
+def location_note(name, state):
+    """04 §4.1 允许单独提示地点。按地点淘汰仍要写明个人排除条件。"""
+    return (name in ("地点", "工作地点", "地点（跨城搬迁）", "地点与通勤")
+            and re.match(r"^(?:PASS|FLAG|UNKNOWN|未知|待确认|不适用|满足|要留意|需留意)(?:$|[（(：:，\s])",
+                         str(state).strip(), re.I) is not None)
+
+
 def gate_of(name: str) -> str:
     """把深评表里的门名归到七道正规门之一。认不出返回空串。"""
     n = (name or "").strip()

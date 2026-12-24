@@ -344,6 +344,7 @@ python tools/archive.py --revive --apply   # 整个拉回热库（不加 --apply
    ```bash
    python tools/writeback.py --apply                           # 第 0 步：深评补账。排序读的是库，
                                                                # 库里若躺着没写回的深评，排的就是旧账
+   python tools/jd_store.py --recover-postings --apply         # 从本地职位快照补缺失原文，已有文件不覆盖
    python tools/jd_store.py --merge --apply                    # 先把详情字段回填进 seen_jobs
    python tools/prescreen.py                                   # 再看：字段覆盖 + 各规则会命中多少
    python tools/prescreen.py --annual-floor 42 --apply         # 唯一能结案的一条

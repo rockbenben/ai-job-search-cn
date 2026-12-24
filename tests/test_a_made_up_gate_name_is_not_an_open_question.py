@@ -332,8 +332,10 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         seen, details = ap.load(user_or_skip())
         ap._USER[:] = [user_or_skip()]
         kinds = [k for _n, fn in ap.CHECKS for _l, k, _m in fn(seen, details)]
+        # 地点可单独作为提示。面板仍标明“不算硬性条件”，审计只追查以此淘汰的情况。
         panel = sum(1 for j in self._data()["jobs"]
-                    for g in (j.get("gates") or []) if g.get("offSpec"))
+                    for g in (j.get("gates") or []) if g.get("offSpec")
+                    and not ap._cli.location_note(g["name"], g["state"]))
         # **两条都算。** 门名有两个住址：库里的判词 / 明细，和深评文件里那张表 ——
         # 审计按数据来源拆成了两条检查（2026-08-30），而面板那一列两边都可能来
         # （`parse_gates` 读文件，读不到才退回 `gates_from_breakdown` 读库）。

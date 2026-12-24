@@ -169,6 +169,11 @@ class ItCatchesEachKindOnConstructedInput(unittest.TestCase):
     def _titles(self, files, seen=None):
         return [t for _l, t, _b in self._run(files, seen or {})]
 
+    def test_missing_flag_is_not_proof_of_direct_hiring(self):
+        for url in ("https://www.liepin.com/a/123.shtml", "https://example.com/1"):
+            text = f"- 渠道判定：猎头\n- 职位链接：{url}\n- 评分：72 分，属于「值得投」\n"
+            self.assertEqual(self._titles({"甲_岗": text}, {"k": {"url": url}}), [])
+
     def test_a_clean_header_reports_nothing(self):
         ok = ("# 投递话术：甲公司 - 某岗\n\n"
               "- 渠道判定：**有对话方 · 猎聘聊天框（HR 直招）**\n"

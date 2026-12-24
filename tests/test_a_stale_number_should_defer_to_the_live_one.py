@@ -127,14 +127,16 @@ class TheLiveCheckReallyGivesBoth(unittest.TestCase):
         """
         import _cli
         seen, _d = ap.load(user_or_skip())
+        candidate = ap._exclusion_profile()
         blank = sum(
             1 for e in seen.values()
             if "FAIL" in str(e.get("rank_verdict") or "")
             and ap._gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"
-            and not ap._exclusion_reason(e))
+            and not ap._exclusion_reason(e, candidate, ap.jd_store.detail_for(_d, e)))
         m = self._msg()
         if not blank:
-            self.skipTest("这批已经全写清了 —— 好事")
+            self.assertNotIn("个岗只写了「明确排除」", m)
+            return
         self.assertIn(str(blank), m, "没报出有多少个没写是哪一条")
         self.assertRegex(m, r"另有 \d+ 个岗只写了「明确排除」")
 
@@ -166,7 +168,9 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
                  and ap._gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"]
         if len(fails) < 50:
             self.skipTest("样本太小")
-        blank = sum(1 for e in fails if not ap._exclusion_reason(e))
+        candidate = ap._exclusion_profile()
+        blank = sum(1 for e in fails if not ap._exclusion_reason(
+            e, candidate, ap.jd_store.detail_for(_d, e)))
         return len(fails), blank
 
     def test_the_old_denominators_are_both_stale(self):

@@ -32,6 +32,9 @@ class VerificationError(Exception):
 
 
 def run_tool(command):
+    if command[0] == "pdftotext":
+        from doctor import find_pdftotext
+        command = [find_pdftotext() or command[0], *command[1:]]
     try:
         return subprocess.run(
             command,

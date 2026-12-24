@@ -202,6 +202,18 @@ class TheAuditCatchesWhatSlipsThrough(unittest.TestCase):
         "套话开头": "您好，贵司平台好，深受吸引。",
     }
 
+    def test_legacy_header_uses_posting_before_deciding_if_still_live(self):
+        import tempfile
+        from unittest.mock import patch
+        url = "https://example.com/job/0"
+        with tempfile.TemporaryDirectory() as td, patch.object(A, "ROOT", Path(td)), \
+                patch.object(A._cli, "pick_user", return_value="u"), \
+                patch.object(A, "dir_urls", return_value={"示例科技0_产品经理": url}), \
+                patch.object(A, "sendable_state", return_value=lambda u: (
+                    "已经投出去了" if u == url else "对不上职位库")):
+            rows = self._run(Path(td) / "users" / "u", self.SAMPLES["先谈钱"])
+            self.assertIn(A._cli.NO_LIVE, rows[0][2])
+
     def test_the_samples_cover_every_class(self):
         """漏一类，那一类就没人验它。"""
         self.assertEqual(sorted(self.SAMPLES), sorted(_cli.GREETING_BANS),
