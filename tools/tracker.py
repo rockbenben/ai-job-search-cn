@@ -389,7 +389,7 @@ def row_version(row: dict, *, include_empty: bool = False) -> str:
 
 @_cli.locked(lambda path, *a, **kw: path)
 def set_status(path: Path, row, job: dict, status: str, day: str,
-               reason: str | None = None) -> dict:
+               reason: str | None = None, *, contact: str = "") -> dict:
     """把 `status` 写进台账。`row` 是 `match_tracker` 找到的行，没有就传 None。
 
     返回 `{ok, prev, created, ...}`：`prev` 是改之前的状态（新建行时为 None），
@@ -407,6 +407,8 @@ def set_status(path: Path, row, job: dict, status: str, day: str,
         hit["company"] = (job.get("company") or "").strip()
         hit["role"] = (job.get("title") or "").strip()
         hit["source"] = (job.get("url") or "").strip()
+        if contact and "contact_person" in cols:
+            hit["contact_person"] = contact.strip()
         # sector / role_type / channel 留空——**不猜**。台账是给人回看的，
         # 填一个「大概是这个行业」进去，下次 /job-setup 校准就按它算了。
         rows.append(hit)

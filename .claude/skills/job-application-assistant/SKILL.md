@@ -22,7 +22,7 @@ allowed-tools: Read, Glob, Grep, WebFetch, WebSearch, Edit, Write, AskUserQuesti
 
 普通咨询先读资料、给判断、写建议。用户已明确要求抓岗、评估或准备材料，且当前
 会话具备所需权限时，直接转入对应命令的工作流，不要求用户再输入一次命令。
-实际投递仍由用户自己完成，不能因自动转入工作流而代投。
+默认由用户自己投递，不能因自动转入工作流而代投。仅用户当次明确指定 `/job-auto --submit <平台> --limit <数量>` 时，按 `workflows/job-auto.md` 的独立投递分支执行。
 
 **Codex** 按当前会话的实际工具和权限执行，映射见 `docs/codex.md`。
 `allowed-tools` 不能用作 Codex 的权限白名单。仅在缺少能力或权限时提示用户接手。

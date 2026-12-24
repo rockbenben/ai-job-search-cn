@@ -236,7 +236,7 @@ MANIFEST: dict[str, dict] = {
                         "Bash(python tools/validate_evaluations.py:*)"),
     },
     "job-auto": {
-        "triggers": ("自动跑一轮", "一条龙跑完", "全都跑了", "job auto"),
+        "triggers": ("自动投递", "预览投递", "自动跑一轮", "一条龙跑完", "全都跑了", "job auto"),
         # /job-auto 把 scrape→rank→apply 接成循环，因此**子流程之外**还有几条
         # 它自己那一步要跑的命令，写在正文而不是围栏里（围栏派生看不见它们）。
         # 逐条给理由，与 job-scrape 那一份同判据：
