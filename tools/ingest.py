@@ -398,7 +398,7 @@ def main(argv=None) -> int:
             ap.error("推荐页记录需要有效平台，不能伪造关键词、城市或页码")
         try:
             saved = recommendations.load_preferences(user, ROOT)[site]
-            pairs_verified = recommendations.verify_batch(site, saved, meta.get("recommendation"), rows, rejected=recommendation_rejected)
+            pairs_verified = recommendations.verify_batch(site, saved, meta.get("recommendation"), rows, rejected=recommendation_rejected, aliases=recommendations.load_company_aliases(user, ROOT) if site in {"智联", "前程无忧"} else ())
         except (ValueError, OSError) as exc:
             ap.error(str(exc))
         rows = [row for row, _detail in pairs_verified]

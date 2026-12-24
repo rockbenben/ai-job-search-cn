@@ -197,6 +197,18 @@ class Recommendations(unittest.TestCase):
         source="https://www.zhaopin.com/jobs/?jl=538&pageMode=recommend"; rejected=[]
         verified=r.verify_batch("智联",source,{"url":source,"pageObserved":True,"state":"results"},[row,different],rejected=rejected)
         self.assertEqual(len(verified),1);self.assertEqual(rejected[0]["row"],2)
+        alias={"company": company, "confirmedAt":"2026-12-24", "canonicalUrls":[different["recommendationEvidence"]["cardCompanyUrl"], company_url]}
+        clean, detail=r.verified_row("智联", different, aliases=[alias]);self.assertIn("_verifiedActive",clean);self.assertIsNotNone(detail)
+        with self.assertRaises(ValueError): r.verified_row("智联", different, aliases=[dict(alias, company="其他公司")])
+        with self.assertRaises(ValueError): r.verified_row("智联", different, aliases=[dict(alias,canonicalUrls=[company_url,"https://www.zhaopin.com/companydetail/CZ999999.htm"])])
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); store=root/"users"/"u"/"job_scraper";store.mkdir(parents=True)
+            self.assertEqual(r.load_company_aliases("u",root),[])
+            (store/"recommendation_company_aliases.json").write_text(json.dumps([alias]),encoding="utf-8")
+            self.assertEqual(r.load_company_aliases("u",root),[alias])
+            (store/"recommendation_company_aliases.json").write_text("{broken",encoding="utf-8")
+            self.assertEqual(r.load_company_aliases("u",root),[])
+            self.assertIsNotNone(r.verified_row("智联", row, aliases=r.load_company_aliases("u",root))[1])
         proof["cardTags"]=["本科"];self.assertNotIn("salaryMonths",r.verified_row("智联",row)[0])
 
     def test_same_batch_summary_followed_by_detail_keeps_enrichment(self):

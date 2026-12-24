@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
@@ -151,16 +152,43 @@ def canonical_company_url(site, raw):
     return urlunsplit((u.scheme, u.netloc, u.path, "", ""))
 
 
-def company_identity_matches(site, a, b):
-    left = canonical_company_url(site, a)
-    return left is not None and left == canonical_company_url(site, b)
+def load_company_aliases(user, root=ROOT):
+    """Owner-confirmed pairs are local data, never taken from a scraped batch."""
+    path = _cli.store_dir(user, root) / "recommendation_company_aliases.json"
+    if not path.exists():
+        return []
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(entries, list):
+            raise ValueError("公司别名确认记录必须是列表")
+    except (OSError, ValueError) as exc:
+        print(f"公司别名确认记录不可用，已停用别名匹配（常规同路径核验不受影响）：{exc}", file=sys.stderr)
+        return []
+    return entries
+
+
+def company_identity_matches(site, a, b, *, company=None, aliases=()):
+    left, right = canonical_company_url(site, a), canonical_company_url(site, b)
+    if left is None or right is None:
+        return False
+    if left == right:
+        return True
+    # No name-only or transitive matching: the owner must confirm this exact
+    # official pair for this company; batch-provided evidence cannot grant it.
+    for entry in aliases:
+        if not isinstance(entry, dict) or not same_title(company, entry.get("company")) or not entry.get("confirmedAt"):
+            continue
+        urls = entry.get("canonicalUrls")
+        if isinstance(urls, list) and len(urls) == 2 and {canonical_company_url(site, u) for u in urls} == {left, right}:
+            return True
+    return False
 
 
 def private_glyphs(value):
     return isinstance(value, str) and any(0xE000 <= ord(c) <= 0xF8FF or 0xF0000 <= ord(c) <= 0xFFFFD or 0x100000 <= ord(c) <= 0x10FFFD for c in value)
 
 
-def card_identity(site, row, proof):
+def card_identity(site, row, proof, *, aliases=()):
     """A recommendation record must carry the exact visible list card identifier."""
     url = row.get("url")
     if not isinstance(url, str):
@@ -195,7 +223,7 @@ def card_identity(site, row, proof):
                 or not same_title(row.get("title"), proof.get("detailTitle"))
                 or not same_title(row.get("company"), proof.get("cardCompany"))
                 or not same_title(row.get("company"), proof.get("detailCompany"))
-                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"))):
+                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"), company=row.get("company"), aliases=aliases)):
             return None
         if proof.get("initialSelection") is not True:
             prior = proof.get("previousDetailUrl")
@@ -211,7 +239,7 @@ def card_identity(site, row, proof):
                 or str(proof.get("detailId") or "") != identity[1]
                 or not same_title(row.get("title"), proof.get("detailTitle"))
                 or not same_title(row.get("company"), proof.get("detailCompany"))
-                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"))):
+                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"), company=row.get("company"), aliases=aliases)):
             return None
     return identity
 
@@ -220,13 +248,13 @@ def same_title(a, b):
     return isinstance(a, str) and isinstance(b, str) and bool(a.strip()) and "".join(a.split()) == "".join(b.split())
 
 
-def verified_row(site, row):
+def verified_row(site, row, *, aliases=()):
     """Reject fabricated links; unbound details are discarded, not marked read."""
     if not isinstance(row, dict) or not isinstance(row.get("recommendationEvidence"), dict):
         raise ValueError("推荐记录缺少实际卡片身份证据")
     row = dict(row, url=canonical_job(site, row.get("url")))
     proof = row["recommendationEvidence"]
-    identity = card_identity(site, row, proof)
+    identity = card_identity(site, row, proof, aliases=aliases)
     if not identity or not same_title(row.get("title"), proof.get("cardTitle")):
         raise ValueError("推荐卡片与职位链接或标题不一致")
     detail = None
@@ -298,7 +326,7 @@ def verified_row(site, row):
     return clean, detail
 
 
-def verify_batch(site, saved_url, meta, rows, *, rejected=None):
+def verify_batch(site, saved_url, meta, rows, *, rejected=None, aliases=()):
     """Verify the loaded recommendation page, not the URL alone or another list."""
     if not saved_url or not isinstance(meta, dict):
         raise ValueError("没有已保存并实际打开的推荐页")
@@ -313,7 +341,7 @@ def verify_batch(site, saved_url, meta, rows, *, rejected=None):
     verified = []
     for number, row in enumerate(rows, 1):
         try:
-            verified.append(verified_row(site, row))
+            verified.append(verified_row(site, row, aliases=aliases))
         except ValueError as exc:
             if rejected is None:
                 raise
