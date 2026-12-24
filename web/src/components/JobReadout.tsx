@@ -319,7 +319,7 @@ function ReadoutBody({
         {job.roleFit?.reason && <p>{job.roleFit.reason}</p>}
         <p className="fit-evidence">职责匹配仅比较实际职责与已有能力证据；是否投递还须看硬性条件、薪酬、公司和发展等因素。</p>
       </section>
-      {job.linkReview && <p className="act-note" title={job.linkReview.proof}>链接核验 · {({active:"仍有招聘入口",readable:"正文可读，招聘状态未确认",expired:"确认下线",restricted:"访问受限，保留待核",unknown:"未能确认招聘状态"} as const)[job.linkReview.status]} · {job.linkReview.checked_at.slice(0, 10)}{job.linkReview.jd_status === "partial" && " · 访客正文不完整，需登录核实"}</p>}
+      {job.linkReview && <p className="act-note" title={job.linkReview.proof}>链接核验 · {({active:"仍有招聘入口",readable:"正文可读，招聘状态未确认",expired:"确认下线",restricted:"访问受限，保留待核",unknown:"未能确认招聘状态"} as const)[job.linkReview.status]} · {job.linkReview.checked_at.slice(0, 10)}{job.linkReview.jd_status === "partial" && " · 访客正文不完整，需登录核实"}{job.linkReview.entry_status === "similar_only" && " · 无直接招聘入口"}</p>}
       {job.sourceSalaryConflict && <p className="act-note is-warn">同一职位链接、同一完整 JD 的不同记录存在薪资冲突，请在招聘平台核实，核实前不自动投递。</p>}
       {job.cityConflict && <p className="act-note is-warn">实际工作城市待确认。标题写「{job.cityConflict.title}」，列表地点为「{job.cityConflict.card}」。</p>}
       {job.partialDescription && <p className="act-note is-warn">已读部分正文。未显示的任职要求仍待核实。</p>}

@@ -291,7 +291,8 @@ class SubmissionTest(unittest.TestCase):
 
 class LinkGate(unittest.TestCase):
     def test_uncertain_or_closed_link_never_prepares_auto_submission(self):
-        for status in ("expired","restricted","unknown"):
+        for status in ("expired","restricted","unknown","readable"):
             self.assertTrue(sub.link_block_reason({"linkReview":{"status":status}}))
             self.assertTrue(sub.link_block_reason({"link_review":{"status":status}}))
         self.assertFalse(sub.link_block_reason({"linkReview":{"status":"active"}}))
+        self.assertTrue(sub.link_block_reason({"linkReview":{"status":"readable","entry_status":"similar_only"}}))

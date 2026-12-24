@@ -38,7 +38,7 @@ class ReviewLinks(unittest.TestCase):
         review.apply_observations(self.seen,{},[],[self.row])
         self.assertEqual(self.seen["a"]["status"],"expired")
     def test_same_id_new_title_is_not_the_old_job(self):
-        self.seen["a"]["title"]="AI产品经理 60-80K"
+        self.seen["a"]["title"]="AI产品经理 60-80K*16薪"
         self.seen["b"]["title"]="AI产品工程师"
         active=dict(self.row,status="active",kind="active_control",proof="立即沟通",observed_title="AI产品经理")
         review.apply_observations(self.seen,{},[],[active])
@@ -117,7 +117,7 @@ class PortalEvidence(unittest.TestCase):
         html = """<div class="cn"><div class="jTitle"><h1>当前岗位</h1><strong>5-8万</strong></div>
         <p class="msg ltype"><span class="type_2">上海</span><span class="type_3">5-7年</span></p></div>
         <div class="op"><div class="jobapply-wrapper apply-btn-wrapper but_sq"><a class="apply-btn-new big" id="12345">立即投递</a></div></div>
-        <div class="job-detail tBorderTop_box"><div class="bmsg job_msg inbox">岗位职责：<p>负责需求</p>任职要求：<p>有经验</p>加分项：<p>开源经验</p></div></div>
+        <div class="job-detail tBorderTop_box"><div class="bmsg job_msg inbox">岗位职责：<p>负责需求</p>任职要求：<p>有经验</p>加分项：<p>开源经验</p>职能类别：<a>不应进入正文</a></div></div>
         <div class="corp-card tBorderTop_box"><div class="initiator"><div class="com_tag"><p class="at p-l-0">示例公司</p></div></div></div>"""
         f=review.extract_page_fields(u,u,html)
         self.assertEqual((f["status"],f["title"],f["salary"],f["location"],f["workYears"],f["education"],f["company"]),("active","当前岗位","5-8万","上海","5-7年",None,"示例公司"))
@@ -162,3 +162,81 @@ class PortalEvidence(unittest.TestCase):
         <div class="recommend-list">招聘中 立即沟通</div>"""
         self.assertEqual(review.classify_page(u,u,html)[0],"expired")
         self.assertNotEqual(review.classify_page(u,u,html.replace("职位已关闭","未知"))[0],"expired")
+
+    def test_zhaopin_actual_li_extras_client_separate_from_recruiter(self):
+        u="https://www.zhaopin.com/jobdetail/CC123J456.htm"
+        html="""<div class="summary-planes"><h1 class="summary-planes__title">当前岗位</h1>
+        <ul class="summary-planes__info invalid"><li><a>上海</a> 普陀区</li><li>1-3年</li><li>本科</li><li>兼职</li><li class="summary-planes__info-company">客户公司：甲公司</li></ul>
+        <a class="summary-fixed__action">查看更多相似职位</a></div><div class="describtion-card__detail-content">任职要求：3年以上经验</div>
+        <div class="seo-card"><h2 class="seo-card__title">公司基本信息</h2><a class="company-summary__name-link">乙招聘公司</a></div>
+        <div class="seo-card"><h2 class="seo-card__title">相似职位</h2><a class="company-summary__name-link">别家公司</a></div>"""
+        f=review.extract_page_fields(u,u,html)
+        self.assertEqual((f["status"],f["entry_status"],f["location"],f["workYears"],f["education"],f["employmentType"],f["clientCompany"],f["company"]),("expired","similar_only","上海 普陀区","1-3年","本科","兼职","甲公司","乙招聘公司"))
+    def test_51job_header_education_missing_or_explicit(self):
+        u="https://jobs.51job.com/all/123.html"
+        html='<div class="cn"><div class="jTitle"><h1>当前岗位</h1></div><p class="msg ltype"><span class="type_2">上海</span><span class="type_3">3年</span> 本科 招1人</p></div><div class="job-detail tBorderTop_box"><div class="bmsg job_msg inbox">要求硕士优先</div></div>'
+        self.assertEqual(review.extract_page_fields(u,u,html)["education"],"本科")
+        self.assertIsNone(review.extract_page_fields(u,u,html.replace(" 本科",""))["education"])
+
+    def test_boss_actual_header_fields_company_and_client_separate(self):
+        u="https://www.zhipin.com/job_detail/abc.html"
+        html="""<div class="job-primary detail-box"><div class="info-primary"><div class="job-status"><span>职位已关闭</span></div>
+        <div class="name"><h1>当前岗位</h1><span class="salary">30-60K·15薪</span></div>
+        <p><a class="text-desc text-city">上海</a><span class="text-desc text-experiece">3-5年</span><span class="text-desc text-degree">本科</span><span>客户公司：甲公司</span></p>
+        <div class="job-op"><a class="btn btn-more">查看更多优选职位</a></div></div></div>
+        <div class="sider-company"><p class="title">公司基本信息</p><div class="company-info"><a href="/gongsi/company.html"><img></a><a href="/gongsi/company.html">乙发布方</a></div></div>
+        <div class="job-detail"><div class="job-detail-section"><div class="job-sec-text">职位要求：<p>5年以上经验</p></div></div></div>"""
+        f=review.extract_page_fields(u,u,html)
+        self.assertEqual((f["status"],f["salary"],f["location"],f["workYears"],f["education"],f["company"],f["clientCompany"]),("expired","30-60K·15薪","上海","3-5年","本科","乙发布方","甲公司"))
+        self.assertEqual(f["sections"]["requirements"],"5年以上经验")
+        self.assertIsNone(review.extract_page_fields(u,u,html.replace('class="text-desc text-degree"','class="other"'))["education"])
+
+class FunnelAvailability(unittest.TestCase):
+    def test_uncertain_link_keeps_materials_not_ready(self):
+        import export_web_data as web
+        base={"materials":{"greeting":"草稿"},"verdict":"值得投"}
+        for state in ("readable","restricted","unknown"):
+            job={**base,"linkReview":{"status":state}}
+            self.assertEqual(web.funnels_of(job),["materials"])
+        self.assertEqual(web.funnels_of({**base,"linkReview":{"status":"active"}}),["materials","ready"])
+        self.assertEqual(web.funnels_of({**base,"linkReview":{"status":"active"},"requirementConflicts":[{"field":"工作年限"}]}),["materials"])
+
+class UserConfirmedEvidence(unittest.TestCase):
+    def test_zhaopin_exact_visible_expired_banner_overrides_readable_jd(self):
+        u="https://www.zhaopin.com/jobdetail/CC123J456.htm"
+        html='<div class="summary-planes"><h1 class="summary-planes__title">原岗位</h1><p>该职位已失效，看看其他机会吧</p><a class="summary-fixed__action">查看更多相似职位</a></div><div class="describtion-card__detail-content">任职要求</div>'
+        self.assertEqual(review.classify_page(u,u,html)[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,html.replace("该职位已失效，看看其他机会吧",""))[0],"expired")
+    def test_confirmed_reused_id_exits_old_job_only(self):
+        u="https://www.liepin.com/a/123456.shtml"
+        seen={"a":{"url":u,"title":"AI产品经理（资深）","status":"ranked","rank_verdict":"可以考虑"},
+              "b":{"url":u,"title":"算法工程师","status":"ranked","rank_verdict":"可以考虑"}}
+        row=dict(url=u,status="expired",kind="identity_replaced",checked_at="2026-01-01T08:00:00+08:00",proof="原AI产品经理（资深），现在同一URL为算法工程师；原身份已替换",original_title="AI产品经理（资深）",observed_title="算法工程师")
+        review.apply_observations(seen,{},[],[row])
+        self.assertEqual(seen["a"]["status"],"expired")
+        self.assertEqual(seen["b"]["status"],"ranked")
+        self.assertIn("新职位招聘状态不作推断",seen["a"]["expired_reason"])
+
+    def test_bounded_technical_retry_not_captcha_or_identity(self):
+        now=review.dt.datetime.now(review.dt.timezone.utc)
+        old=(now-review.dt.timedelta(seconds=61)).isoformat()
+        row={"status":"unknown","kind":"technical","proof":"浏览器读取超时","checked_at":old}
+        self.assertTrue(review.technical_retry_eligible(row,now))
+        self.assertFalse(review.technical_retry_eligible(dict(row,retry_count=1),now))
+        self.assertFalse(review.technical_retry_eligible(dict(row,checked_at=now.isoformat()),now))
+        self.assertFalse(review.technical_retry_eligible(dict(row,status="restricted",proof="验证码"),now))
+        self.assertFalse(review.technical_retry_eligible(dict(row,proof="可能复用职位ID"),now))
+
+    def test_zhaopin_actual_offline_image_scope_and_invalid_pair(self):
+        u="https://www.zhaopin.com/jobdetail/CC123J456.htm"
+        img='<img class="summary-planes__invalid-text" src="//fecdn3.zhaopin.cn/jobs_zhaopin_com/assets/ic-offline.e6999b5c7a73d1c742a7c597223d93c3.png">'
+        root='<div class="summary-planes"><h1 class="summary-planes__title">当前岗位</h1><div class="summary-planes__content"><div class="summary-planes__top"><div class="summary-planes__other">'
+        end='</div></div></div></div><div class="describtion-card__detail-content">任职要求</div>'
+        self.assertEqual(review.classify_page(u,u,root+img+end)[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,root+img.replace("fecdn3.zhaopin.cn","example.org")+end)[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,root+end+'<div class="recommend">'+img+'</div>')[0],"expired")
+        pair='<div class="summary-planes"><h1 class="summary-planes__title">当前岗位</h1><ul class="summary-planes__info invalid"><li>上海</li></ul><a class="summary-fixed__action">查看更多相似职位</a></div>'
+        self.assertEqual(review.classify_page(u,u,pair)[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,pair.replace(" invalid",""))[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,pair.replace("查看更多相似职位","查看更多"))[0],"expired")
+        self.assertNotEqual(review.classify_page(u,u,pair.replace("</a></div>","</a><div class=\"summary-planes__action\"><button class=\"a-button\">立即投递</button></div></div>"))[0],"expired")

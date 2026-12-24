@@ -20,6 +20,32 @@ ACTIVE = re.compile(r"立即(?:投递|申请|沟通)|投递简历|申请(?:该)?
 HOSTS = {"www.liepin.com", "www.zhipin.com", "www.zhaopin.com", "jobs.51job.com", "www.51job.com"}
 
 
+def link_block_reason(row):
+    review=row.get("linkReview") or row.get("link_review") or {}
+    if review.get("status")=="expired":return "原职位明确下线"
+    if review.get("entry_status") in {"similar_only","unavailable"}:
+        return "当前职位没有直接招聘入口，需人工复核"
+    return {"expired":"原职位明确下线","restricted":"招聘链接访问受限，需本人确认",
+            "unknown":"招聘链接或目标身份仍未确认","readable":"正文可读，但当前招聘入口未确认"}.get(review.get("status"),"")
+
+
+def technical_retry_eligible(review, now=None):
+    """仅技术故障可在60秒后正常重核一次；验证码/登录、身份不符绝不走这条。"""
+    if review.get("status")!="unknown" or review.get("kind")!="technical" or review.get("retry_count",0)>=1:
+        return False
+    proof=str(review.get("proof") or "")
+    if re.search(r"验证码|验证页|登录|身份不|复用职位ID|风控|限流|401|403|429",proof):
+        return False
+    if not (review.get("page_observed") is False or re.search(r"超时|断联|连接中断|未实际导航|未取得当前岗位|about:blank",proof,re.I)):
+        return False
+    try:
+        checked=dt.datetime.fromisoformat(review["checked_at"])
+        if checked.tzinfo is None:checked=checked.astimezone()
+        return ((now or dt.datetime.now().astimezone())-checked).total_seconds()>=60
+    except (ValueError,TypeError,KeyError):
+        return False
+
+
 def portal_for(url):
     host = urlsplit(url).hostname or ""
     if host == "www.liepin.com": return "liepin"
@@ -68,6 +94,11 @@ class PageEvidence(HTMLParser):
         self.ff_title = []
         self.ff_button_ids = []
         self.zhaopin_cards = []
+        self.zhaopin_info_items = []
+        self.zhaopin_invalid = False
+        self.zhaopin_similar = []
+        self.zhaopin_summary = []
+        self.zhaopin_offline_img = False
         self.jsonld = []
         self.liepin_chat = []
     def handle_starttag(self, tag, attrs):
@@ -86,7 +117,15 @@ class PageEvidence(HTMLParser):
         if "info-primary" in cls and "boss-primary" in flags: flags.add("boss-info")
         if "name" in cls and "boss-info" in flags: flags.add("boss-name")
         if tag == "h1" and "boss-name" in flags: flags.add("boss-title")
-        if tag == "span" and "boss-name" in flags: flags.add("field:boss_salary")
+        if tag == "span" and "boss-name" in flags and "salary" in cls: flags.add("field:boss_salary")
+        if "boss-info" in flags:
+            if "text-city" in cls: flags.add("field:boss_city")
+            if "text-experiece" in cls: flags.add("field:boss_years")
+            if "text-degree" in cls: flags.add("field:boss_education")
+        if "sider-company" in cls: flags.add("boss-company-card")
+        if "company-info" in cls and "boss-company-card" in flags: flags.add("boss-company-info")
+        if tag=="a" and "boss-company-info" in flags and (a.get("href") or "").startswith("/gongsi/"):
+            flags.add("field:boss_company")
         if "job-status" in cls and "boss-info" in flags: flags.add("boss-status")
         if "job-op" in cls and "boss-info" in flags: flags.add("boss-op")
         if "btn-startchat" in cls and "boss-op" in flags and "disabled" not in a and a.get("aria-disabled") != "true": flags.add("boss-cta")
@@ -94,20 +133,35 @@ class PageEvidence(HTMLParser):
         if "job-detail-section" in cls and "boss-detail" in flags: flags.add("boss-section")
         if "job-sec-text" in cls and "boss-section" in flags: flags.add("boss-jd")
         if "summary-planes" in cls: flags.add("zhaopin-summary")
+        if "summary-planes__content" in cls and "zhaopin-summary" in flags: flags.add("zhaopin-content")
+        if "summary-planes__top" in cls and "zhaopin-content" in flags: flags.add("zhaopin-top")
+        if "summary-planes__other" in cls and "zhaopin-top" in flags: flags.add("zhaopin-other")
+        if tag=="img" and "summary-planes__invalid-text" in cls and "zhaopin-other" in flags and not {"hidden","other"} & flags:
+            src=urlsplit(a.get("src") or "")
+            if src.hostname=="fecdn3.zhaopin.cn" and re.fullmatch(r"/jobs_zhaopin_com/assets/ic-offline\.[a-f0-9]{16,64}\.png",src.path,re.I):
+                self.zhaopin_offline_img=True
         if tag == "h1" and "summary-planes__title" in cls: flags.add("zhaopin-title")
         if "summary-planes__salary" in cls and "zhaopin-summary" in flags: flags.add("field:zhaopin_salary")
-        if "summary-planes__info" in cls and "zhaopin-summary" in flags: flags.add("field:zhaopin_info")
+        if "summary-planes__info" in cls and "zhaopin-summary" in flags:
+            flags.update({"field:zhaopin_info","zinfo-root"})
+            self.zhaopin_invalid = "invalid" in cls
+        if tag=="li" and "zinfo-root" in flags and not any(f.startswith("zinfo-item:") for f in flags):
+            flags.add("zinfo-item:"+str(len(self.zhaopin_info_items)))
+            self.zhaopin_info_items.append([])
+        if "summary-planes__info-company" in cls and "zhaopin-summary" in flags: flags.add("field:zhaopin_client")
+        if "summary-fixed__action" in cls and "zhaopin-summary" in flags and tag=="a": flags.add("zhaopin-similar")
         if "summary-planes__prechat" in cls and "zhaopin-summary" in flags: flags.add("zhaopin-prechat")
         if "seo-card" in cls and not any(f.startswith("zcard:") for f in flags):
             flags.add("zcard:"+str(len(self.zhaopin_cards)))
-            self.zhaopin_cards.append({"heading":[],"content":[]})
+            self.zhaopin_cards.append({"heading":[],"content":[],"company":[]})
         if tag == "h2" and "seo-card__title" in cls: flags.add("field:zhaopin_card_heading")
+        if "company-summary__name-link" in cls and tag=="a" and any(f.startswith("zcard:") for f in flags): flags.add("zhaopin-company-name")
         if "seo-card__content" in cls and any(f.startswith("zcard:") for f in flags): flags.add("field:zhaopin_card_content")
         if "cn" in cls: flags.add("ff-cn")
         if "jTitle" in cls and "ff-cn" in flags: flags.add("ff-title-area")
         if tag == "h1" and "ff-title-area" in flags: flags.add("ff-title")
         if tag == "strong" and "ff-title-area" in flags: flags.add("field:ff_salary")
-        if tag == "p" and {"msg","ltype"} <= cls and "ff-cn" in flags: flags.add("ff-info")
+        if tag == "p" and {"msg","ltype"} <= cls and "ff-cn" in flags: flags.update({"ff-info","field:ff_info"})
         if tag == "span" and "ff-info" in flags and "type_2" in cls: flags.add("field:ff_location")
         if tag == "span" and "ff-info" in flags and "type_3" in cls: flags.add("field:ff_years")
         if "op" in cls: flags.add("ff-op")
@@ -163,10 +217,12 @@ class PageEvidence(HTMLParser):
         if any(f.endswith("-jd") for f in flags): self.jd.append(t)
         for f in flags:
             if f.startswith("field:"):self.field_text.setdefault(f[6:],[]).append(t)
+            if f.startswith("zinfo-item:"):self.zhaopin_info_items[int(f[11:])].append(t)
             if f.startswith("zcard:"):
                 card=self.zhaopin_cards[int(f[6:])]
                 if "field:zhaopin_card_heading" in flags: card["heading"].append(t)
                 if "field:zhaopin_card_content" in flags: card["content"].append(t)
+                if "zhaopin-company-name" in flags: card["company"].append(t)
         if "liepin-stop" in flags: self.stop.append(t)
         for f in flags:
             if f.startswith("liepin-chat:") and t in ("聊一聊","立即沟通"): self.liepin_chat.append((f.split(":")[1],f.split(":")[2],t))
@@ -175,8 +231,10 @@ class PageEvidence(HTMLParser):
         if "boss-status" in flags: self.boss_status.append(t)
         if "boss-cta" in flags: self.boss_button.append(t)
         if "zhaopin-title" in flags: self.zhaopin_title.append(t)
+        if "zhaopin-summary" in flags: self.zhaopin_summary.append(t)
         if "zhaopin-cta" in flags: self.zhaopin_button.append(t)
         if "zhaopin-prechat" in flags:self.prechat.append(t)
+        if "zhaopin-similar" in flags:self.zhaopin_similar.append(t)
         if "ff-closed" in flags:self.ff_status.append(t)
         if "ff-cta" in flags:
             self.ff_button.append(t)
@@ -225,7 +283,11 @@ def classify_page(url, final_url, body, title=""):
         return "expired", " ".join(parser.stop)[:350]
     # Text read from a browser: stop at original page content boundaries. Do not read other jobs.
     if platform == "zhaopin":
-        if parser.zhaopin_title and ("立即投递" in parser.zhaopin_button or "先聊聊" in parser.prechat):
+        if parser.zhaopin_title and ("该职位已失效，看看其他机会吧" in " ".join(parser.zhaopin_summary) or parser.zhaopin_offline_img):
+            return "expired", "该职位已失效，看看其他机会吧"
+        if parser.zhaopin_title and parser.zhaopin_invalid and "查看更多相似职位" in parser.zhaopin_similar and not ("立即投递" in parser.zhaopin_button or "先聊聊" in parser.prechat):
+            return "expired", "智联主摘要 summary-planes__info invalid；主操作仅查看更多相似职位，无直接招聘入口（已实测离线结构）"
+        if parser.zhaopin_title and not parser.zhaopin_invalid and ("立即投递" in parser.zhaopin_button or "先聊聊" in parser.prechat):
             partial = parser.zhaopin_partial or "登录查看完整内容" in visible
             return "active", "智联主职位：" + "、".join(t for t in ("立即投递","先聊聊") if t in parser.zhaopin_button+parser.prechat) + "；" + ("访客正文截断，登录查看完整内容" if partial else "存在招聘入口")
         content = "\n".join(parser.jd)
@@ -235,7 +297,7 @@ def classify_page(url, final_url, body, title=""):
         if content:
             content = re.split(r"登录查看完整内容|(?:^|\n)\s*(?:#+\s*)?(?:工作地点|公司信息|相似职位)\s*(?:\n|$)",content,maxsplit=1)[0]
             if re.search(r"岗位职责|任职要求|基本需求|职位要求|工作职责",content):
-                return "readable", "智联当前职位描述可读（可能截断），招聘状态未证实"
+                return "readable", "智联当前职位描述可读；无直接招聘入口（主操作查看更多相似职位）" if parser.zhaopin_invalid and "查看更多相似职位" in parser.zhaopin_similar else "智联当前职位描述可读（可能截断），招聘状态未证实"
     if platform == "boss" and parser.boss_title:
         status, button = " ".join(parser.boss_status), " ".join(parser.boss_button)
         if CLOSED.search(status):
@@ -266,7 +328,7 @@ def extract_page_fields(url, final_url, body, title=""):
     if not identity or (final_url and page_identity(final_url) != identity):
         return {}
     state, why = classify_page(url, final_url, body, title)
-    if state in {"restricted","unknown","expired"}:
+    if state in {"restricted","unknown"}:
         return {"status":state,"proof":why,"job_id":identity[1],"portal":identity[0]}
     page = PageEvidence()
     page.feed(body)
@@ -274,6 +336,8 @@ def extract_page_fields(url, final_url, body, title=""):
     job_title = {"boss":page.boss_title,"zhaopin":page.zhaopin_title,
                  "liepin":page.h1,"51job":page.ff_title}[platform]
     description = "\n".join(page.jd).strip()
+    if platform == "51job":
+        description = re.split(r"职能类别[：:]|关键字[：:]",description,maxsplit=1)[0].strip()
     if platform == "zhaopin":
         description = re.split(r"登录查看完整内容|(?:^|\n)\s*(?:工作地点|公司信息|相似职位)\s*(?:\n|$)",description,maxsplit=1)[0].strip()
     out = {"portal":platform,"job_id":identity[1],"status":state,"proof":why,
@@ -285,11 +349,12 @@ def extract_page_fields(url, final_url, body, title=""):
     sections = {}
     key = None
     for line in description.splitlines():
-        m = re.match(r"^\s*(?:【|#*\s*)?(岗位职责|工作职责|职责描述|任职要求|岗位要求|基本需求|加分项|优先条件|职位亮点)(?:】|[：:]|\s*$)\s*(.*)$",line)
+        m = re.match(r"^\s*(?:【|#*\s*)?(岗位职责|工作职责|职责描述|任职要求|职位要求|任职资格|岗位要求|岗位基本需求|基本需求|加分项|优先条件|岗位亮点|职位亮点)(?:】|[：:]|\s*$)\s*(.*)$",line)
         if m:
             key = {"岗位职责":"duties","工作职责":"duties","职责描述":"duties",
-                   "任职要求":"requirements","岗位要求":"requirements","基本需求":"requirements",
-                   "加分项":"preferred","优先条件":"preferred","职位亮点":"highlights"}[m.group(1)]
+                   "任职要求":"requirements","职位要求":"requirements","任职资格":"requirements",
+                   "岗位要求":"requirements","岗位基本需求":"requirements","基本需求":"requirements",
+                   "加分项":"preferred","优先条件":"preferred","职位亮点":"highlights","岗位亮点":"highlights"}[m.group(1)]
             sections.setdefault(key,[])
             if m.group(2): sections[key].append(m.group(2))
         elif key:
@@ -298,17 +363,25 @@ def extract_page_fields(url, final_url, body, title=""):
     def val(key):
         return " ".join(fields.get(key,[])).strip() or None
     if platform == "51job":
-        out.update(salary=val("ff_salary"),location=val("ff_location"),workYears=val("ff_years"),education=None,address=val("ff_address"),company=val("ff_company"))
+        edu=[x for x in re.split(r"\s+",val("ff_info") or "") if x in {"本科","大专","硕士","博士","高中","中专"}]
+        out.update(salary=val("ff_salary"),location=val("ff_location"),workYears=val("ff_years"),education=edu[0] if len(edu)==1 else None,address=val("ff_address"),company=val("ff_company"))
     elif platform == "zhaopin":
         salary = val("zhaopin_salary")
-        info = fields.get("zhaopin_info",[])
+        info = [" ".join(x) for x in page.zhaopin_info_items] or fields.get("zhaopin_info",[])
         out.update(salary=salary if salary and not re.fullmatch(r"[*\-\s元]+",salary) else None,
-                   location=info[0] if len(info)==3 else None,
-                   workYears=info[1] if len(info)==3 else None,
-                   education=info[2] if len(info)==3 else None)
+                   location=info[0] if len(info)>=3 else None,
+                   workYears=info[1] if len(info)>=3 else None,
+                   education=info[2] if len(info)>=3 else None)
+        client=val("zhaopin_client")
+        if client and client.startswith("客户公司："):out["clientCompany"]=client.removeprefix("客户公司：").strip()
+        if len(info)>3 and info[3] in ("兼职","全职"):out["employmentType"]=info[3]
+        if page.zhaopin_invalid and "查看更多相似职位" in page.zhaopin_similar:
+            out["entry_status"]="similar_only"
+        elif state=="active":out["entry_status"]="active"
         for card in page.zhaopin_cards:
             heading=" ".join(card["heading"])
             if heading == "工作地点": out["address"]=" ".join(card["content"]) or None
+            if heading == "公司基本信息" and len(card["company"])==1:out["company"]=card["company"][0]
             if heading == "公司信息":
                 out["companyCard"]="\n".join(card["content"]) or None
                 # No verified internal company-name selector; do not guess.
@@ -323,7 +396,12 @@ def extract_page_fields(url, final_url, body, title=""):
                    location=address.get("addressLocality") if isinstance(address,dict) else None,
                    salary=val("liepin_salary") if len(fields.get("liepin_salary",[]))==1 else None)
     elif platform == "boss":
-        out["salary"] = next((v for v in fields.get("boss_salary",[]) if re.fullmatch(r"[0-9]+[-–][0-9]+[Kk](?:[· ]\d+薪)?",v)),None)
+        salary=val("boss_salary")
+        out.update(salary=salary,location=val("boss_city"),workYears=val("boss_years"),
+                   education=val("boss_education"),company=val("boss_company"))
+        client=re.search(r"客户公司[：:]\s*([^\n]+)", "\n".join(page.boss_primary_text))
+        if client and client.group(1).strip():out["clientCompany"]=client.group(1).strip()
+        if state=="active":out["entry_status"]="active"
     out["sections"]={k:"\n".join(v).strip() for k,v in sections.items() if v}
     return out
 
@@ -355,8 +433,16 @@ def validate(row):
                      or (kind == "soft404" and parsed.hostname == "www.liepin.com" and SOFT_404.search(proof))
                      or (kind == "http404" and re.search(r"HTTP\s+404\b", proof, re.I)
                          and not re.search(r"403|429|captcha|验证码|登录|限流", proof, re.I)))
+        if kind=="zhaopin_offline_layout":
+            confirmed=(portal_for(url)=="zhaopin" and "summary-planes__info invalid" in proof
+                       and "查看更多相似职位" in proof and "无直接招聘入口" in proof)
+        if kind == "identity_replaced":
+            original=row.get("original_title");observed=row.get("observed_title")
+            confirmed=(isinstance(original,str) and isinstance(observed,str) and bool(job_title_key(original))
+                       and bool(job_title_key(observed)) and job_title_key(original)!=job_title_key(observed)
+                       and original in proof and observed in proof)
         if not confirmed:
-            raise ValueError("仅明确职位关闭或经核实详情页不存在可标下线")
+            raise ValueError("仅明确职位关闭、经核实详情页不存在或原职位身份已替换可移出")
     if status == "active" and (kind != "active_control" or not ACTIVE.search(proof)):
         raise ValueError("可读正文不等于仍在招聘；缺少可核实的招聘入口")
     if status in ("readable", "restricted", "unknown") and kind not in ("jd_read", "restricted", "technical"):
@@ -364,6 +450,10 @@ def validate(row):
     result = {"url": url, "checked_at": checked.isoformat(), "status": status, "kind": kind, "proof": proof.strip()}
     observed_title = row.get("observed_title") or row.get("title")
     if isinstance(observed_title,str) and observed_title.strip(): result["observed_title"] = observed_title.strip()[:200]
+    if kind=="identity_replaced":result["original_title"]=row["original_title"].strip()[:200]
+    if isinstance(row.get("page_observed"),bool): result["page_observed"]=row["page_observed"]
+    if type(row.get("retry_count")) is int and row["retry_count"] in (0,1):result["retry_count"]=row["retry_count"]
+    if row.get("entry_status") in {"similar_only","unavailable","active"}: result["entry_status"]=row["entry_status"]
     if row.get("jd_status") in {"full","partial","unavailable"}:
         result["jd_status"] = row["jd_status"]
     return result
@@ -371,7 +461,7 @@ def validate(row):
 
 def job_title_key(value):
     text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    text = re.sub(r"\s*\d+(?:\.\d+)?[-–~]\d+(?:\.\d+)?\s*[k万千](?:[· ]*\d+薪)?$", "", text)
+    text = re.sub(r"\s*\d+(?:\.\d+)?[-–~]\d+(?:\.\d+)?\s*[k万千](?:[·*×x ]*\d+薪)?$", "", text)
     return "".join(c for c in text if c.isalnum())
 
 
@@ -390,13 +480,19 @@ def apply_observations(seen, decisions, submitted_urls, observations):
     for key, entry in seen.items():
         url = _cli.norm_url(entry.get("url") or "")
         status = _cli.decided_status(entry, decisions.get(key))
-        if status != "ranked" or _cli.strip_triage(entry.get("rank_verdict")) not in _cli.VERDICTS[:3]:
-            continue
         row = by_url.get(url)
         if not row:
             continue
+        # Confirmed identity replacement is objective source evidence, and may be
+        # recorded under a user's existing "不投" overlay without changing it.
+        explicit_old_identity = row["kind"]=="identity_replaced" and status=="skipped"
+        if (status != "ranked" and not explicit_old_identity) or _cli.strip_triage(entry.get("rank_verdict")) not in _cli.VERDICTS[:3]:
+            continue
         row = dict(row)
-        if row.get("observed_title") and entry.get("title") and job_title_key(row["observed_title"]) != job_title_key(entry["title"]):
+        if row["kind"]=="identity_replaced":
+            if job_title_key(row["original_title"]) != job_title_key(entry.get("title")):
+                continue # proof applies only to the old identity, never the new listing
+        elif row.get("observed_title") and entry.get("title") and job_title_key(row["observed_title"]) != job_title_key(entry["title"]):
             row.update(status="unknown",kind="technical",proof="当前主职位标题与原记录不一致，可能复用职位ID：原「"+str(entry["title"])[:100]+"」，现「"+row["observed_title"][:100]+"」；禁止当同一岗位投递。")
         old = entry.get("link_review") or {}
         if old.get("checked_at"):
@@ -407,7 +503,7 @@ def apply_observations(seen, decisions, submitted_urls, observations):
                 current_time = dt.datetime.fromisoformat(row["checked_at"])
                 if prev_time > current_time:
                     continue
-                if prev_time == current_time and not ((old.get("status") == "unknown" and row["status"] in {"readable","active","expired"}) or (row.get("observed_title") and not old.get("observed_title"))):
+                if prev_time == current_time and not ((old.get("status") == "unknown" and row["status"] in {"readable","active","expired"}) or (row.get("observed_title") and not old.get("observed_title")) or (row.get("entry_status") and not old.get("entry_status")) or (row.get("page_observed") is False and old.get("page_observed") is not False)):
                     continue
             except ValueError:
                 raise ValueError("已有链接核查记录日期无效") from None
@@ -415,7 +511,7 @@ def apply_observations(seen, decisions, submitted_urls, observations):
         if row["status"] == "expired" and url not in protected:
             entry["status"] = "expired"
             entry["expired_date"] = dt.datetime.fromisoformat(row["checked_at"]).date().isoformat()
-            entry["expired_reason"] = "官方职位详情页核查：" + row["proof"]
+            entry["expired_reason"] = ("原职位身份已替换；新职位招聘状态不作推断：" if row["kind"]=="identity_replaced" else "官方职位详情页核查：") + row["proof"]
         updates.append((key, row["status"]))
     return updates
 

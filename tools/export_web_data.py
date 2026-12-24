@@ -589,7 +589,8 @@ def funnels_of(job: dict) -> list:
         # 「你手上已经有 N 个岗材料是齐的」此前只是一句话，点不开 ——
         # 有了这个键，那个数就等于点开看到的行数（同一份 `funnels`，
         # 按构造相等，不是两处各算一遍）。
-        if not job.get("applied"):
+        from review_links import link_block_reason
+        if not job.get("applied") and not link_block_reason(job) and not job.get("requirementConflicts"):
             out.append("ready")
     if job.get("applied"):
         out.append("applied")

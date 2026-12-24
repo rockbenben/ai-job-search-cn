@@ -36,9 +36,7 @@ def contact(value):
     return name
 
 
-def link_block_reason(row):
-    status=(row.get("linkReview") or row.get("link_review") or {}).get("status")
-    return {"expired":"原职位明确下线","restricted":"招聘链接访问受限，需本人确认","unknown":"招聘链接或目标身份仍未确认"}.get(status,"")
+from review_links import link_block_reason
 
 
 def candidates(data, site, *, review_maybe=False, include_conflicts=False):

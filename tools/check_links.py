@@ -207,8 +207,8 @@ def _candidates(user: str, urls_file: str | None, limit: int, max_age: int):
                 try: age=(today-_dt.date.fromisoformat(str(observed.get("checked_at") or "")[:10])).days
                 except ValueError: age=10**6
                 span=1 if observed.get("status") in ("unknown","restricted") else max_age
-                if 0 <= age < span: continue
-            elif s.get("ruleVersion")==2:
+                if 0 <= age < span and not evidence_rules.technical_retry_eligible(observed): continue
+            elif not observed and s.get("ruleVersion")==2 and s.get("pageObserved") is not False:
                 try: age=(today-_dt.date.fromisoformat(s.get("linkCheckedAt",""))).days
                 except ValueError: age=10**6
                 span=1 if s.get("linkStatus") in (UNKNOWN,NO_PERMISSION) else max_age
@@ -320,6 +320,7 @@ def main(argv=None) -> int:
     print(f"复核 {len(urls)} 个链接（用户：{user}）· 间隔 {a.sleep} 秒\n")
 
     results = []
+    prior_reviews = {_cli.norm_url(e.get("url") or ""):e.get("link_review") or {} for e in seen.values() if isinstance(e,dict)}
     blocked_portals = set()
     channels = {"liepin":"liepin-search", "boss":"boss-browser", "51job":"51job-browser", "zhaopin":"zhaopin-browser"}
     for i, u in enumerate(urls, 1):
@@ -346,12 +347,14 @@ def main(argv=None) -> int:
             pb.note(b, channel, 1, now, kind="fetch")
         record(budget)
         _commit_budget(user, budget, stamp, record)
+        prior=prior_reviews.get(_cli.norm_url(u)) or {}
+        if evidence_rules.technical_retry_eligible(prior):r["retry_count"]=1
         results.append(r)
         if r["status"] == NO_PERMISSION or r["evidence"].startswith("取页失败"):
             blocked_portals.add(portal)
         state[u] = {"linkStatus": r["status"], "evidence": r["evidence"],
                     "linkCheckedAt": _dt.date.today().isoformat(), "ruleVersion": 2,
-                    "title": r.get("title", ""), "fields": r.get("fields", {})}
+                    "title": r.get("title", ""), "fields": r.get("fields", {}), "pageObserved": not r["evidence"].startswith("取页失败")}
         print(f"[{i:>3}/{len(urls)}] {r['status']:<14} {r['evidence'][:52]}", flush=True)
         if i < len(urls):
             time.sleep(max(a.sleep, DEFAULT_SLEEP))
@@ -388,7 +391,8 @@ def main(argv=None) -> int:
             if status == "expired" and r["url"] not in confident: continue
             kind = {"active":"active_control","readable":"jd_read","expired":"explicit_closed",
                     "restricted":"restricted","unknown":"technical"}[status]
-            observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at,observed_title=(r.get("fields") or {}).get("title")))
+            if status=="expired" and "summary-planes__info invalid" in r["evidence"]:kind="zhaopin_offline_layout"
+            observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at,observed_title=(r.get("fields") or {}).get("title"),entry_status=(r.get("fields") or {}).get("entry_status"),page_observed=not r["evidence"].startswith("取页失败"),retry_count=r.get("retry_count",0)))
         changes = evidence_rules.persist_observations(user, observations, root=ROOT)
         n = sum(1 for _, status in changes if status == "expired")
         print(f"已记录 {n} 条明确关停证据；未投移出待投，已投保留历史。")

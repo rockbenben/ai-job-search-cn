@@ -222,3 +222,13 @@ class FullPendingScope(unittest.TestCase):
                 self.assertEqual(pending,urls[:3])
                 _, next_batch, _=cl._candidates("u",None,99,0)
                 self.assertEqual(next_batch,urls[:3]+[urls[6]])
+
+    def test_technical_dispatch_without_page_stays_in_pending_queue(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);p=root/"users"/"u"/"job_scraper";p.mkdir(parents=True)
+            u="https://www.zhipin.com/job_detail/abc.html"
+            row={"url":u,"status":"ranked","rank_verdict":"值得投","link_review":{"status":"unknown","page_observed":False,"checked_at":(datetime.datetime.now().astimezone()-datetime.timedelta(seconds=90)).isoformat(),"kind":"technical","proof":"浏览器连接中断"}}
+            (p/"seen_jobs.json").write_text(json.dumps({"seen":{"j0":row}}),encoding="utf8")
+            with mock.patch.object(cl,"ROOT",root),mock.patch.object(cl._cli,"read_tracker_rows",return_value=[]):
+                _, pending, _=cl._candidates("u",None,99,7)
+                self.assertEqual(pending,[u])
