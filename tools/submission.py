@@ -104,7 +104,17 @@ def run(args):
                 result = tracker.set_status(csv, None, entry, "applied", entry["date"],
                                             contact=entry["contact_person"])
                 if not result["ok"]:
-                    raise SystemExit(result["error"])
+                    # CSV may already have been committed before the process stopped
+                    # writing its receipt. Reconcile exactly one confirmed history row,
+                    # without duplicating it or reverting a later interview/outcome.
+                    identity = {"source": entry["url"], "company": entry["company"],
+                                "role": entry["title"]}
+                    _, recorded = tracker.load(csv)
+                    matches = [row for row in recorded if tracker._same(row, identity)]
+                    submitted = tracker.LABEL.keys() | tracker.FINAL_STATUSES
+                    if (result.get("code") != "stale_write" or len(matches) != 1
+                            or matches[0].get("status", "").strip() not in submitted):
+                        raise SystemExit(result["error"])
                 entry["sent"] = True
             else:
                 del attempts[token]
