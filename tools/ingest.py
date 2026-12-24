@@ -100,6 +100,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 import browser_results  # noqa: E402
 import recommendations  # noqa: E402
+import review_links  # noqa: E402
 import jd_store  # noqa: E402
 from query_yield import PORTAL_ALIAS, PORTALS  # noqa: E402
 
@@ -114,7 +115,7 @@ ATTEMPT_OUTCOMES = ("login_required", "captcha", "load_failed", "rate_limited")
 CARRY = ("url", "title", "company", "location", "salary", "salaryMonths",
          "eduLevel", "workYears", "compIndustry", "compScale", "compStage",
          "isHeadhunter", "recruiterTitle", "recruiter", "recruiterSurname",
-         "employmentType", "addressDetail", "benefits")
+         "employmentType", "addressDetail", "benefits", "clientCompany", "recruiterCompany", "languageRequirement")
 
 
 def listing_date(value):
@@ -229,6 +230,26 @@ def classify(row: dict, idx: dict, pairs: set, seen_pairs: Collection[str],
     if not _cli.is_anonymous_employer(company) and pk in pairs:
         return "applied", pk
     return "new", None
+
+
+def refresh_recommendation(entry, key, row, detail, decisions, submitted_urls):
+    """Enrich one exact, unsubmitted record, without changing rank or original identity."""
+    same_company = (not entry.get("company") or not row.get("company")
+                    or recommendations.same_title(entry.get("company"), row.get("company")))
+    effective = _cli.decided_status(entry, decisions.get(key))
+    if (not same_company or effective not in {"new", "pending", "ranked"}
+            or _cli.norm_url(entry["url"]) in {_cli.norm_url(u) for u in submitted_urls}):
+        return False, 0
+    if effective in {"new", "pending"}:
+        for field in CARRY:
+            if field not in {"url", "title", "company"} and not entry.get(field) and row.get(field):
+                entry[field] = row[field]
+    if not row.get("_verifiedActive"):
+        return True, 0
+    observation = {**row["_verifiedActive"], "url": entry["url"], "status": "active", "kind": "active_control",
+                   "checked_at": _dt.datetime.now().astimezone().isoformat(), "observed_title": row["title"],
+                   "page_observed": True, "jd_status": "partial" if detail and detail.get("partial") else "full" if detail else "unavailable"}
+    return True, len(review_links.apply_observations({key: entry}, decisions, submitted_urls, [observation]))
 
 
 def main(argv=None) -> int:
@@ -371,17 +392,24 @@ def main(argv=None) -> int:
     site = PORTAL_ALIAS.get(portal)
     recommendation_details = {}
     recommendation_source = None
+    recommendation_rejected = []
     if args.recommendation:
         if query or city or page is not None or site not in recommendations.DEFAULT_URLS:
             ap.error("推荐页记录需要有效平台，不能伪造关键词、城市或页码")
         try:
             saved = recommendations.load_preferences(user, ROOT)[site]
-            pairs_verified = recommendations.verify_batch(site, saved, meta.get("recommendation"), rows)
+            pairs_verified = recommendations.verify_batch(site, saved, meta.get("recommendation"), rows, rejected=recommendation_rejected)
         except (ValueError, OSError) as exc:
             ap.error(str(exc))
         rows = [row for row, _detail in pairs_verified]
-        recommendation_details = {_cli.job_token(row["url"], row["title"]): detail
-                                  for row, detail in pairs_verified if detail}
+        for row, detail in pairs_verified:
+            if not detail:
+                continue
+            token = _cli.job_token(row["url"], row["title"])
+            previous = recommendation_details.get(token)
+            if previous and not previous.get("partial") and detail.get("partial"):
+                continue
+            recommendation_details[token] = detail
         recommendation_source = {"site": site, "date": today, "source": "personalized", "url": saved}
         pending_list = False
     elif meta.get("recommendation") is not None:
@@ -421,7 +449,14 @@ def main(argv=None) -> int:
     touched: dict[str, str] = {}                      # 已有岗位键 → 本批最新 date
     batch_tokens: dict[str, str] = {}                 # 本批新增身份 → 岗位键
     collide: list = []
-    recommendation_matches = set()
+    recommendation_matches: dict = {}
+    recommendation_updates = 0
+    recommendation_decisions = _cli.load_user_state(path, strict=True) if recommendation_source else {}
+    recommendation_submitted = []
+    if recommendation_source:
+        tracker = ROOT / "users" / user / "job_search_tracker.csv"
+        if tracker.is_file():
+            recommendation_submitted = [r["source"] for r in _cli.read_tracker_rows(tracker) if r.get("source") and r.get("status")]
 
     for row in rows:
         kind, key = classify(row, idx, pairs, seen_pairs, batch_tokens)
@@ -435,14 +470,23 @@ def main(argv=None) -> int:
             if (not existing or _cli.job_token(existing.get("url"), existing.get("title"))
                     != _cli.job_token(url, title)):
                 continue
-            if recommendation_source and existing.get("status") != "expired":
-                recommendation_matches.add(key)
+            if recommendation_source:
+                detail = recommendation_details.get(_cli.job_token(url, title))
+                accepted, changed = refresh_recommendation(existing,key,row,detail,recommendation_decisions,recommendation_submitted)
+                if accepted:
+                    recommendation_matches[key] = row
+                    recommendation_updates += changed
             if date > touched.get(key, listing_date(existing.get("date"))):
                 touched[key] = date
             continue
         if kind == "dup_in_batch":
-            existing = added[batch_tokens[_cli.job_token(url, title)]]
+            token = _cli.job_token(url, title)
+            match_key = batch_tokens[token]
+            existing = added[match_key]
             existing["date"] = max(existing["date"], date)
+            if recommendation_source:
+                _, changed = refresh_recommendation(existing,match_key,row,recommendation_details.get(token),{},recommendation_submitted)
+                recommendation_updates += changed
             continue
         if kind == "same_pair":
             primary = seen_pairs[key]
@@ -502,7 +546,10 @@ def main(argv=None) -> int:
     if recommendation_source:
         data.setdefault("recommendation_log", []).append({**recommendation_source, "rows": received, "new": len(added),
                                                            "seen": tally["seen"], "detailVerified": len(recommendation_details),
-                                                           "outcome": "ok"})
+                                                           "outcome": "partial" if recommendation_rejected else "ok",
+                                                           "rejected": recommendation_rejected})
+        if recommendation_rejected:
+            print(f"推荐页 {len(recommendation_rejected)} 条身份或字段证据未确认，保留待核，不入库、不判下线；其余独立处理。")
     elif query or portal:
         ql = data.setdefault("query_log", [])
         record = {"query": query, "city": city, "portal": portal,
@@ -565,7 +612,7 @@ def main(argv=None) -> int:
         saved_details = 0
         # The same ID/title and a readable, bound JD are prerequisites. Never
         # overwrite a prior full JD, especially an already evaluated/applied record.
-        for key in set(added) | recommendation_matches:
+        for key in set(added) | set(recommendation_matches):
             entry = seen[key]
             detail = recommendation_details.get(_cli.job_token(entry.get("url"), entry.get("title")))
             if not detail:
@@ -575,7 +622,7 @@ def main(argv=None) -> int:
                 continue
             if jd_store.save(user, {**detail, "source": "recommendation"}):
                 saved_details += 1
-        print(f"推荐页已独立记录来源；保存 {saved_details} 份身份验证的职位正文（不覆盖已有完整正文）")
+        print(f"推荐页已独立记录来源；保存 {saved_details} 份身份验证的职位正文；更新 {recommendation_updates} 条已有岗位的真实招聘入口（不覆盖已有完整正文）")
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"
           f"刷了 {len(touched)} 个 date")
     if unverified:

@@ -24,6 +24,23 @@ class ReviewLinks(unittest.TestCase):
         self.assertNotEqual(review.classify_page(url,"https://www.zhipin.com/",body)[0],"expired")
         self.assertNotEqual(review.classify_page(url,url,"您访问的页面不存在")[0],"expired")
 
+    def test_51job_primary_client_language_and_company_background_not_requirements(self):
+        url="https://jobs.51job.com/all/174208987.html"
+        html="""<div class='cn'><div class='jTitle'><h1>互联网平台运营高级总监</h1><strong>3-6万</strong></div><div>客户公司：上海高手脉科技有限公司</div><p class='msg ltype'><span class='type_2'>上海-徐汇区</span><span class='type_3'>2年及以上</span><span class='type_4'>大专</span><span>英语简单沟通/读写</span></p></div><div class='job-detail tBorderTop_box'><div class='bmsg job_msg inbox'><p>岗位职责</p><p>负责互联网平台运营管理</p><p>必备条件（Must Have）</p><p>2年以上平台运营经验</p><p>加入“高手脉”的八大理由:</p><p>节日福利</p><p>“高手脉”公司简介</p><p>全球领先公司介绍</p></div></div><div>客户公司：不相关推荐</div>"""
+        fields=review.extract_page_fields(url,url,html)
+        self.assertEqual(fields["clientCompany"],"上海高手脉科技有限公司")
+        self.assertEqual(fields["languageRequirement"],"英语简单沟通/读写")
+        self.assertIn("2年以上平台运营经验",fields["sections"]["requirements"])
+        self.assertNotIn("全球领先公司介绍",fields["sections"]["requirements"])
+        self.assertNotIn("节日福利",fields["sections"]["requirements"])
+
+    def test_later_active_session_cannot_erase_prior_contact(self):
+        url="https://www.liepin.com/a/82081239.shtml"
+        entries={"j":{"url":url,"title":"产品总监","status":"new","link_review":{"status":"active","entry_status":"contacted","checked_at":"2026-01-01T08:00:00+08:00"}}}
+        row={"url":url,"status":"active","kind":"active_control","checked_at":"2026-01-02T08:00:00+08:00","proof":"当前主入口聊一聊","entry_status":"active","observed_title":"产品总监"}
+        review.apply_observations(entries,{},[],[row]);self.assertEqual(entries["j"]["link_review"]["entry_status"],"contacted")
+        self.assertTrue(review.link_block_reason(entries["j"]))
+
     def test_existing_liepin_chat_is_not_duplicate_submission(self):
         row={"url":"https://www.liepin.com/a/82081239.shtml","status":"active","kind":"active_control","checked_at":"2026-01-01T08:00:00+08:00","proof":"同当前职位ID主入口继续聊","entry_status":"contacted"}
         self.assertEqual(review.validate(row)["entry_status"],"contacted")

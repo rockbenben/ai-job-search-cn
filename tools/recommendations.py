@@ -114,6 +114,48 @@ def canonical_boss_job(raw):
     return urlunsplit((u.scheme, u.netloc, u.path, "", ""))
 
 
+def canonical_job(site, raw):
+    """A job identity never inherits transient tracking/security URL parameters."""
+    if site == "BOSS":
+        return canonical_boss_job(raw)
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        u = urlsplit(raw)
+        identity = page_identity(raw)
+        if u.scheme != "https" or u.username or u.password or u.port is not None or not identity or identity[0] != IDENTITIES.get(site):
+            return None
+    except ValueError:
+        return None
+    return urlunsplit((u.scheme, u.netloc, u.path, "", ""))
+
+
+def canonical_company_url(site, raw):
+    """Compare only the verified official origin and company path; never guess aliases."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    hosts = {"智联": "www.zhaopin.com", "前程无忧": "jobs.51job.com"}
+    host = hosts.get(site)
+    if not host:
+        return None
+    try:
+        u = urlsplit(urljoin("https://" + host + "/", raw))
+    except ValueError:
+        return None
+    if u.scheme != "https" or u.netloc != host:
+        return None
+    if site == "智联" and not re.fullmatch(r"/companydetail/[A-Za-z0-9+_.%-]+\.htm", u.path):
+        return None
+    if site == "前程无忧" and not re.fullmatch(r"/[^/]+/co[A-Za-z0-9_%-]+\.html", u.path):
+        return None
+    return urlunsplit((u.scheme, u.netloc, u.path, "", ""))
+
+
+def company_identity_matches(site, a, b):
+    left = canonical_company_url(site, a)
+    return left is not None and left == canonical_company_url(site, b)
+
+
 def private_glyphs(value):
     return isinstance(value, str) and any(0xE000 <= ord(c) <= 0xF8FF or 0xF0000 <= ord(c) <= 0xFFFFD or 0x100000 <= ord(c) <= 0x10FFFD for c in value)
 
@@ -149,28 +191,27 @@ def card_identity(site, row, proof):
         # detail link together supply a trustworthy identity after switching.
         if (proof.get("selectedCard") is not True or proof.get("detailReady") is not True
                 or proof.get("detailScope") != "job-detail-modules__detail"
-                or proof.get("detailUrl") != url
+                or canonical_job(site, proof.get("detailUrl")) != url
                 or not same_title(row.get("title"), proof.get("detailTitle"))
                 or not same_title(row.get("company"), proof.get("cardCompany"))
                 or not same_title(row.get("company"), proof.get("detailCompany"))
-                or not proof.get("cardCompanyUrl")
-                or proof.get("cardCompanyUrl") != proof.get("detailCompanyUrl")):
+                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"))):
             return None
         if proof.get("initialSelection") is not True:
             prior = proof.get("previousDetailUrl")
-            if not isinstance(prior, str) or not prior or page_identity(prior) == identity:
+            prior_id = page_identity(canonical_job(site, prior) or "")
+            if not prior_id or prior_id == identity:
                 return None
     elif str(proof.get("cardId") or "") != identity[1]:
         return None
     if site == "前程无忧":
-        if (proof.get("detailMode") != "detail-page" or proof.get("detailUrl") != url
+        if (proof.get("detailMode") != "detail-page" or canonical_job(site, proof.get("detailUrl")) != url
                 or proof.get("detailReady") is not True
                 or proof.get("detailScope") != "job-detail .bmsg.job_msg.inbox"
                 or str(proof.get("detailId") or "") != identity[1]
                 or not same_title(row.get("title"), proof.get("detailTitle"))
                 or not same_title(row.get("company"), proof.get("detailCompany"))
-                or not proof.get("cardCompanyUrl")
-                or proof.get("cardCompanyUrl") != proof.get("detailCompanyUrl")):
+                or not company_identity_matches(site, proof.get("cardCompanyUrl"), proof.get("detailCompanyUrl"))):
             return None
     return identity
 
@@ -183,8 +224,7 @@ def verified_row(site, row):
     """Reject fabricated links; unbound details are discarded, not marked read."""
     if not isinstance(row, dict) or not isinstance(row.get("recommendationEvidence"), dict):
         raise ValueError("推荐记录缺少实际卡片身份证据")
-    if site == "BOSS":
-        row = dict(row, url=canonical_boss_job(row.get("url")))
+    row = dict(row, url=canonical_job(site, row.get("url")))
     proof = row["recommendationEvidence"]
     identity = card_identity(site, row, proof)
     if not identity or not same_title(row.get("title"), proof.get("cardTitle")):
@@ -200,10 +240,10 @@ def verified_row(site, row):
                 and proof.get("detailScope") == "search-job-detail")
     elif site == "智联":
         same = (proof.get("detailMode") == MODE[site] and proof.get("detailReady") is True
-                and proof.get("detailScope") == "job-detail-modules__detail" and proof.get("detailUrl") == row["url"])
+                and proof.get("detailScope") == "job-detail-modules__detail" and canonical_job(site, proof.get("detailUrl")) == row["url"])
     elif site == "前程无忧":
         same = (proof.get("detailMode") == "detail-page" and proof.get("detailReady") is True
-                and proof.get("detailUrl") == row["url"] and proof.get("detailScope") == "job-detail .bmsg.job_msg.inbox")
+                and canonical_job(site, proof.get("detailUrl")) == row["url"] and proof.get("detailScope") == "job-detail .bmsg.job_msg.inbox")
     elif site == "BOSS":
         same = (proof.get("detailMode") == MODE[site] and proof.get("detailReady") is True
                 and proof.get("detailScope") == "job-detail-box"
@@ -218,10 +258,30 @@ def verified_row(site, row):
     if same and isinstance(body, str) and len(body.strip()) >= _cli.JD_MIN_BODY and (site != "BOSS" or proof.get("bodySource") == "innerText"):
         detail = {"url": row["url"], "title": row["title"], "description": body.strip(),
                   "partial": proof.get("detailComplete") is not True}
-    clean = {k: v for k, v in row.items() if k not in {"description", "recommendationEvidence", "found_by", "_verifiedActive"}}
+    clean = {k: v for k, v in row.items() if k not in {"description", "recommendationEvidence", "found_by", "_verifiedActive", "recruiterCompany", "clientCompany", "languageRequirement"}}
+    if same:
+        for field in ("clientCompany", "languageRequirement"):
+            if isinstance(proof.get(field), str) and proof[field].strip():
+                clean[field] = proof[field].strip()
+        if site == "BOSS" and proof.get("recruiterRole") == "猎头顾问" and isinstance(proof.get("recruiterCompany"), str) and proof["recruiterCompany"].strip():
+            clean["recruiterCompany"] = proof["recruiterCompany"].strip()
+        if site == "智联":
+            # Months may be a separate tag on the same left card, absent in
+            # the right salary display; preserve only the explicitly observed tag.
+            tags = proof.get("cardTags") if isinstance(proof.get("cardTags"), list) else []
+            months = {int(m.group(1)) for tag in tags if isinstance(tag, str) and (m := re.fullmatch(r"(\d{1,2})薪", tag.strip()))}
+            clean.pop("salaryMonths", None)
+            if len(months) == 1:
+                clean["salaryMonths"] = months.pop()
+    if (same and site == "猎聘" and proof.get("primarySelector") == "detail-ready-header"
+            and proof.get("primaryCount") == 1 and proof.get("primaryEnabled") is True
+            and proof.get("primaryVisible") is True and proof.get("primaryText") in {"聊一聊", "继续聊"}):
+        label = proof["primaryText"]
+        clean["_verifiedActive"] = {"proof": "实际猎聘推荐卡与右详情ID、类型及标题一致；当前 detail-ready 主标题区唯一可用入口：" + label,
+                                    "entry_status": "contacted" if label == "继续聊" else "active"}
     if site == "BOSS":
         salary = clean.get("salary")
-        if private_glyphs(salary) or proof.get("salaryEvidence") not in {"visible-text", "dom-clear"}:
+        if not isinstance(salary, str) or not salary.strip() or private_glyphs(salary) or proof.get("salaryEvidence") not in {"visible-text", "dom-clear"}:
             clean.pop("salary", None)
             clean.pop("salaryMonths", None)
         if (same and proof.get("primaryEnabled") is True and proof.get("primarySelector") == "op-btn-chat"
@@ -238,7 +298,7 @@ def verified_row(site, row):
     return clean, detail
 
 
-def verify_batch(site, saved_url, meta, rows):
+def verify_batch(site, saved_url, meta, rows, *, rejected=None):
     """Verify the loaded recommendation page, not the URL alone or another list."""
     if not saved_url or not isinstance(meta, dict):
         raise ValueError("没有已保存并实际打开的推荐页")
@@ -250,7 +310,15 @@ def verify_batch(site, saved_url, meta, rows):
         raise ValueError("实际推荐页与保存地址不一致或未确认结果")
     if meta.get("pageObserved") is not True:
         raise ValueError("未实际确认推荐页加载")
-    return [verified_row(site, row) for row in rows]
+    verified = []
+    for number, row in enumerate(rows, 1):
+        try:
+            verified.append(verified_row(site, row))
+        except ValueError as exc:
+            if rejected is None:
+                raise
+            rejected.append({"row": number, "reason": str(exc)})
+    return verified
 
 
 def main(argv=None):

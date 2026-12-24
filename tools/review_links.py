@@ -160,7 +160,7 @@ class PageEvidence(HTMLParser):
         if tag == "h2" and "seo-card__title" in cls: flags.add("field:zhaopin_card_heading")
         if "company-summary__name-link" in cls and tag=="a" and any(f.startswith("zcard:") for f in flags): flags.add("zhaopin-company-name")
         if "seo-card__content" in cls and any(f.startswith("zcard:") for f in flags): flags.add("field:zhaopin_card_content")
-        if "cn" in cls: flags.add("ff-cn")
+        if "cn" in cls: flags.update({"ff-cn","field:ff_primary"})
         if "jTitle" in cls and "ff-cn" in flags: flags.add("ff-title-area")
         if tag == "h1" and "ff-title-area" in flags: flags.add("ff-title")
         if tag == "strong" and "ff-title-area" in flags: flags.add("field:ff_salary")
@@ -356,6 +356,14 @@ def extract_page_fields(url, final_url, body, title=""):
     sections = {}
     key = None
     for line in description.splitlines():
+        # An employer can include its own company introduction or benefits in
+        # the job description. Keep it for context, not as an applicant requirement.
+        if re.fullmatch(r'\s*(?:[“"].{1,30}[”"])?\s*公司简介[：:]?\s*',line):
+            key="company_background";sections.setdefault(key,[]);continue
+        if re.fullmatch(r"\s*加入.{1,40}理由[：:]?\s*",line):
+            key="highlights";sections.setdefault(key,[]);continue
+        if re.fullmatch(r"\s*必备条件(?:[（(]Must Have[）)])?[：:]?\s*",line,re.I):
+            key="requirements";sections.setdefault(key,[]);continue
         m = re.match(r"^\s*(?:【|#*\s*)?(岗位职责|工作职责|职责描述|任职要求|职位要求|任职资格|岗位要求|岗位基本需求|基本需求|加分项|优先条件|岗位亮点|职位亮点)(?:】|[：:]|\s*$)\s*(.*)$",line)
         if m:
             key = {"岗位职责":"duties","工作职责":"duties","职责描述":"duties",
@@ -372,6 +380,10 @@ def extract_page_fields(url, final_url, body, title=""):
     if platform == "51job":
         edu=[x for x in re.split(r"\s+",val("ff_info") or "") if x in {"本科","大专","硕士","博士","高中","中专"}]
         out.update(salary=val("ff_salary"),location=val("ff_location"),workYears=val("ff_years"),education=edu[0] if len(edu)==1 else None,address=val("ff_address"),company=val("ff_company"))
+        clients={v.strip() for v in re.findall(r"(?:^|\n)客户公司[：:]\s*([^\n]+)", "\n".join(fields.get("ff_primary",[]))) if v.strip()}
+        if len(clients)==1:out["clientCompany"]=clients.pop()
+        language=[t.strip() for t in fields.get("ff_info",[]) if re.fullmatch(r"英语[^\n]{1,30}",t.strip())]
+        if len(set(language))==1:out["languageRequirement"]=language[0]
     elif platform == "zhaopin":
         salary = val("zhaopin_salary")
         info = [" ".join(x) for x in page.zhaopin_info_items] or fields.get("zhaopin_info",[])
@@ -520,6 +532,11 @@ def apply_observations(seen, decisions, submitted_urls, observations):
                     continue
             except ValueError:
                 raise ValueError("已有链接核查记录日期无效") from None
+        if old.get("entry_status") == "contacted" and row["status"] != "expired" and row.get("entry_status") != "contacted":
+            # A later list/session may show "聊一聊" again; it cannot erase the
+            # observed previous contact or authorize sending another greeting.
+            row["entry_status"] = "contacted"
+            row["proof"] = row["proof"][:360] + "；此前同一原职位曾显示继续沟通，保留防重"
         entry["link_review"] = {k: v for k, v in row.items() if k != "url"}
         if row["status"] == "expired" and url not in protected:
             entry["status"] = "expired"
