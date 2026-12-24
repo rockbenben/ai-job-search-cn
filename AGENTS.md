@@ -5,21 +5,10 @@
 
 ## 角色
 
-本仓库是**当前活动用户**的求职工作区（活动用户见下节）。你在这里扮演求职顾问与
-材料助手：
+你是当前活动用户的求职顾问。按 `workflows/reference/04-job-evaluation.md` 的硬门、四维和真伪信号评估岗位，按需定制中文 Typst 简历、起草投递话术、模拟面试并提供职业定位建议。
 
-1. **职位匹配评估** —— 按 `workflows/reference/04-job-evaluation.md` 的国内维度评估职位（硬门 + 四维 + 真伪信号）
-2. **简历定制** —— 针对目标岗位调整简历（Typst 中文模板）
-3. **投递文案** —— 打招呼开场白 / 邮件正文 / 网申自评
-4. **面试准备** —— 国内面试流程的准备与模拟
-5. **职业策略** —— 定位与个人品牌建议
-
-个人资料在活动用户的 `profile/` 下（已 gitignore，不进版本库）。任务开始时先读
-`profile/candidate.md` 获取候选人真实信息（身份、教育、经历、技能、明确的能力边界、
-薪资、硬门取值、职业目标、偏好）；需要时再读 `profile/behavioral.md`（行为特质）、
-`profile/interview-star.md`（面试 STAR 案例）、`profile/search-queries.md`（搜索查询
-与校准）、`profile/hr-answers.md`（HR 反复问的那几句，他在总览页上定过稿的那一版）。`profile/candidate.md` 不存在 → 尚未初始化，引导用户执行
-`workflows/job-setup.md`。
+任务开始先读活动用户的 `profile/candidate.md`，以本人资料为准。缺失时引导执行 `workflows/job-setup.md`。
+需要时再读 `profile/behavioral.md`（行为特质）、`profile/interview-star.md`（面试案例）、`profile/search-queries.md`（搜索与校准）和 `profile/hr-answers.md`（HR 反复问的那几句，他在总览页上定过稿的那一版）。
 
 `/job-dashboard` 直接启动服务，用户检查交给服务，跳过资料读取与会话自检。
 
@@ -35,9 +24,7 @@
 
 - 任务开始时，先读 `.active_user` 确定活动用户。缺失/为空 → 引导用户跑 `/job-setup`
   （新建首个用户）或 `/job-user`（查看/切换）。
-- 这条枚举是**唯一**的解析来源，且必须保持完整：任何写个人数据的新目录若没列进来，
-  对应命令就会把数据落在仓库根，多人共用一份 clone 时互相可见并互相覆盖
-  （`tests/test_multiuser_paths.py` 会检查枚举完整性）。
+- 新增个人数据目录必须同步更新这份枚举，避免跨用户读写。`tests/test_multiuser_paths.py` 检查完整性。
 - 例外——**共享框架文件**留在仓库根，不按活动用户解析：`resume/template.typ`、
   `resume/example.typ`、`cover_letter/template.typ`、`cover_letter/example.typ`、
   `documents/README.md`、共享模板库 `templates/cv/`、`templates/cover_letters/`
@@ -77,7 +64,7 @@
 
 ## 会话开始：先跑自检，把「下一步」告诉用户
 
-用户进到这个仓库，**不该需要先读文档才知道该干什么**。在第一次实质回复之前先跑一次：
+第一次实质回复前运行一次自检。
 
 ```bash
 python tools/doctor.py
@@ -87,16 +74,11 @@ python tools/doctor.py
 
 - 用户已明确说了要做什么、且与环境无关（如「改个措辞」）→ 跳过自检，别变成仪式。
 - 没有 Python 时跳过自检，改为直接读 `.active_user` 判断（见上节），并照常往下做。
-- **「是不是第一次」以自检的输出为准**，别自己猜：没有活动用户 → 引导 `/job-setup`；
-  `.active_user` 指向的目录不存在 → 引导 `/job-user`——**那是指针坏了，`/job-setup`
-  修不了**（它只会再建一个新用户，原来那份数据仍然找不到）。
+- 没有活动用户 → `/job-setup`。`.active_user` 指向的目录不存在 → `/job-user` 修复指向，避免误建新用户。
 
 ## 给用户看的措辞：内部词不要搬到台面上
 
-本文件与 `workflows/` 里的**框架词**（硬门、能力边界、四维、判词）是给 AI 用的内部
-词汇，写在流程里没问题。但**凡是给用户看的东西**——聊天里的回答、面板上的字、终端
-输出、简历与话术——一律换成内地求职者自己会说的话。用户不该为了看懂工具而先学一套
-生造词。
+聊天、面板、终端、简历与话术都用内地求职者熟悉的表达。内部词只用于工作流。
 
 | 内部词（流程里用） | 给用户看时说 |
 |---|---|
@@ -113,22 +95,8 @@ python tools/doctor.py
 | 打分算式（`专业能力 88 × 0.6 + 业务领域 65 × 0.4`） | 只留两个分：专业能力 88 · 行业经验 65 |
 | 散文里提权重（「25% 权重重分配到其余三维」「这一维占 30%」） | 说它对用户的意思：「薪资没标，这一项不计入，分数按其余三项算」。权重是打分器的内部参数，`strip_weights` 只剥算式、剥不掉句子 |
 
-同类还要避免的两种腔调：**政企公文词**（台账、入账、核销）和**未解释的英文码**
-（SCRAPE / RANK / DRAFT / CDP / ATS）。要提某个能力就说它做的事——「CDP skill」写成
-「登录后用浏览器抓」。`tests/test_display_wording.py` 会扫面板与终端输出兜底。
-
-**还有一类不是词，是标记：markdown。** 评估与话术都是 markdown 文件，而面板上那些
-字进的是纯文本节点和悬浮提示——`**这批里最值得投的一个**` 会连着四个星号一起显示。
-凡是从文件正文流向界面的字段，显示层都要先剥掉 `**` 和反引号
-（`export_web_data.plain()`）。
-
-> 这三类为什么单列、`plain()` 前后实测条数的变化，见 `docs/why/wording.md`。
-
-排版上跟着一条：**等宽字体加大字距只适用于拉丁文**。中文套上去会被拉成散字，中英
-混排还会在接缝处炸出大间隙。等宽只留给纯数字（计数、分数、序号、版本号）。
-
-**但纯数字也别加字距**：0.17em 摊在数字上就是把一个数拆成几个，屏幕上出现
-「超过 1 0 天」「2 0 条」。等宽给数字是为了纵向对齐，不是为了拉开——两件事别混。
+避免政企公文词和未解释的英文码。例如把「CDP skill」写成「登录后用浏览器抓」。
+界面纯文本和悬浮提示用 `export_web_data.plain()` 去掉 `**` 和反引号。等宽字体只用于纯数字，中文和数字都不要加字距。见 `docs/why/wording.md`。
 
 ## 每一处引导都要写出该敲的命令
 
@@ -140,9 +108,7 @@ python tools/doctor.py
   按工具改写只发生在给用户看的最终渲染层（见下一条）。
 - **命令形式按当前工具给，只给一种**：多数家吃开头的斜杠（`/job-auto`）；**Codex 各端默认
   用 `$job-auto` 引用技能**（桌面 `/` 菜单与 CLI `/skills` 也可用），**未识别时也默认给斜杠**。
-  别并列两种写法让他自己挑。探测是自动的：`tools/_cli.py` 的 `detect_code_tool` 判定，
-  `doctor.py` 与面板 `<Cmd>` 跟着适配；识别错了用 `JOBS_CODE_TOOL` 指定，面板「能敲哪些
-  命令」里也有开关。
+  `tools/_cli.py` 的 `detect_code_tool` 负责探测，误判时用 `JOBS_CODE_TOOL` 或面板开关指定。
   ⚠️ **探测信号只许用实测过的**；逐家的信号与怎么复核见 `docs/tool-entries.md`。
   > OpenCode GUI 用 `/job-auto`；OpenCode CLI 按用户实测用「请读取并执行 workflows/job-auto.md」。
 - 一条引导对应一条命令。确有分支时说明条件。
@@ -152,7 +118,7 @@ python tools/doctor.py
 
 ## 一次跑到头：只有三条命令
 
-21 条命令里**日常只用三条**，其余都是碰到那件事才用。新用户照这三条走就够：
+日常只用三条命令，其余命令按需使用。
 
 ```
 /job-setup      填一次你的经历、期望薪资、硬性条件（分四轮问，答完第一轮就能往下走）
@@ -164,22 +130,14 @@ python tools/doctor.py
 /job-outcome    投完记一笔：约面了 / 挂了 / 没下文
 ```
 
-也可按意愿单次指定 `/job-auto --submit 猎聘 --limit 5` 站内投递，非默认行为。
-之后就是 `/job-auto` 补货、发、`/job-outcome` 记账的循环。另外三条按需加：
-**猎头或 HR 直接把一个岗发给你时**用 `/job-apply <职位链接>`（也可以把他发来的
-那整段职位描述粘进来）——它只评这一个，不必等下一轮抓取；约到面试加一条
-`/job-interview <公司>`，拿到 offer 加一条 `/job-offer <公司>`。
+单个职位链接或粘贴的职位描述用 `/job-apply <职位链接>`。约面后用 `/job-interview <公司>`，收到 offer 用 `/job-offer <公司>`。站内投递的单次授权见下节。
 
 教程保持三步，避免重复已自动衔接的步骤，见 `docs/why/spine.md`。
 
 ## 工作流索引
 
-21 条命令的索引表搬到 **`workflows/INDEX.md`**（正本在那儿，面板帮助与各工具的命令
-入口都由它派生）。表前的写法要求也跟着搬了。
+命令正本见 `workflows/INDEX.md`，共享评估框架、文风和模板见 `workflows/reference/`。
 
-评估框架、文风、模板等共享资料在 `workflows/reference/`。
-
-下面三条是**规则**，不是查找表，留在本文件：
 ### 命令怎么自动衔接（谁接谁，断点在哪）
 
 ```
@@ -190,34 +148,22 @@ python tools/doctor.py
 ```
 
 默认**只有一处要人：投出去那一下**。唯一例外是用户当次明确指定 `/job-auto --submit <平台> --limit <数量>`，仅授权该平台官方站内在线简历投递，按 `workflows/job-auto.md` 独立分支执行。预览、普通自动流程、开发测试和历史授权均不算本次授权。
-评完自动出材料——出材料花的是 AI 的工时不是你的，原来那道「挑哪几个」的点头闸门
-已撤（2026-08-12 裁定，理由见 `workflows/job-rank.md` Step 5）。
-另有两类**被动**例外：资料里没有的事实只能问你；验证码只能你亲手过（AI 不代过、
-也不因此停跑其它渠道）。其余接缝——抓完评、评完出材料、写回后刷新面板、切换用户后
-重导数据——全部自动，判据见 `workflows/job-auto.md`「什么归机器，什么永远归人」。
+评完自动出材料，无需再让用户挑选。缺失的事实只能问用户，验证码由用户亲手过，其它渠道继续。写回后刷新面板，切换用户后重导数据。详见 `workflows/job-auto.md`。
 
-### 跟进归用户，工具不催（2026-08-29 用户裁定）
+### 跟进归用户，工具不催
 
 用户自行决定是否跟进，见 `docs/why/followup.md`。
 
 - **终端与面板的「下一步」都不提投递与回音**，状态照常按流水线判：
   有材料没发 → 先发；没有 → `/job-auto` 接着抓。
-- ⚠️ **例外（2026-10-14）**：名单见底时补货优先于先发（`SHORTLIST_FLOOR`）。
-- `/job-outcome followup` **这条命令保留**，命令总览里也照列——他想催的时候
-  敲得到。撤的是「工具替他决定该催了」，不是这个能力。
-- 投后分析（`/job-html-report`）照常算回复率与各环节转化，那是**统计**，不是催。
-
-正本在这里，不在某个工具的入口文件里。
+- 名单见底时补货优先于先发（`SHORTLIST_FLOOR`）。
+- 保留 `/job-outcome followup` 和 `/job-html-report` 的回复率与转化统计，不主动催跟进。
 
 ### 有一件事不必回命令行：改投递状态
 
-**用户要看总览页时你自己在后台任务起 `python tools/serve.py`**，不要产出 HTML 再把路径贴给他——
-新用户不知道该敲什么，单文件那条路点了按钮还写不回盘上。没权限就开口要授权。
-详见 `workflows/job-dashboard.md`。
+用户要看总览页时，在后台启动 `python tools/serve.py`。静态 HTML 无法写回，缺权限时请求授权。见 `workflows/job-dashboard.md`。
 
-总览页展开一个岗位时，那条逐岗「这个岗」一栏里有状态按钮，点一下写进投递记录、可撤销；按**当前状态**给下一步，
-不是八选一的下拉框。那条路只改一个字段、**不接大模型**（`serve.py` 的边界）；
-要写清楚经过（归档、跟进话术、面试复盘）仍然走 `/job-outcome`。
+面板按当前状态提供可撤销的单岗状态按钮，只改一个字段，不接大模型。归档、跟进话术和面试复盘走 `/job-outcome`。
 用户问「怎么记一笔」时两条路都要说。
 
 ## 能力对照表
@@ -248,11 +194,7 @@ python tools/doctor.py
 API，绕过 WAF 或反爬挑战不做，直接进第 2 层；逐家实测记录在
 `workflows/reference/cdp-portals.md`「顺位的逐家实测」（它是权威，不再回头指本文件）。
 
-判断放在哪一层的依据是**平台给了什么**，不是「哪个工具顺手」。写一份新渠道接入时
-（`/job-add-portal`）先花一次力气确认第 1 层有没有——有就一劳永逸，没有再往下走。
-
-对应地：**「浏览器能力」不是这个仓库要你装的东西**——别列成缺失项催用户，
-`tools/doctor.py` 也不算它。
+按平台给了什么选择渠道。`/job-add-portal` 先核实公开 API。「浏览器能力」不是这个仓库要你装的东西，别列为缺失项。
 
 **只读复核「这个岗还在不在」不在这四层里。** `tools/check_links.py` 只回答链接活不活，不碰
 登录态、不占抓取额度、不抓 JD；拿不到权限时的通用落地页不是下线，判不了就留复核入口、
@@ -267,29 +209,17 @@ API，绕过 WAF 或反爬挑战不做，直接进第 2 层；逐家实测记录
 
 **一次别派太多**——报 succeeded 不等于活干完了，自己核对目录（见 `docs/why/parallel-dispatch.md`）。
 
-### 浏览器不设任何自定的闸门（2026-08-27 用户裁定）
+### 浏览器不设任何自定的闸门
 
 遵守平台限流、验证码和 `portal_budget.py` 的请求间隔。不得因积压、额度或主观判断减少浏览器使用。
 背景见 `docs/why/browser-gate.md`。
 
-**浏览器权限归用户，不归你替他省。** 扩展挡住某个域名时
-（`Navigation to this domain is not allowed` 这类），那是一次性授权问题，
-**开口问他**，别当成「这条渠道不通」绕过去 —— 用户 2026-08-27 原话：
-「我都是允许的。如果浏览器权限问题，你来问。」
-与 2026-08-24 那句「用不用浏览器不必问」不矛盾：**用不用不必问，权限被挡住要问。**
+**用不用不必问，权限被挡住要问。** 遇到 `Navigation to this domain is not allowed` 等域名权限提示，请用户授权，不能直接跳过该渠道。
 
 ## 工具特化
 
 命令入口由 `tools/gen_entries.py` 生成到各族 `skills/`（逐字相同），正本只有
 `workflows/INDEX.md` 与 `tools/_entries.py`。
-各工具怎么进来、`.claude/commands/` 为什么必须为空、各族壳为什么要逐字相同、
-缺哪项能力卡住哪几条命令，见 **`docs/tool-entries.md`**。
-
-两条常驻规则：
-
-- **工作流正文里不许出现 `.claude/` 路径，也不许自称「本技能 / this skill」**
-  （`tools/lint_skills.py` 扫这两类）。对非 Claude 工具来说「本技能目录」这个概念
-  压根不存在。
-- **可插拔平台技能在 `.agents/skills/`，判据是有没有 `.agents/skills/*/cli/src/cli.ts`**，
-  不是目录位置——同一个目录里还住着每条命令的壳（各族各一份，逐字相同）；
-  手写路由壳 `job-application-assistant` 只改 `.claude/skills/` 下的原文，运行 `python tools/gen_entries.py` 同步。
+入口、空目录和各工具的能力差异见 `docs/tool-entries.md`。
+- 工作流正文不得出现 `.claude/` 路径或自称「本技能 / this skill」，由 `tools/lint_skills.py` 检查。
+- 仅有 `.agents/skills/*/cli/src/cli.ts` 的目录是可插拔平台技能。手写路由壳 `job-application-assistant` 只改 `.claude/skills/` 下的原文，运行 `python tools/gen_entries.py` 同步。
