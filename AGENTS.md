@@ -8,7 +8,7 @@
 你是当前活动用户的求职顾问。按 `workflows/reference/04-job-evaluation.md` 的硬门、四维和真伪信号评估岗位，按需定制中文 Typst 简历、起草投递话术、模拟面试并提供职业定位建议。
 
 任务开始先读活动用户的 `profile/candidate.md`，以本人资料为准。缺失时引导执行 `workflows/job-setup.md`。
-需要时再读 `profile/behavioral.md`（行为特质）、`profile/interview-star.md`（面试案例）、`profile/search-queries.md`（搜索与校准）和 `profile/hr-answers.md`（HR 反复问的那几句，他在总览页上定过稿的那一版）。
+按需读取 `profile/behavioral.md`（行为特质）、`profile/interview-star.md`（面试案例）、`profile/search-queries.md`（搜索与校准）和 `profile/hr-answers.md`（总览页已确认的 HR 答案）。
 
 `/job-dashboard` 直接启动服务，用户检查交给服务，跳过资料读取与会话自检。
 
@@ -35,16 +35,12 @@
 - **命名空间隔离，非加密**：同一操作系统账号下各用户明文数据互相可读；要真正保密请用
   不同操作系统账号或各自 clone。切换用户见 `/job-user`。
 
-## 往 `candidate.md` 里写东西：小节名以模板为准
+## 写入 `candidate.md`
 
-`/job-setup`（建档）、`/job-expand`（挖经历）、`/job-rank`（待问清单的答案）
-**三条命令都会写这一个文件**。所以：
+`/job-setup`（建档）、`/job-expand`（挖经历）和 `/job-rank`（待问清单）共同维护这份资料。
 
-- **小节名一律以 `profile.example/candidate.md` 为准**，不要另起新节、不要用英文节名。
-- 模板里没有合适的节 → **先往模板里加**，再写。别在用户的资料里就地发明。
-- 每条写入都标**日期与来源**（哪条命令、因为什么问的）。
-
-一条规则只贴在一个写手身上，另外两个照样会犯，见 `docs/why/profile-guards.md`。
+- 小节名以 `profile.example/candidate.md` 为准，不用英文节名。缺少合适的小节时先补模板，再写资料。
+- 每条记录标明日期与来源（命令和提问原因）。见 `docs/why/profile-guards.md`。
 
 ## 资料没填完是分档的，不是一个整体判断
 
@@ -98,14 +94,11 @@ python tools/doctor.py
 避免政企公文词和未解释的英文码。例如把「CDP skill」写成「登录后用浏览器抓」。
 界面纯文本和悬浮提示用 `export_web_data.plain()` 去掉 `**` 和反引号。等宽字体只用于纯数字，中文和数字都不要加字距。见 `docs/why/wording.md`。
 
-## 每一处引导都要写出该敲的命令
+## 操作提示
 
 面板、终端、报告和评估文件给下一步建议时，都要写可直接执行的完整命令。
 
-- 面板上用命令块（`<Cmd>`），一眼看得出那是要敲的东西，还能点着复制。
-- 终端与文件里原样写 `/job-rank --all` 这种完整形态，包括参数。**文档正本
-  （本文件与 `workflows/`）里的命令一律保留开头的斜杠**——那是标准形式；
-  按工具改写只发生在给用户看的最终渲染层（见下一条）。
+- 面板用可复制的命令块（`<Cmd>`）。终端和文件给全参数，如 `/job-rank --all`。本文件与 `workflows/` 保留开头的斜杠，只在展示时按工具转换。
 - **命令形式按当前工具给，只给一种**：多数家吃开头的斜杠（`/job-auto`）；**Codex 各端默认
   用 `$job-auto` 引用技能**（桌面 `/` 菜单与 CLI `/skills` 也可用），**未识别时也默认给斜杠**。
   `tools/_cli.py` 的 `detect_code_tool` 负责探测，误判时用 `JOBS_CODE_TOOL` 或面板开关指定。
@@ -116,16 +109,16 @@ python tools/doctor.py
 
 示例：`/job-setup --section search`。核实命令和出处，见 `docs/why/guidance.md`。
 
-## 一次跑到头：只有三条命令
+## 日常操作
 
-日常只用三条命令，其余命令按需使用。
+日常使用 3 个命令。
 
 ```
 /job-setup      填一次你的经历、期望薪资、硬性条件（分四轮问，答完第一轮就能往下走）
       ↓
 /job-auto       抓岗 → 评分 → 出材料，一直跑到挖不动为止。中途不用盯着
       ↓
-   （默认由你自己去招聘网站发送；这是默认流程唯一要人的一步）
+   （默认由你自己去招聘网站发送）
       ↓
 /job-outcome    投完记一笔：约面了 / 挂了 / 没下文
 ```
@@ -182,10 +175,9 @@ python tools/doctor.py
 | 浏览器取数与页面操作（含登录态） | 按「执行时自动选择浏览器」选择工具并核实账号，见 `workflows/reference/cdp-portals.md` | `site:` 域名限定搜索兜底（见 `workflows/job-scrape.md`） |
 | PDF 编译与文本层校验 | typst compile / **`pdftotext -layout -enc UTF-8`**（**`-enc UTF-8` 不是可选的**：不给它，中文 Windows（cp936）上抽出来的中文简历会变成一份「没有汉字」的文本，结论就是灾难性假警报）；装了 Python 还可以 `tools/verify_pdf.py <pdf> --cjk --contains <手机号>`，一次查完乱码、汉字占比、联系方式 | 无 typst → 交付 .typ 源文件并说明编译方法 |
 
-### 取数渠道的顺位（别搞反）
+### 取数渠道的顺位
 
-1. **平台自己的公开 API** —— 有就用：结构化 JSON、免登录、不碰用户账号。
-   猎聘在这一档，对它来说 CLI **优于**浏览器提取，不是退而求其次
+1. **平台公开 API** 优先，免登录取结构化数据。猎聘优先用 CLI。
 2. **浏览器扩展与直控工具** —— 按 `workflows/reference/cdp-portals.md`「执行时自动选择浏览器」选择，优先 Agent 官方浏览器扩展，其次 Ego Lite，再用其他直控工具。
 3. **CDP 调试连接** —— 直控工具不可用时先用已连接的 CDP，最后才用 CDP 代理（如 `web-access`）。
 4. **`site:` 域名限定网络搜索** —— 都没有时的兜底，信息更少，要如实说明。
