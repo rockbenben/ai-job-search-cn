@@ -137,7 +137,7 @@ class WorkflowWiresTheGate(unittest.TestCase):
         t = (ROOT / "workflows" / "job-add-template.md").read_text(encoding="utf-8")
         self.assertIn("template_usage.py", t,
                       "/job-add-template 没接上撞名检查，还是只有散文告诫")
-        self.assertIn("退出码 1", t, "没说清退出码怎么用")
+        self.assertRegex(t, r"template_usage\.py\s+--name[^\n]*(?:退出码|退出|返回)\s*1\b")
 
 
 class TheCompileTestActuallyTestsTheFilledCopy(unittest.TestCase):
@@ -162,21 +162,14 @@ class TheCompileTestActuallyTestsTheFilledCopy(unittest.TestCase):
 
     def setUp(self):
         t = (ROOT / "workflows" / "job-add-template.md").read_text(encoding="utf-8")
-        i = t.index("## Step 4")
-        self.STEP4 = t[i:t.index("## Step 5", i)]
+        self.STEP4, = [s for s in re.split(r"(?m)^## ", t)
+                       if "_compile_test.typ" in s and "typst compile" in s]
 
     def _code(self):
-        """**只取第 2 步那一段的命令行。**
-
-        第一版取的是整个 Step 4，于是断言在第 1 步的散文（「typst 是
-        `_compile_test.typ`」）和第 5 步的清理清单（`_compile_test.pdf`）
-        上就满足了 —— 变异测试当场照出来：把旧写法原样放回去，
-        三条里两条**仍然是绿的**。收窄到真正要敲的那几行。
-        """
-        seg = self.STEP4[self.STEP4.index("2. 按所选引擎分支编译"):]
-        seg = seg[:seg.index("\n3. ")]
-        return "\n".join(l for l in seg.splitlines()
-                         if not l.lstrip().startswith(">"))
+        commands = [line.strip() for line in self.STEP4.splitlines()
+                    if re.match(r"^\s*(?:cd\s+.*?&&\s*)?(?:typst compile|<engine>)\s+", line)]
+        self.assertEqual(len(commands), 2, commands)
+        return "\n".join(commands)
 
     def test_both_engines_compile_the_temp_copy(self):
         code = self._code()

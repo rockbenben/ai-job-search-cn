@@ -49,45 +49,31 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = OFFER.index("- [ ] **走了还会丢掉什么 —— 年终奖不是唯一一笔。**")
-    return flat(OFFER[i:OFFER.index("> 法条以当地实际执行为准", i)])
+def items():
+    section, = [s for s in re.split(r"(?m)^## ", OFFER) if "未休年假" in s and "离职证明" in s]
+    return re.split(r"(?m)^- \[ \] ", section)
+
+
+def seg():
+    item, = [s for s in items() if "未休年假" in s]
+    return flat(item.split("> 法条")[0])
 
 
 class TheItemExists(unittest.TestCase):
-    def test_it_is_in_the_pre_accept_checklist(self):
-        i = OFFER.index("## Step 4: 接之前先确认这几件")
-        j = OFFER.index("- [ ] **走了还会丢掉什么")
-        self.assertLess(i, j)
-
-    def test_it_sits_right_after_the_bonus_item(self):
-        """它借的是年终奖那条立的范式 —— 隔开了就读不出这层关系。"""
-        a = OFFER.index("- [ ] **现在这家的年终奖，走了还拿得到吗？**")
-        b = OFFER.index("- [ ] **走了还会丢掉什么")
-        self.assertLess(a, b)
-        self.assertLess(b - a, 1400)
-
-    def test_it_names_the_pattern_it_borrows(self):
-        self.assertRegex(seg(), r"先算清你要放弃多少，再拿这个数去谈签字费")
-
-    def test_the_bonus_item_still_states_that_pattern(self):
-        """借的那条没了，这一条就成了自说自话。"""
-        i = OFFER.index("- [ ] **现在这家的年终奖，走了还拿得到吗？**")
-        s = flat(OFFER[i:i + 900])
-        self.assertRegex(s, r"先算清楚\*\*你要放弃多少\*\*，再拿这个数去谈\*\*签字费\*\*")
-
-    def test_three_distinct_items(self):
-        for item in ("未归属的股票", "未休年假", "培训服务期违约金"):
-            self.assertIn(item, seg())
+    def test_two_adjacent_items_estimate_loss_before_negotiating(self):
+        rows = items()
+        bonus, = [i for i, s in enumerate(rows) if "发放时间" in s and "年终奖" in s]
+        self.assertIn("未休年假", rows[bonus + 1])
+        for row in rows[bonus:bonus + 2]:
+            self.assertRegex(flat(row.replace("*", "")), r"先算[^。]*放弃[^。]*再[^。]*签字费")
 
 
 class TheThreeAreTreatedDifferently(unittest.TestCase):
-    """混成一类就会有两样被办错 —— 这是这一条全部的价值。"""
-
     def _rows(self):
-        i = OFFER.index("      | | 是什么 | 怎么办 |")
-        body = OFFER[i:OFFER.index("\n\n", i)]
-        return [r for r in body.splitlines() if r.strip().startswith("| **")]
+        section, = [s for s in items() if "未休年假" in s]
+        rows = [r.strip() for r in section.splitlines() if r.strip().startswith("|")]
+        self.assertTrue(all(len(r.split("|")) == 5 for r in rows))
+        return rows[2:]
 
     def test_there_are_exactly_three(self):
         self.assertEqual(len(self._rows()), 3)
@@ -157,8 +143,7 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 
     def test_the_legal_caveat_line_still_follows_it(self):
         """这一条写在那句「法条以当地实际执行为准」上面，被它罩着。"""
-        self.assertLess(OFFER.index("- [ ] **走了还会丢掉什么"),
-                        OFFER.index("> 法条以当地实际执行为准"))
+        self.assertLess(OFFER.index("未休年假"), OFFER.index("> 法条"))
 
 
 class TheNeighboursSurvive(unittest.TestCase):

@@ -127,21 +127,20 @@ def _verdict_in_a_city_column(data: dict) -> list:
 
 
 def _rank_payload(text: str) -> str:
-    """子代理那份回传格式（「每个代理返回一个 JSON 数组」后面的第一个围栏）。"""
-    i = text.find("每个代理返回一个 JSON 数组")
-    if i < 0:
-        return ""
-    m = re.search(r"```json\n(.*?)\n```", text[i:], re.S)
-    return m.group(1) if m else ""
+    from tests._batch_rules import rank_payload
+    return rank_payload(text)
 
 
 def _city_key_holding_a_verdict(block: str) -> list:
-    """顶层键里「名字是地名、取值是判定码」的那几条。"""
+    """按嵌套层次区分顶层城市和硬性条件中的地点判定。"""
     out = []
-    for m in re.finditer(r'^  "([^"]+)"\s*:\s*(.*)$', block, re.M):
-        key, val = m.group(1), m.group(2)
-        if key.lower() in {"location", "city"} and re.search(r"\b(?:PASS|FAIL|FLAG)\b", val):
-            out.append((key, val.strip()))
+    depth = 0 if block.lstrip().startswith("{") else 1
+    for line in block.splitlines():
+        m = re.match(r'^\s*"([^"]+)"\s*:\s*(.*)$', line)
+        if depth == 1 and m and m[1].lower() in {"location", "city"}:
+            if re.search(r"\b(?:PASS|FAIL|FLAG)\b", m[2]):
+                out.append((m[1], m[2].strip()))
+        depth += line.count("{") - line.count("}")
     return out
 
 
@@ -195,9 +194,9 @@ class TheRulerWouldLightUp(unittest.TestCase):
     def test_the_payload_ruler_catches_a_planted_one(self):
         got = _city_key_holding_a_verdict('  "location": "PASS" | "FAIL" | "FLAG",\n')
         self.assertEqual([k for k, _ in got], ["location"])
-        # **只看顶层。** 门名缩进两格，装判定码是天经地义的，别把它们一起报。
         self.assertEqual(_city_key_holding_a_verdict(
-            '    "地点（跨城搬迁）": "PASS" | "FAIL" | "FLAG"\n'), [])
+            '{\n"hard_gates": {\n"location": "FAIL"\n}\n}'), [])
+        self.assertEqual(_city_key_holding_a_verdict('{\n"city": "FLAG"\n}'), [("city", '"FLAG"')])
 
 
 class TheTwoPrescreenRulesSayItInChinese(unittest.TestCase):
@@ -299,7 +298,8 @@ class TheKeyThatCollidedWithTheCityColumn(unittest.TestCase):
         拿 `assertIn` 断言的话，把键删了它照样绿（变异当场照出来过）。
         """
         block = _rank_payload(RANK_DOC.read_text(encoding="utf-8"))
-        self.assertRegex(block, r'(?m)^\s+"地点（跨城搬迁）"\s*:')
+        gates, = re.findall(r'"hard_gates"\s*:\s*\{([^{}]+)\}', block)
+        self.assertRegex(gates, r'(?m)^\s+"地点（跨城搬迁）"\s*:.*PASS.*FAIL.*FLAG')
 
 
 if __name__ == "__main__":

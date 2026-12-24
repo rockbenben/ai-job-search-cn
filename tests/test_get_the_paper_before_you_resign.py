@@ -31,93 +31,39 @@ ROOT = Path(__file__).resolve().parents[1]
 OF = (ROOT / "workflows" / "job-offer.md").read_text(encoding="utf-8")
 
 
-def step4() -> str:
-    i = OF.index("## Step 4: 接之前先确认这几件")
-    return OF[i:OF.index("## Step 5", i)]
+def step4():
+    section, = [s for s in re.split(r"(?m)^## ", OF) if "- [ ]" in s and "入职日期" in s and "三方协议" in s]
+    return section
 
 
-def takehome() -> str:
-    i = OF.index("### 谈好的数，和到手的数，不是一个数")
-    return OF[i:OF.index("## Step 5", i)]
+def takehome():
+    section, = [s for s in re.split(r"(?m)^### ", step4()) if "培训服务期违约金" in s and "试用期" in s]
+    return section
 
 
 class TheOrderIsSpelledOut(unittest.TestCase):
-    def test_the_rule_exists(self):
-        self.assertIn("**顺序：书面 offer 到手、背调过了，再提离职。**", step4(),
-                      "清单仍然只问「有没有书面」，没说先后")
-
-    def test_it_distinguishes_itself_from_the_checklist_item(self):
-        """上面那条问的是有没有，这条管的是先后 —— 不点破就会被当成重复。"""
-        seg = " ".join(step4().split())
-        self.assertRegex(seg, r"问的是\*\*有没有\*\*，这一条管的是\*\*先后\*\*")
-
-    def test_it_says_why_the_offer_can_evaporate(self):
-        """「可能反悔」太虚。国内真会发生的三种要点名。"""
-        seg = " ".join(step4().split())
-        for w in ("HC 被砍", "部门重组", "背调卡在某一条"):
-            with self.subTest(w=w):
-                self.assertIn(w, seg)
-
-    def test_it_says_the_resignation_is_one_way(self):
-        """这一条的分量全在这里：另一边回不去。"""
-        self.assertRegex(" ".join(step4().split()),
-                         r"辞呈一旦递了，现单位那边基本回不去")
-
-    def test_it_says_the_order_voids_the_rest(self):
-        self.assertRegex(" ".join(step4().split()),
-                         r"顺序错了，上面每一条都白问")
-
-    def test_it_names_who_it_does_not_apply_to(self):
-        """已经离职的人（活动用户就是）照这条走会卡住 —— 要写清不适用。"""
-        seg = " ".join(step4().split())
-        self.assertRegex(seg, r"已经离职、或没有现单位要辞的人")
-
-    def test_it_sits_after_the_written_form_item(self):
-        seg = step4()
-        self.assertLess(seg.index("**offer 的书面形式**"),
-                        seg.index("**顺序：书面 offer 到手"))
-
-    def test_the_checklist_it_builds_on_survives(self):
-        seg = step4()
-        for item in ("**离职证明**", "**竞业限制**", "**入职日期**",
-                     "**三方协议**", "**offer 的书面形式**"):
-            with self.subTest(item=item):
-                self.assertIn(item, seg)
+    def test_checklist_and_resignation_order(self):
+        s = " ".join(step4().replace("*", "").split())
+        items = re.findall(r"- \[ \] (.*?)(?=- \[ \]|$)", s)
+        for label in ("离职证明", "竞业限制", "入职日期", "三方协议", "书面形式"):
+            self.assertTrue(any(label in x for x in items), label)
+        self.assertRegex(s, r"书面形式.*书面\s*offer[^。]*背调(?:过了|通过)[^。]*再[^。]*离职")
+        self.assertRegex(s, r"有没有[^。]*先后")
+        self.assertRegex(s, r"HC[^。]*砍[^。]*重组[^。]*背调")
+        self.assertRegex(s, r"辞呈[^。]*回不去")
+        self.assertRegex(s, r"顺序[^。]*白问")
+        self.assertRegex(s, r"已[^。]*离职[^。]*没有现单位[^。]*不适用")
 
 
 class TheForfeitedBonusIsCounted(unittest.TestCase):
-    def test_the_item_exists(self):
-        self.assertIn("**现在这家的年终奖，走了还拿得到吗？**", takehome(),
-                      "「到手多少」那一节仍然没算走掉的年终奖")
-
-    def test_it_names_the_clause_that_costs_the_money(self):
-        seg = " ".join(takehome().split())
-        self.assertIn("核对发放时间", seg)
-        self.assertRegex(seg, r"发放时仍在职")
-
-    def test_it_gives_the_magnitude(self):
-        self.assertIn("按实际奖金金额和离职日核实损失", takehome())
-
-    def test_it_turns_the_loss_into_a_lever(self):
-        """这是那一节里唯一能反过来要钱的一条 —— 不说怎么要就只是坏消息。"""
-        seg = " ".join(takehome().split())
-        self.assertIn("签字费", seg)
-        self.assertRegex(seg, r"签字费能不能覆盖")
-
-    def test_it_says_why_the_lever_works(self):
-        seg = " ".join(takehome().split())
-        self.assertRegex(seg, r"不动 offer 上那个年包数字")
-
-    def test_it_asks_about_the_new_employer_too(self):
-        """只算旧的那笔，可能拿一笔确定的钱换一笔条件相同的钱。"""
-        seg = " ".join(takehome().split())
-        self.assertRegex(seg, r"同时问新公司那半边")
-        self.assertRegex(seg, r"有没有同样的在职条款")
-
-    def test_it_splits_the_two_halves_for_the_unemployed(self):
-        """已经离职的人只有后半条成立 —— 说清楚，别让他跳过整条。"""
-        self.assertRegex(" ".join(takehome().split()),
-                         r"前半条不适用，后半条照问")
+    def test_bonus_terms_for_current_and_next_job(self):
+        item, = [s for s in takehome().replace("*", "").split("- [ ]") if "发放时间" in s]
+        self.assertRegex(item, r"发放时间[^。]*在职")
+        self.assertRegex(item, r"奖金金额[^。]*离职日[^。]*损失[^。]*签字费")
+        self.assertRegex(item, r"不动[^。]*年包")
+        self.assertRegex(item, r"签字费[^。]*覆盖")
+        self.assertRegex(item, r"新公司[^。]*年终奖[^。]*在职条款")
+        self.assertRegex(item, r"已[^。]*离职[^。]*没有年终奖[^。]*不适用[^。]*照问")
 
     #: 中文数词 → 阿拉伯数字。开头那句用的是「三条」「五条」这种写法，
     #: 而这条要拿它和实际条数比，不能只查阿拉伯数字。
@@ -184,7 +130,7 @@ class TheForfeitedBonusIsCounted(unittest.TestCase):
 class TheNeighbouringRulesAreIntact(unittest.TestCase):
     def test_the_background_check_section_survives(self):
         """顺序那条把「背调过了」当条件 —— 背调那一节得还在。"""
-        self.assertIn("## Step 2: 背调红线自查（**这一节不许跳过**）", OF)
+        self.assertRegex(OF, r"背调[^\n]*自查[^\n]*(?:禁止|不能|不许|不得)跳过")
 
     def test_the_tax_app_redline_survives(self):
         """**要那句红线本身，不是「个税 APP」出现过。** 那份文档里这四个字

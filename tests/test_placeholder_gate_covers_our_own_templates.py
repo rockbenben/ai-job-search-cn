@@ -54,7 +54,11 @@ class TheGateKnowsOurOwnPlaceholders(unittest.TestCase):
 
     def setUp(self):
         text = APPLY.read_text(encoding="utf-8")
-        self.gate = text.split("### 落盘前成品扫描")[1].split("### 落盘\n")[0]
+        self.gate, = [s for s in re.split(r"(?m)^### ", text)
+                      if "本次产物" in s and "outreach.md" in s and "占位符" in s and "posting.md" not in s]
+        self.assertRegex(self.gate, r"(?:拒绝|禁止|不得)落盘")
+        self.assertRegex(self.gate, r"(?:重新扫描|重扫|复查)")
+
 
     def test_our_skeletons_really_use_non_ascii_placeholders(self):
         """控制用例：仓库里**真有**中文占位符，否则下面那条是空跑。

@@ -23,6 +23,7 @@
 import re
 import sys
 import unittest
+from tests._batch_rules import section
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,8 +52,7 @@ class LicensureIsAFirstClassGate(unittest.TestCase):
     def test_licensure_uses_the_same_evidence_tiers(self):
         """必须 → FAIL，优先 → FLAG。和其它硬门一个标准，不能更松也不能更严。"""
         t = FRAMEWORK.read_text(encoding="utf-8")
-        seg = t[t.index("执业资格 / 证照 / 职称：把"):]
-        seg = seg[:2000]
+        seg = section(t, "准入", "候选人正在考", "须持有")
         self.assertIn("FAIL", seg)
         self.assertIn("FLAG", seg)
         self.assertIn("优先", seg, "没区分「必须」和「优先」——套话会误杀")
@@ -90,12 +90,10 @@ class LicensureIsAFirstClassGate(unittest.TestCase):
         # 说明表，每行也是 `| **有效期 / 复审** | … |`。它们的差别在**表头**，
         # 不在行的形状——`| 门槛 | FAIL 的判据 |` 是要求，`| 维度 | 意思 | 例 |` 是说明。
         normative = []
-        for header in ("| 门槛 | FAIL 的判据 | 注意 |", "| JD 措辞 | 判定 |"):
-            if header not in t:
-                continue
-            seg = t[t.index(header):]
-            normative += seg[:seg.index("\n\n")].splitlines()
-        # `- **X：**` 这类要求条目同样算规范位置
+        for terms in (("学历与院校", "employmentType"), ("须持有", "优先", "FLAG")):
+            table, = [b for b in re.findall(r"(?m)(?:^\|.*\|\n)+", t)
+                      if all(value in b for value in terms)]
+            normative.extend(table.splitlines())
         normative += [ln for ln in t.splitlines() if ln.strip().startswith("- **")]
         self.assertTrue(normative, "一条规范性行都没解析到")
 
@@ -137,7 +135,7 @@ class IntensitySignalsAreDerivedNotHardcoded(unittest.TestCase):
         不是在规定判据。测试若不区分这两者，就会逼着文档把教训删掉。
         """
         t = FRAMEWORK.read_text(encoding="utf-8")
-        seg = t[t.index("**工作强度信号词"):][:1400]
+        seg = section(t, "candidate.md", "按班次", "夜班", "未知")
         rules = "\n".join(ln for ln in seg.splitlines()
                           if not ln.lstrip().startswith(">"))
         for w in self.JARGON:
@@ -147,15 +145,15 @@ class IntensitySignalsAreDerivedNotHardcoded(unittest.TestCase):
 
     def test_it_tells_you_to_derive_from_the_candidate(self):
         t = FRAMEWORK.read_text(encoding="utf-8")
-        seg = t[t.index("**工作强度信号词"):][:1400]
+        seg = section(t, "candidate.md", "按班次", "夜班", "未知")
         self.assertIn("candidate.md", seg, "没说从候选人资料推导")
         self.assertIn("未知", seg, "「JD 不提就标未知」这条不能丢")
 
     def test_company_nature_table_admits_it_is_not_exhaustive(self):
         """所有权/融资阶段只是一条轴。用工形式、公私、层级都可能更要紧。"""
         t = FRAMEWORK.read_text(encoding="utf-8")
-        seg = t[t.index("**公司性质**"):][:1800]
-        self.assertIn("不是全集", seg, "那张表被当成了全集")
+        seg = section(t, "编制", "所有权", "融资阶段")
+        self.assertRegex(seg, r"不是全集|并非全部|不止|不局限")
         self.assertIn("编制", seg, "没提到用工形式这条轴（对体制内求职者最要紧）")
 
 
@@ -164,15 +162,15 @@ class WeightsAreAChoiceNotAFact(unittest.TestCase):
     def test_weights_can_be_overridden_per_candidate(self):
         t = FRAMEWORK.read_text(encoding="utf-8")
         self.assertIn("权重", t)
-        seg = t[t.index("### 权重："):][:1600]
-        self.assertIn("candidate.md", seg, "没说权重可以从候选人资料读")
-        self.assertIn("100", seg, "没规定四项之和")
-
-    def test_the_cost_of_custom_weights_is_stated(self):
-        """调权的代价是跨用户不可比。不写出来，用户会拿两个人的分数互相比。"""
-        seg = FRAMEWORK.read_text(encoding="utf-8")
-        seg = seg[seg.index("### 权重："):][:1600]
-        self.assertIn("可比", seg, "没说明调权后分数不再跨用户可比")
+        seg = section(t, "scoring.profile_weights", "candidate.md", "100")
+        self.assertRegex(seg, r"跨用户[^。]*不[^。]*可比")
+        from tests.test_reference_behavior import scoring
+        default = scoring.profile_weights("")[0]
+        for values, valid in [((40, 20, 20, 20), True), ((40, 20, 20, 19), False)]:
+            fields = dict(zip(scoring.DIM_WEIGHTS, values))
+            text = "## 评分权重\n" + "\n".join(f"- {k}：{v}" for k, v in fields.items())
+            got, _ = scoring.profile_weights(text)
+            self.assertEqual(got, fields if valid else default)
 
     def test_template_has_a_weights_section(self):
         self.assertIn("## 评分权重", TEMPLATE.read_text(encoding="utf-8"))
@@ -272,10 +270,9 @@ class GatesAllFireOnSomeProfession(unittest.TestCase):
         # 只取**硬门表本身**：表头到第一个空行。范围放宽到「表头之后的整节」时，
         # 下面讲有效期/适用范围的那张表也会被当成门的定义扫进来——那张表的行是
         # 「有效期」「适用范围」「类别」，本来就该举具体例子。
-        head = t[t.index("| 门槛 | FAIL 的判据 | 注意 |"):]
-        head = head[:head.index("\n\n")]
-        rows = [ln for ln in head.splitlines()
-                if ln.startswith("|") and "**" in ln]
+        head, = [b for b in re.findall(r"(?m)(?:^\|.*\|\n)+", t)
+                 if "学历与院校" in b and "employmentType" in b]
+        rows = head.splitlines()[2:]
         self.assertGreaterEqual(len(rows), 6, "硬门表没解析全")
         for ln in rows:
             for w in self.NAMED_QUALIFICATIONS:
@@ -292,8 +289,8 @@ class GatesAllFireOnSomeProfession(unittest.TestCase):
         完全不举例，「证有适用范围」是一句抽象话，AI 不知道该去 JD 里找什么。
         """
         t = FRAMEWORK.read_text(encoding="utf-8")
-        seg = t[t.index("### 执业资格 / 证照 / 职称"):]
-        seg = seg[:seg.index("### 候选人自带的硬门")]
+        seg, = [b for b in re.split(r"(?m)^###\s+", t)
+                if "准入" in b and "候选人正在考" in b and "须持有" in b]
         if not any(w in seg for w in self.NAMED_QUALIFICATIONS):
             self.skipTest("这一节没举具体资质的例子，本条不适用")
         hit = {w for w in self.NAMED_QUALIFICATIONS if w in seg}
@@ -343,7 +340,7 @@ class NoHardcodedPlatformNames(unittest.TestCase):
 
     def test_expand_derives_the_source_from_the_profile(self):
         t = (ROOT / "workflows" / "job-expand.md").read_text(encoding="utf-8")
-        seg = t[t.index("### 1e."):t.index("### 1f.")]
-        self.assertIn("别预设是哪家", seg, "1e 没说清不要预设平台")
-        self.assertIn("跳过", seg, "没规定「一个链接都没有」时跳过而不是去猜")
-        self.assertIn("条目", seg, "丢掉了「有条目结构就逐条目深挖」这个真正通用的机制")
+        seg = section(t, "profile/candidate.md", "作品", "主页", "条目")
+        self.assertRegex(seg, r"只看[^。]*本人[^。]*不按姓名搜索")
+        self.assertRegex(seg, r"(?:没有|缺少)链接[^。]*跳过")
+        self.assertRegex(seg, r"逐条目[^。]*名称[^。]*简介")

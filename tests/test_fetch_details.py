@@ -410,11 +410,9 @@ class TheBatchSizeComesFromTheDocumentedTable(unittest.TestCase):
 
     def _documented(self) -> int:
         t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        i = t.index("### 通道决定批大小")
-        seg = t[i:t.index("\n---", i)]
-        m = re.search(r"猎聘 CLI[^|]*\|[^|]*\|\s*(\d+)", seg)
-        self.assertIsNotNone(m, "job-rank.md 那张表里找不到猎聘 CLI 那一行的批大小")
-        return int(m.group(1))
+        amount, = re.findall(
+            r"(?m)^\|\s*猎聘\s*CLI[^|\n]*detail[^|\n]*\|[^|\n]*RATE_LIMITED[^|\n]*\|\s*(\d+)", t)
+        return int(amount)
 
     def test_the_table_still_states_it(self):
         """控制用例：那张表还在，否则下面那条对着空气跑。"""
@@ -425,16 +423,19 @@ class TheBatchSizeComesFromTheDocumentedTable(unittest.TestCase):
             fd.DEFAULT_LIMIT, self._documented(),
             "`--limit` 的默认值和 `job-rank.md`「通道决定批大小」那张表对不上")
 
-    def test_there_is_a_default_at_all(self):
-        """**不给 `--limit` 不能等于「全抓」。**
+    def test_recommended_commands_dispatch_only_the_documented_batch(self):
+        import contextlib
+        import io
 
-        两处工具印的推荐命令都不带 `--limit`，所以这个默认值就是它们的实际上限。
-        """
-        p = fd.build_parser() if hasattr(fd, "build_parser") else None
-        if p is None:
-            src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-            self.assertIn("default=DEFAULT_LIMIT", src,
-                          "`--limit` 又变成没有默认值了 —— 不给就会一个不落全抓")
-            return
-        ns = p.parse_args([])
-        self.assertEqual(ns.limit, fd.DEFAULT_LIMIT)
+        default = self._documented()
+        entries = [{"url": f"https://www.liepin.com/job/{i}.shtml"} for i in range(default + 3)]
+        for mode in ("--missing", "--recheck"):
+            for args, size in (([], default), (["--limit", "2"], 2), (["--limit", "0"], len(entries))):
+                with (self.subTest(mode=mode, args=args), contextlib.redirect_stdout(io.StringIO()),
+                      mock.patch.object(_cli, "pick_user", return_value="u"),
+                      mock.patch.object(fd, "missing_urls", return_value=entries) as queue,
+                      mock.patch.object(fd, "missing_by_portal", return_value={}),
+                      mock.patch.object(fd, "run", return_value={"ok": size, "failed": [], "stopped": None}) as run):
+                    self.assertEqual(fd.main([mode, "--apply", *args]), 0)
+                    queue.assert_called_once_with("u", recheck=mode == "--recheck")
+                    run.assert_called_once_with("u", entries[:size], apply=True)

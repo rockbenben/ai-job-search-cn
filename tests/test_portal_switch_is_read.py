@@ -144,10 +144,12 @@ class LoginIsCheckedUpFrontNotOnCollision(unittest.TestCase):
 
     def test_the_scrape_and_auto_workflows_both_carry_it(self):
         wf = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("先查登录态", wf, "/job-scrape 没写这一步")
+        self.assertRegex(wf, r"先[^。]{0,8}(?:查|核实|确认)登录(?:态|状态)")
         auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertIn("登录招聘网站那一下", auto,
-                      "/job-auto 的「永远归人」表里没有登录这一项")
+        row, = [line for line in auto.splitlines() if line.startswith("|") and "未登录" in line]
+        self.assertIn("登录", row.split("|")[1])
+        self.assertRegex(row, "未登录[^。]*提醒[^。]*登录入口")
+        self.assertRegex(row, "其余渠道[^。]*(?:继续|照跑)")
 
 
 class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
@@ -167,56 +169,39 @@ class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
         self.assertTrue(all(len(row) == 4 and all(row.values()) for row in rows.values()))
         self.assertRegex(" ".join(rows["能翻多少页"].values()), r"没打通|未验证|不支持")
 
-    def test_throttling_stops_the_whole_site(self):
-        """**这条 2026-08-19 当天翻过案，别再翻回去。**
-
-        原来断言的是「停的是这条通道，不是这个网站」，并要求文档写清「换哪条路」。
-        依据是当天上午的实测：猎聘 CLI 报 `RATE_LIMITED` 时浏览器搜索页照常能开、
-        容量还大一倍。
-
-        当天晚些照这条做的结果：CLI 撞限流后开浏览器，猎聘安全中心当场要短信验证，
-        账号被标「行为异常」。**浏览器「当时能开」不等于换通道安全**——同一家、
-        同一个 IP，换通道是把软限流升级成硬风控。容量大小在这里不是判据。
-
-        > **2026-08-21（上午）：断言从「钉文案」改成「钉规则」。** 原来断言的是那句
-        > 「停的是整个网站，不是那条通道」的**原文**。而当天给的理由
-        > （「两条通道用的是同一个账号」）核实后是错的——CLI 全匿名、没有账号，
-        > 共用的是 IP。理由改了，措辞跟着改，断言就红了——**可它要守的那件事
-        > 一个字没变**：CLI 撞限流时不许改用浏览器。所以改成断言那件事本身。
-
-        > **2026-08-21（用户裁定）：「硬停」改成「放慢」，规则本身动了。**
-        > 原话「浏览器其实是刻意访问的，要不 cli 封的时候，浏览器加大访问间隙」——
-        > 浏览器那条是他已登录的 Chrome、一次一个页面、人在场，与 CLI 的自动批量
-        > 不是一回事，为后者的限流把它整整停一天，代价是整条渠道。
-        >
-        > **但 08-19 那次升级是真的**，所以放慢要慢到真的改变密度剖面：
-        > 间隔 ×3（取值只有一处：`portal_budget.SLOW_GAP_FACTOR`）。
-        > 这里原来写的是「每轮上限降到 3（约 1/7 速率）」—— 上限那个旋钮
-        > 2026-08-26 已删，`1/7` 则是旧口径（两件事叠起来时）的残留换算。
-        > 这条断言守的因此是
-        > **「不许按原速换过去」**，不再是「不许换」—— 措辞变了，教训没变。
-        > 要是哪天文档里又出现「CLI 撞了就换浏览器，容量还更大」那种写法，
-        > 「放慢」这两个字会先消失，这条就红。
-        """
-        auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertIn("放慢", auto,
-                      "CLI 撞限流后按原速开浏览器，正是当天把账号标异常的那条路——"
-                      "文档要写清它是自动放慢，不是随便换")
+    def test_cli_throttling_slows_browser_requests_without_blocking_them(self):
+        import datetime as dt
         import portal_budget as pb
-        self.assertIn(f"间隔 ×{pb.SLOW_GAP_FACTOR:g}", auto,
-                      "只说「放慢」不给数，等于没有约束：慢多少全凭执行者心情")
-        self.assertIn("portal_budget.py", auto,
-                      "只说不许按原速换通道、不说用什么挡住，执行者下次还是会换")
+
+        auto = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
+        row, = [line for line in auto.splitlines()
+                if "--block" in line and "liepin-browser" in line and "liepin-search" in line]
+        self.assertIn("portal_budget.py", row)
+        self.assertRegex(row, r"CLI[^。]*浏览器[^。]*(?:降速|放慢|减速)")
+        factor = float(re.search(r"间隔\s*[×x*]\s*(\d+(?:\.\d+)?)", row)[1])
+        self.assertEqual(factor, pb.SLOW_GAP_FACTOR)
+        now = dt.datetime(2025, 1, 1)
+        for held in (False, True):
+            state = {}
+            if held:
+                pb.block(state, "liepin-search", "RATE_LIMITED", now)
+            pb.note(state, "liepin-browser", 1, now, "navigate")
+            delay = pb.gap_for("navigate") * (factor if held else 1)
+            for offset in (-1, 0):
+                at = now + dt.timedelta(seconds=delay + offset)
+                self.assertEqual(pb.check(state, "liepin-browser", at)[0], offset == 0)
 
     def test_the_reverse_direction_is_documented_too(self):
-        """**浏览器被封不该拖累匿名 CLI**——这一半 2026-08-21 才补上。
+        import datetime as dt
+        import portal_budget as pb
 
-        上一条守的是「不许升级」，这一条守的是「不许过度封」。两条都要有：
-        只写前者，下一个人会照着「限的是账号」把整家一起停，
-        而那正是刚刚推翻的东西。
-        """
+        state = {}
+        now = dt.datetime(2025, 1, 1)
+        pb.block(state, "liepin-browser", "验证", now)
+        self.assertFalse(pb.check(state, "liepin-browser", now)[0])
+        self.assertTrue(pb.check(state, "liepin-search", now)[0])
         scrape = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("CLI 照常抓", scrape, "没写浏览器被封时 CLI 还能用")
+        self.assertRegex(scrape, r"浏览器(?:被封|受阻)[^。]*CLI[^。]*(?:照常|继续)")
         self.assertIn("liepin-browser", scrape,
                       "没给渠道名，用户只会写平台名，那会连 CLI 一起封")
         self.assertIn("health liepin-search", scrape,
@@ -239,8 +224,7 @@ class TheFourPortalsAreJudgedFromMeasurement(unittest.TestCase):
     def test_liepin_selectors_are_not_hardcoded(self):
         """猎聘浏览器端类名是哈希的，写死选择器下次构建就废。"""
         doc = self._doc()
-        self.assertIn("哈希", doc)
-        self.assertIn("不能写死", doc)
+        self.assertRegex(doc, r"类名[^|\n]*(?:哈希|散列)[^|\n]*(?:不|禁止)[^|\n]*(?:写死|硬编|固定)")
 
 
 class TheJobTypeSwitchActuallyFilters(unittest.TestCase):

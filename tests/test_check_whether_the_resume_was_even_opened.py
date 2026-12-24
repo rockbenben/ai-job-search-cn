@@ -40,105 +40,35 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_dashboard as bd  # noqa: E402
 
 OUT = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
-BD = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-DOC = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
+from tests.test_outcome_followup import followup_section
 
 
-def step2b() -> str:
-    i = OUT.index("## Step 2b：跟进分支")
-    return OUT[i:OUT.index("## Step 3", i)]
+class ReadReceiptAdvice(unittest.TestCase):
+    def setUp(self):
+        section = followup_section(OUT)
+        agency, direct = re.split(r"(?m)^直招[^\n]*投递记录", section, maxsplit=1)
+        self.assertIn("/job-gmail-sync", agency)
+        self.assertRegex(agency, r"直招[^。]*(?:不受影响|不依赖|照常)")
+        self.block = direct.split("followups.QUIET_DAYS")[0]
 
+    def test_sites_and_opened_vs_unopened_actions(self):
+        self.assertRegex(self.block, r"投递记录[^。]*我的投递[^。]*猎聘[^。]*智联[^。]*已查看[^。]*未查看[^。]*BOSS[^。]*会话")
+        rows = [line for line in self.block.splitlines() if line.startswith("|") and "查看" in line]
+        self.assertEqual(len(rows), 2)
+        viewed, = [row for row in rows if "已查看" in row]
+        unopened, = [row for row in rows if "未查看" in row]
+        self.assertRegex(viewed, r"已查看.*(?:没回|未回).*/job-resume")
+        self.assertNotIn("/job-resume", unopened)
+        self.assertRegex(unopened, r"(?:改简历没用|不改简历|无需改简历).*岗.*(?:何时|时候|时间).*蓄水池")
+        self.assertIn("04-job-evaluation.md", unopened)
+        framework = (ROOT / "workflows/reference/04-job-evaluation.md").read_text(encoding="utf8")
+        self.assertRegex(framework, r"蓄水池嫌疑[^\n]*first_seen")
 
-def block() -> str:
-    """只切这一块，**不要一路切到 Step 2b 末尾**。
-
-    后面还有一张「按平台调整跟进形态」的表；切过头的话，
-    「这一块有几行」那条断言数到的是 7 行而不是 2 行（实测）。
-    """
-    seg = step2b()
-    i = seg.index("**直招那批，催之前先看一眼投递记录页。**")
-    end = seg.index("是两件事」。", i) + len("是两件事」。")
-    return seg[i:end]
-
-
-class TheCheckExists(unittest.TestCase):
-    def test_step2b_has_it(self):
-        self.assertIn("**直招那批，催之前先看一眼投递记录页。**", step2b(),
-                      "催之前仍然没有任何一处去分辨简历有没有被打开")
-
-    def test_it_names_where_to_look_per_platform(self):
-        """「去看一下」不是指令。要说清在哪个页面、那一栏叫什么。"""
-        seg = " ".join(block().split())
-        self.assertIn("投递记录 / 我的投递", seg)
-        self.assertRegex(seg, r"猎聘、智联写\s*「已查看 / 未查看」")
-        self.assertIn("BOSS 看那条会话对面点没点开", seg)
-
-    def test_it_splits_the_two_diagnoses(self):
-        """整条的价值就在这个二分。少一边就退回原来那句糊在一起的话。"""
-        seg = " ".join(block().split())
-        self.assertRegex(seg, r"大多\*\*已查看\*\*、还是没回")
-        self.assertRegex(seg, r"大多\*\*未查看\*\*")
-
-    def test_each_branch_gives_a_different_action(self):
-        rows = [ln for ln in block().splitlines()
-                if ln.strip().startswith("|") and "---" not in ln
-                and "你看到的" not in ln]
-        self.assertEqual(len(rows), 2, f"不是两行：{rows}")
-        self.assertIn("/job-resume", rows[0])
-        self.assertIn("改简历没用", rows[1])
-
-    def test_the_unopened_branch_says_what_to_change_instead(self):
-        """「改简历没用」不是行动。得说清换什么。"""
-        seg = " ".join(block().split())
-        self.assertRegex(seg, r"要换的是投什么岗、什么时候投")
-        self.assertIn("蓄水池", seg, "没点名最常见的那一类")
-
-    def test_it_cites_the_existing_reservoir_rule(self):
-        """蓄水池的判据框架里已经有了，引它，别另立一条。"""
-        self.assertIn("04-job-evaluation.md", block())
-        self.assertIn("蓄水池嫌疑",
-                      (ROOT / "workflows" / "reference"
-                       / "04-job-evaluation.md").read_text(encoding="utf-8"))
-
-    def test_it_only_applies_to_direct_hires(self):
-        """猎头那组的「已查看」是顾问看了 —— 混进去这条就废了。"""
-        seg = " ".join(block().split())
-        self.assertRegex(seg, r"只对直招这一组有意义")
-        self.assertRegex(seg, r"是顾问看了，不是用人方看了")
-
-    def test_it_has_a_degraded_path(self):
-        """平台不显示、或他懒得逐条看 —— 不能因此卡住催进度。"""
-        seg = " ".join(block().split())
-        self.assertRegex(seg, r"照常往下催")
-
-    def test_the_degraded_path_still_withholds_the_conclusion(self):
-        """这才是降级里要紧的一半：没查过，就不能照「审简历」那条走。"""
-        seg = " ".join(block().split())
-        self.assertRegex(seg, r"别把「审简历」当成已经定下的\s*下一步")
-        self.assertRegex(seg, r"「『没查』和『查过没有』是两件事」")
-
-
-class TheSiblingItPairsWithIsIntact(unittest.TestCase):
-    """它挂在「猎头那批先看邮箱」旁边。那一条没了，这条就落了单。"""
-
-    def test_the_agency_half_survives(self):
-        self.assertIn("**猎头那批，催之前先看一眼邮箱。**", step2b())
-
-    def test_the_agency_half_still_hands_off_to_this_one(self):
-        """末句「直招那一组不受影响」正是这条的挂点。"""
-        self.assertIn("直招那一组不受影响：他们本来就多半不走邮件", step2b())
-
-    def test_this_one_comes_after_it(self):
-        self.assertLess(step2b().index("**猎头那批，催之前先看一眼邮箱。**"),
-                        step2b().index("**直招那批，催之前先看一眼投递记录页。**"))
-
-    def test_the_two_group_split_still_exists(self):
-        """整条建立在 `followups.py` 真的把清单切成猎头/直招两组上。"""
-        fu = (ROOT / "tools" / "followups.py").read_text(encoding="utf-8")
-        self.assertIn('(True, "猎头代招 —— 催顾问"', fu)
-        self.assertIn('(False, "企业直招 —— 催 HR"', fu)
-
-
+    def test_agency_views_are_not_employer_views_and_unknown_is_not_unread(self):
+        self.assertRegex(self.block, r"(?:只|仅)[^。]*直招[^。]*(?:意义|适用)")
+        self.assertRegex(self.block, r"猎头[^。]*顾问[^。]*不[^。]*用人方")
+        self.assertRegex(self.block, r"(?:未查|没标)[^。]*(?:未知|≠)")
+        self.assertRegex(self.block, r"不显示[^。]*(?:照常|继续)[^。]*(?:别|不)[^。]*审简历[^。]*下一步")
 
 
 if __name__ == "__main__":

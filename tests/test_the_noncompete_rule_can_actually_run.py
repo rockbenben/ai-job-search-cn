@@ -173,8 +173,8 @@ class TheGraduateSectionDoesNotWaveAwayWhatStillApplies(unittest.TestCase):
     OFFER = (ROOT / "workflows" / "job-offer.md").read_text(encoding="utf-8")
 
     def _graduate_section(self) -> str:
-        i = self.OFFER.index("### 应届生查的是另外几样")
-        return self.OFFER[i:self.OFFER.index("\n## ", i)]
+        from tests._rule_sections import raw_section
+        return raw_section(self.OFFER, "学信网", "实习证明", "在校", depth=3)
 
     def _body(self) -> str:
         """只看正文，不看讲经过的引用块 —— 我为这次修补写的说明里就点了
@@ -184,8 +184,9 @@ class TheGraduateSectionDoesNotWaveAwayWhatStillApplies(unittest.TestCase):
 
     def test_the_main_list_still_has_the_equity_item(self):
         """控制用例：那一条还在主表里，否则下面两条在为一条不存在的规则把关。"""
-        i = self.OFFER.index("## Step 2")
-        main = self.OFFER[i:self.OFFER.index("### 应届生", i)]
+        from tests._rule_sections import raw_section
+        main = raw_section(self.OFFER, "离职证明", "个税", "申报", depth=3)
+        self.assertLess(self.OFFER.index(main), self.OFFER.index(self._graduate_section()))
         self.assertIn("对外任职", main, "主表里那条「对外任职 / 持股」不见了")
 
     def test_it_does_not_claim_all_of_them_are_moot(self):

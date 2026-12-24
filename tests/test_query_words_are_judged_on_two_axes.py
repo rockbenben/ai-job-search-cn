@@ -231,22 +231,14 @@ class TheBudgetAdviceKnowsAboutHomeTurf(unittest.TestCase):
 
 
 class SetupReadsTheMeasurementBeforeAsking(unittest.TestCase):
-    def test_rerunning_the_section_starts_from_data(self):
-        seg = SETUP[SETUP.index("#### 第 2 组：目标岗位与关键词"):][:2400]
-        self.assertIn("query_yield.py", seg, "重跑这一节时没让它先看实测产出")
-        self.assertIn("--section search", seg, "没说清这条只对重跑成立")
-
-    def test_it_warns_against_merging_the_two_columns(self):
-        """合成一个「好词」正是这一轮要防的事。"""
-        seg = SETUP[SETUP.index("#### 第 2 组：目标岗位与关键词"):][:2400]
-        self.assertRegex(seg, r"两列分开看|别合成", "没提醒两列要分开看")
-        self.assertIn("query_yield.n_home", seg)
-
-    def test_it_reports_facts_and_leaves_the_call_to_him(self):
-        """他知道自己那一行的词，工具不知道 —— 只报事实。"""
-        seg = SETUP[SETUP.index("#### 第 2 组：目标岗位与关键词"):][:2400]
-        self.assertRegex(seg, r"只报事实|由他定|不要替他改",
-                         "变成了替用户改词")
+    def test_recalibration_uses_separate_metrics_before_asking_for_new_words(self):
+        from tests._rule_sections import raw_section, plain
+        block = raw_section(SETUP, "query_yield.py", "--section search", "gap_split.py")
+        self.assertLess(block.index("query_yield.py"), block.index("**问"))
+        self.assertRegex(plain(block), r"分开|分别|独立|不合并|别合成")
+        self.assertRegex(plain(block), r"由(?:他|用户|本人).{0,4}定|交给用户.{0,5}决定")
+        self.assertRegex(plain(block), r"样本.{0,8}(?:数|量)")
+        self.assertIn("query_yield.n_home", block)
 
 
 if __name__ == "__main__":

@@ -142,10 +142,10 @@ class SetupStep3PointsAtSectionsThatExist(unittest.TestCase):
     def _named_sections(self):
         """Step 3 里那张对应表点名的 `## 小节`。"""
         t = self.SETUP.read_text(encoding="utf-8")
-        i = t.index("## Step 3：")
-        j = t.index(chr(10) + "## Step 4：", i)
+        block, = [s for s in re.split(r"(?m)^## ", t)
+                  if "profile.example/candidate.md" in s and "`## 教育背景`" in s]
         return {re.sub(r"^#{1,6}\s*", "", x).strip()
-                for x in re.findall(r"`(#{2,6}\s*[^`]{2,20})`", t[i:j])}
+                for x in re.findall(r"`(#{2,6}\s*[^`]{2,20})`", block)}
 
     def test_the_mapping_table_is_there(self):
         """控制用例：真抽到了对应表，否则下面那条永远绿。"""
@@ -202,10 +202,9 @@ class ApplyWritesIntoSectionsTheFrameworkDeclares(unittest.TestCase):
 
     def _template_sections(self):
         t = self.FRAMEWORK.read_text(encoding="utf-8")
-        i = t.index("## 输出格式")
-        j = t.index(chr(10) + "## 权重", i)
+        template, = [s for s in t.split("```")[1::2] if "### 硬性条件检查" in s and "### 结论" in s]
         return {re.sub(r"^#+\s*", "", l).split("（")[0].split("：")[0].strip()
-                for l in t[i:j].splitlines() if l.startswith("###")}
+                for l in template.splitlines() if l.startswith("###")}
 
     def _referenced(self):
         ap = self.APPLY.read_text(encoding="utf-8")
@@ -264,20 +263,7 @@ class RankWritesToTheNamedSection(unittest.TestCase):
 
     def test_rank_names_the_section(self):
         t = self.RANK.read_text(encoding="utf-8")
-        i = t.index("待问清单")
-        seg = t[i:i + 900]
-        self.assertIn(
-            "补充确认", seg,
-            "/job-rank 的待问清单没说答案写进哪一节 —— "
-            "它自造小节的历史就是这么来的（见 AGENTS.md）")
-
-    def test_rank_requires_date_and_provenance(self):
-        """`AGENTS.md` 要求「日期**与来源**」，而这里原来只写了日期。"""
-        t = self.RANK.read_text(encoding="utf-8")
-        i = t.index("待问清单")
-        seg = t[i:i + 900]
-        self.assertIn(
-            "来源", seg,
-            "/job-rank 只要求标日期，没要求标来源 —— "
-            "AGENTS.md 要的是「日期与来源（哪条命令、因为什么问的）」")
-
+        block, = [s for s in re.split(r"(?m)^#{2,3} ", t)
+                  if "profile/candidate.md" in s and "`## 补充确认`" in s]
+        self.assertRegex(block, r"问用户[^。]*写回[^。]*profile/candidate\.md[^。]*补充确认")
+        self.assertRegex(block, r"补充确认[^。]*日期[^。]*来源")

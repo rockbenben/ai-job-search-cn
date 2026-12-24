@@ -48,25 +48,18 @@ AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 
 
 def rule() -> str:
-    """新加的那一块（门名规则），到硬门表为止。
-
-    **先剥掉行首的 `> `。** 整块是 markdown 引用，句子跨行时拉平会在中间
-    夹进一个 `>`（`→ 归 > **「候选人明确排除」**`）—— 第一版就栽在这儿。
-    """
-    i = EVAL.index("门名也只许用下表这七个")
-    seg = EVAL[i:EVAL.index("| 门槛 | FAIL 的判据 | 注意 |", i)]
-    return re.sub(r"^\s*>\s?", "", seg, flags=re.M)
+    from tests._batch_rules import section
+    body = section(EVAL, "门名", "二值", "行业经验", "技术栈", "证照")
+    table, = [t for t in re.findall(r"(?m)(?:^\|.*\|\n)+", body)
+              if "学历与院校" in t and "执业资格" in t]
+    if len(table.splitlines()[2:]) != len(_cli.GATES):
+        raise ValueError("gate count disagrees with the canonical list")
+    return re.sub(r"\s+", "", body.split(table)[0].replace(">", ""))
 
 
 class TheGateNameColumnIsGoverned(unittest.TestCase):
     def test_the_rule_exists_in_the_framework(self):
-        self.assertIn("门名也只许用下表这七个", EVAL,
-                      "门名那一列仍然没有规矩 —— 规则还只在审计的报错文案里")
-
-    def test_it_sits_with_the_table_it_governs(self):
-        """规则要挨着它管的东西。放到文末等于没写。"""
-        self.assertLess(EVAL.index("门名也只许用下表这七个"),
-                        EVAL.index("| 门槛 | FAIL 的判据 | 注意 |"))
+        self.assertRegex(rule(), r"门名[^。]*(?:只许|限定|限于)[^。]*(?:七|7)")
 
     def test_unknown_gate_cannot_be_submitted(self):
         from tests.test_reference_behavior import _cli, validation
@@ -83,14 +76,10 @@ class TheGateNameColumnIsGoverned(unittest.TestCase):
 
     def test_it_leans_on_the_veto_criterion(self):
         """「技术栈不该当门」不是口味问题，它违反本文档自己的判据。"""
-        self.assertIn("只有当一个条件既是二值的、又有确凿证据时，才配当一票否决",
-                      "".join(rule().split()).replace("*", ""))
+        self.assertRegex(rule(), r"二值[^。]*确凿证据[^。]*一票否决")
 
     def test_it_keeps_the_certificate_exception(self):
-        """JD 写「必须持证」时确实是门 —— 一刀切会把真门也扫掉。"""
-        seg = " ".join(rule().split())
-        self.assertIn("执业资格/证照/职称", seg)
-        self.assertRegex(seg, r"必须持有 / 无 X 不予考虑")
+        self.assertRegex(rule(), r"必须持有[^。]*无X不予考虑[^。]*执业资格/证照/职称")
 
     def test_each_gate_round_trips(self):
         from tests.test_reference_behavior import _cli
@@ -98,19 +87,17 @@ class TheGateNameColumnIsGoverned(unittest.TestCase):
         for gate in _cli.GATES:
             self.assertEqual(_cli.gate_of(gate), gate)
 
-    def test_the_sibling_rule_it_pairs_with_survives(self):
-        """它是「判定格那一节」的姊妹条。那一节没了，这条就没有参照。"""
-        self.assertIn("### 判定格只许用这几种写法 —— 自造的词面板认不出", EVAL)
-
-    def test_the_row_presence_rule_survives(self):
-        """「每道都要有那一行」管的是有没有，这条管叫什么。两条都要在。"""
-        self.assertIn("七道门每道都要有那一行——判不了写「未知」，不是不写", EVAL)
+    def test_gate_outcomes_have_display_mappings(self):
+        for code, label in (("PASS", "满足"), ("FAIL", "不满足"), ("FLAG", "要留意"), ("不适用", "不适用")):
+            self.assertRegex(EVAL, rf"\|[^|\n]*{code}[^|\n]*\|\s*{label}\s*\|")
+        self.assertRegex(rule(), r"(?:不足|未知)[^。]*留行")
+        self.assertRegex(EVAL, r"(?:判不了|无法判定)[^。]*未知")
 
 
 class TheLocationSectionNoLongerContradicts(unittest.TestCase):
-    def _s41(self) -> str:
-        i = EVAL.index("#### 4.1 地点 —— 是 Pass/Fail 的门")
-        return EVAL[i:EVAL.index("#### 4.2", i)]
+    def _s41(self):
+        from tests._batch_rules import section
+        return section(EVAL, "跨城市搬迁", "远程", "频繁出差", "外派")
 
     def test_relocation_uses_the_user_exclusion_gate(self):
         from tests.test_reference_behavior import _cli
@@ -120,13 +107,10 @@ class TheLocationSectionNoLongerContradicts(unittest.TestCase):
     def test_the_three_outcomes_survive(self):
         """搬迁 FAIL / 远程 PASS / 出差外派 FLAG —— 判定本身一条都不能少。"""
         seg = self._s41()
-        for w in ("跨城市搬迁", "远程 / 混合办公", "频繁出差 / 外派"):
-            with self.subTest(w=w):
-                self.assertIn(w, seg)
-
-    def test_it_is_still_called_a_gate_here(self):
-        """没有把它降级 —— 它确实是二值的、确实该当门，只是行名归明确排除。"""
-        self.assertIn("是二值问题，当门合理", self._s41())
+        for case, outcome in (("跨城市搬迁", "FAIL"), ("远程.*混合办公", "PASS"), ("频繁出差.*外派", "FLAG")):
+            self.assertRegex(seg, rf"{case}[^\n]*{outcome}")
+        self.assertRegex(seg, r"二值[^。]*门")
+        self.assertRegex(seg, r"地点不作硬门[^。]*不得判 FAIL")
 
 
 class TheSevenAreStillSeven(unittest.TestCase):
@@ -153,32 +137,18 @@ class TheSevenAreStillSeven(unittest.TestCase):
 class TheAuditPointsAtTheFrameworkNow(unittest.TestCase):
     """规则搬了家，检查者要指过去，不能两边各留一份自己长。"""
 
-    def _msg(self) -> str:
-        """**按那条 return 的结尾切，不要取固定长度。**
-        取 1400 字会溢进后面的函数，而 `/job-rank --all` 在那儿也出现 ——
-        把这一处删掉，断言照样绿（变异实测）。"""
-        i = AUDIT.index("硬性条件：门名没按七道正规名写")
-        end = AUDIT.index('（两处都要）。")]', i)
-        return AUDIT[i:end]
-
-    def test_it_cites_the_framework(self):
-        self.assertIn("判据见 04-job-evaluation.md 第一步"
-                      "「门名也只许用下表这七个」", self._msg())
-
-    def test_it_still_reports_the_instances(self):
-        """指过去不等于不报 —— 它仍然要说清是哪几个岗。"""
-        seg = self._msg()
-        self.assertIn("门名却不是七道里的任何一道", seg)
-        self.assertIn("/job-rank --all", seg)
-
-    def test_the_reason_for_moving_it_is_recorded(self):
-        seg = " ".join(self._msg().split())
-        self.assertRegex(seg, r"规则要长在写的人读的地方")
-
-    def test_the_check_still_uses_gate_of(self):
-        """整条论证建立在「认不出就返回空串」上。换了判法这条要重写。"""
-        i = AUDIT.index("def check_gate_is_one_of_the_seven")
-        self.assertIn("gate_of", AUDIT[i:i + 1500])
+    def test_unknown_gate_names_are_reported_with_the_correct_reference(self):
+        from tests.test_reference_behavior import audit
+        for field, valid in [("学历与院校", True), ("行业背景", False)]:
+            item = {"rank_breakdown": {"硬性条件": {field: "PASS"}}}
+            rows = audit.check_gate_is_one_of_the_seven({"a": item}, {})
+            if valid:
+                self.assertEqual(rows, [])
+            else:
+                row, = rows
+                self.assertEqual(row[0], "warn")
+                for term in (field, "04-job-evaluation.md", "/job-rank --all", "门名"):
+                    self.assertIn(term, row[2])
 
 
 if __name__ == "__main__":

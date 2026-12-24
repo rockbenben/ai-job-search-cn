@@ -182,40 +182,38 @@ class BothWaysOutRecordWhen(unittest.TestCase):
                       self._out_block('"status": "expired"'))
 
     def test_the_date_is_not_optional(self):
-        """写成「可以顺手记一下」等于没写 —— 执行者会跳过它。"""
-        self.assertIn("**日期不是可选的**", self._out_block('"status": "expired"'))
+        rule = self._out_block('"status": "expired"').replace("**", "")
+        self.assertRegex(rule, r"(?:日期|expired_date).{0,8}(?:必填|必须|不可省|不是可选|不得省)")
+        self.assertNotRegex(rule, r"(?:日期|expired_date)\s*(?:可选|选填|可以省略)")
 
     def test_it_says_what_breaks_without_it(self):
-        """理由要写出来：没有日期时归档会把这个岗算老，提前埋掉。
-
-        **这条 2026-08-26 改过。** 原来它钉的是「退到 `first_seen`」——
-        而 `_age_days` 取的是所有日期里**最晚**的一个，退到的通常是 `rank_date`
-        （评分那天），不是抓到那天。守卫钉着一句和代码对不上的话，就是把它固定住。
-        同一句错话在 `audit_pipeline` 的自检文案里也有一份，同日一并改的。
-        """
-        seg = self._out_block('"status": "expired"')
-        self.assertIn("最晚", seg, "没说清它退到哪 —— 「退到 first_seen」是错的")
-        self.assertIn("提前埋掉", seg)
+        rule = self._out_block('"status": "expired"')
+        self.assertRegex(rule, r"(?:缺失|未填|缺少|漏填).{0,25}(?:最晚|最新)")
+        self.assertRegex(rule, r"提前|过早")
 
     def test_that_fallback_really_is_the_behaviour(self):
-        """上一条引的是 `archive._age_days` 的实际写法 —— 它变了这句话就成谎话。"""
-        src = (ROOT / "tools" / "archive.py").read_text(encoding="utf-8")
-        i = src.index("def _age_days(")
-        # 取整个函数，不是前 N 个字符 —— 中文 docstring 一占位，
-        # 固定窗口（原来是 500）就够不着 `return` 那一行。
-        end = src.find("\ndef ", i + 10)
-        seg = src[i:end if end > 0 else len(src)]
-        self.assertIn('entry.get("expired_date")', seg)
-        self.assertIn('entry.get("first_seen")', seg)
-        self.assertIn("max(known)", seg,
-                      "取的不是最晚那个了 —— 文档里「退到最晚的一个」就成了谎话")
-        self.assertLess(seg.index('entry.get("expired_date")'),
-                        seg.index('entry.get("first_seen")'),
-                        "出局日期要排在 first_seen 前面，否则「取最晚」也救不回来")
+        from datetime import date
+        from tools.archive import _age_days
+        today = date(2025, 1, 10)
+        fields = ("expired_date", "first_seen", "rank_date", "skip_date")
+        for key in fields:
+            with self.subTest(newest=key):
+                entry = dict.fromkeys(fields, "2025-01-01")
+                entry[key] = "2025-01-08"
+                self.assertEqual(_age_days(entry, {}, today), 2)
+                self.assertEqual(_age_days(entry, {"date": "2025-01-09"}, today), 1)
+        self.assertEqual(_age_days({"expired_date": "?", "first_seen": "2025-01-01"}, {}, today), 9)
 
-    def test_the_archive_bias_it_leans_on_is_still_written_down(self):
-        src = (ROOT / "tools" / "archive.py").read_text(encoding="utf-8")
-        self.assertIn("宁可少归一轮，不可早埋", src)
+    def test_undated_or_recent_entries_are_not_archived(self):
+        from datetime import date, timedelta
+        from tools.archive import DEAD_DAYS, pick
+        today = date(2025, 1, 10)
+        old = (today - timedelta(days=DEAD_DAYS)).isoformat()
+        seen = {"unknown": {}, "old": {"first_seen": old},
+                "recent": {"first_seen": old, "expired_date": today.isoformat()}}
+        for entry in seen.values():
+            entry["status"] = "expired"
+        self.assertEqual(set(pick(seen, {}, set(), set(), today)), {"old"})
 
     def test_the_key_is_now_declared_not_invented(self):
         """收口：`expired_date` 进了写入方名单，不再是执行者临时发明的键。"""

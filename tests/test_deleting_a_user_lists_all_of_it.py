@@ -35,8 +35,9 @@ AGENTS = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def _listing() -> str:
-    i = USER.index("### 第一步：列出会失去的东西")
-    return USER[i:USER.index("### 第二步：确认", i)]
+    block, = [s for s in re.split(r"(?m)^### ", USER)
+              if "doctor.py --user" in s and "user_inventory.py --user" in s and "--check" not in s]
+    return block
 
 
 class TheListingCoversEverythingUnderTheUser(unittest.TestCase):
@@ -110,7 +111,9 @@ class ItDoesNotWriteAThirdCopyOfTheEnumeration(unittest.TestCase):
     def test_it_points_at_the_canonical_enumeration(self):
         seg = _listing()
         self.assertIn("AGENTS.md", seg)
-        self.assertIn("活动用户与多用户", seg)
+        from tests._workflow_rules import rule
+        users = rule(AGENTS, "users")
+        self.assertTrue(users.splitlines()[0].strip() in seg or "users/<活动用户>/" in seg)
 
     def test_inventory_is_generated_for_the_requested_user(self):
         self.assertIn('user_inventory.py --user "<名>"', _listing())
@@ -128,26 +131,44 @@ class TheOtherSideOfTheCrossReferenceIsIntact(unittest.TestCase):
     """`job-reset.md` 那句「最干净的做法是用 /job-user 删除该用户」是这条的前提。"""
 
     def test_reset_still_points_here(self):
-        self.assertRegex(" ".join(RESET.split()),
-                         r"用 `/job-user` 删除该用户后重建")
+        self.assertRegex(RESET, r"/job-user[^。]*删除[^。]*重建[^。]*/job-user --remove <名>")
 
     def test_reset_still_enumerates_what_it_leaves_behind(self):
-        i = RESET.index("以下个人数据**不在本次重置范围内**")
-        seg = RESET[i:i + 700]
+        paragraph, = [p for p in RESET.split("\n\n") if "`keep`" in p and "gmail_sync/" in p]
         for cat in ("reports/", "upskill/", "gmail_sync/"):
-            with self.subTest(cat=cat):
-                self.assertIn(cat, seg)
+            self.assertIn(cat, paragraph)
+        self.assertRegex(paragraph, r"不在[^。]*重置|保留")
 
-    def test_the_confirmation_strength_rule_survives(self):
-        """原有的规矩：删用户的确认强度不该弱于 `/job-reset`。"""
-        self.assertIn("删除 <名>", USER)
-        self.assertIn("只回复名字也算取消", USER)
-        self.assertLess(USER.index("删除 <名>"), USER.index("--check"))
+    def test_confirmation_precedes_version_check_and_clearing_the_pointer(self):
+        confirmation, = [s for s in re.split(r"(?m)^### ", USER) if "删除 <名>" in s]
+        self.assertRegex(confirmation, r"回复[^。]*删除 <名>[^。]*取消")
+        self.assertRegex(confirmation, r"只[^。]*名字[^。]*取消")
+        execute, = [s for s in re.split(r"(?m)^### ", USER) if "--check" in s]
+        self.assertLess(USER.index(_listing()), USER.index(confirmation))
+        self.assertLess(USER.index(confirmation), USER.index(execute))
+        self.assertRegex(execute, r"核对失败[^。]*停止[^。]*确认")
+        self.assertRegex(execute, r"唯一[^。]*用户[^。]*\.active_user[^。]*清空")
 
-    def test_deleting_the_only_user_is_still_supported(self):
-        """单用户是绝大多数人的情形 —— 这条不许被这次改动带掉。"""
-        step = USER.split("### 第三步", 1)[1]
-        self.assertRegex(step, r"唯一的用户.*\.active_user.*清空")
+    def test_confirmed_inventory_is_invalid_after_changes(self):
+        import tempfile
+        import contextlib
+        import io
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "tools"))
+        import user_inventory as inventory
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(inventory, "ROOT", Path(tmp).resolve()):
+            target = inventory.ROOT / "users/demo"
+            target.mkdir(parents=True)
+            version = inventory.preview(inventory.ROOT, "demo")["version"]
+            args = ["--user", "demo", "--check", version]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(inventory.main(args), 0)
+            (target / "new.txt").write_text("data", encoding="utf8")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+                inventory.main(args)
+            self.assertEqual(failure.exception.code, 2)
+            self.assertTrue((target / "new.txt").is_file())
 
 
 if __name__ == "__main__":

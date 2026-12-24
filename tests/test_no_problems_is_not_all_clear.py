@@ -1,96 +1,41 @@
-# -*- coding: utf-8 -*-
-"""「必须改：无」——那份报告是他在「投了没回音」之后被指过来读的。
-
-「下一步」在零回音时把人送去 `/job-resume`，理由是会话自检那句
-「企业直招那批也全没回音，问题多半在简历**或投递方式**上」——**它自己就是两可的**
-（面板那侧 `_why_silent` 同样只给到「再回头审一遍简历」，不点名是哪一边）。
-
-而同一页的四格（`outcomeStats.appliedFit`）已经把这个两可解开了：
-实测活动用户 2026-08-23，投出去的 78 个里 **49 个是「专业能力够、
-但这个岗要的行业经验你没做过」，真正对得上的只有 17 个**。
-面板据此明写着「不是简历写得不好，是投的地方不对」。
-
-**可 `/job-resume` 读不到这一格。** Step 2.5 只引用 `resume_insight`
-（行业对口的岗要什么词），不看投后那一栏。后果实测过：2026-08-01 那份审核
-结论是「必须改：无」，此后三周照原样又投了几十个，仍然 0 回音 ——
-**审出「没问题」而不说清那不等于「一切正常」，用户就会照原样接着投。**
-
-两处补：
-- Step 2.5 读 `appliedFit`，按那一格是不是多数给出「简历这侧能改的有限」。
-- Step 3 定死：「必须改」为空时，报告开头必须说清简历这一侧的结论**不解释**
-  那个沉默，并指回真正的去处。
-"""
+"""Use the evaluated application sample to distinguish resume and targeting issues."""
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RESUME = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
-#: 那句两可的话在 **doctor** 里（`build_dashboard._why_silent` 只给到
-#: 「再回头审一遍简历」，不点名是哪一边）。第一版把它记到了 `_why_silent` 头上，
-#: 被这条测试当场抓出来 —— 出处写错，读的人就找不到那句话。
-DOCTOR = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
-DASH = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
 
 
-def _section(head: str) -> str:
-    i = RESUME.index(head)
-    m = re.search(r"^#{2,4}\s", RESUME[i + len(head):], re.M)
-    return RESUME[i:i + len(head) + (m.start() if m else 3000)]
+class ResumeEvidence(unittest.TestCase):
+    def test_audit_branches_on_actual_fit_and_names_missing_evidence(self):
+        from tests._rule_sections import raw_section, plain
+        block = raw_section(RESUME, "outcomeStats.appliedFit", "resume_insight")
+        self.assertRegex(block, r"\| 是 \|[^|\n]*选岗[^|\n]*审核")
+        self.assertRegex(block, r"\| 否 \|[^|\n]*证据[^|\n]*改")
+        self.assertRegex(plain(block), r"多数|过半")
+        self.assertRegex(plain(block), r"(?:读不到|不足).{0,40}(?:别猜|不推断|不猜)")
+        self.assertRegex(plain(block), r"必须改.{0,10}(?:无|空).{0,20}不能.{0,24}简历")
+        report = raw_section(RESUME, '"必须改"', '"没查的"', "渠道", depth=2)
+        self.assertRegex(plain(report), r"必须改.{0,6}空.{0,24}选岗.{0,6}渠道")
 
+    def test_exported_fit_counts_only_scored_applications(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import export_web_data as exporter
+        jobs, seen = [], {}
+        for i in range(11):
+            url = f"https://example.org/{i}"
+            jobs.append(dict(url=url, title="岗", applied={"status": "applied"} if i < 10 else None))
+            seen[url] = dict(title="岗", rank_breakdown={"四维": f"专业能力90×0.6+业务域{30 if i < 6 else 80}×0.4"})
+        self.assertIsNone(exporter.outcome_stats(jobs[:9], [], seen)["appliedFit"])
+        result = exporter.outcome_stats(jobs, [], seen)["appliedFit"]
+        self.assertEqual((result["total"], result["pick"], result["home"]), (10, 6, 4))
 
-class TheAuditReadsThePostApplicationEvidence(unittest.TestCase):
-    def _seg(self):
-        return _section("### 2.5 市场对得上吗")
-
-    def test_it_names_the_field(self):
-        self.assertIn("outcomeStats.appliedFit", self._seg(),
-                      "审核仍然不看投后那一栏")
-
-    def test_it_branches_on_whether_that_quadrant_dominates(self):
-        """占多数 → 简历这侧能改的有限；不占 → 沉默确实指向材料本身。
-        只报个数而不分流，等于把判断又推回给执行者。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"能改的有限")
-        self.assertRegex(seg, r"指向材料本身|按下面的报告逐条改")
-
-
-    def test_it_keeps_the_measured_cost(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"必须改：无|63%")
-
-    def test_it_does_not_guess_when_the_data_is_missing(self):
-        """读不到就如实说 —— 同这份文档别处那条「没查和查过没有是两件事」。"""
-        self.assertRegex(self._seg(), r"如实说没读|别猜")
-
-    def test_the_original_half_survives(self):
-        """`resume_insight` 那半（该补哪些词）不许被挤掉，它答的是另一个问题。"""
-        seg = self._seg()
-        self.assertIn("resume_insight", seg)
-        self.assertRegex(seg, r"这是\*\*改简历\*\*|一天的事")
-
-
-class AnEmptyMustFixSectionStillOwesAnAnswer(unittest.TestCase):
-    def test_interpretation_refers_to_the_actual_target_and_channel(self):
-        report = RESUME.split("## Step 3: 报告")[1].split("## Step 4")[0]
-        self.assertIn("「必须改」为空时", report)
-        self.assertIn("选岗和渠道", report)
-
-
-class TheTwoSidesStillDisagreeByDesign(unittest.TestCase):
-    """「下一步」是两可的、四格是明确的 —— 这一条盯着别有人把两边改成一边倒。"""
-
-
-    def test_the_panel_still_resolves_it(self):
-        os_tsx = (ROOT / "web" / "src" / "components"
-                  / "OutcomeStats.tsx").read_text(encoding="utf-8")
-        self.assertIn("不是简历写得不好，是投的地方不对", os_tsx,
-                      "四格那句结论没了，2.5 就没有可引用的对象")
-
-    def test_the_field_is_actually_exported(self):
-        """文档让读的字段必须真的在快照里 —— 指一个不存在的字段等于没写。"""
-        src = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-        self.assertIn('"appliedFit"', src, "导出侧没有这个字段")
+    def test_panel_branches_on_fit(self):
+        source = (ROOT / "web/src/components/OutcomeStats.tsx").read_text(encoding="utf8")
+        self.assertRegex(source, r"\.pick\s*(?:[*/].{0,20})?>.{0,30}\.total|\.pick\s*/.{0,20}\.total")
+        self.assertRegex(source, r"选岗|投的地方|投递方向")
 
 
 if __name__ == "__main__":

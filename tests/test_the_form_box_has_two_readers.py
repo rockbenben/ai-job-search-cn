@@ -53,93 +53,73 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = TPL.index("### ⚠️ 上面那四段假设了读它的人是用人方")
-    return flat(TPL[i:TPL.index("## 渠道 4：正式求职信", i)])
+def parts(text=TPL):
+    sections = re.split(r"(?m)^## ", text)[1:]
+    channel, = [s for s in sections if "网申" in s.splitlines()[0] and "求职动机" in s]
+    cover, = [s for s in sections if "正式求职信" in s.splitlines()[0]]
+    if sections.index(channel) >= sections.index(cover):
+        raise ValueError("申请表分流必须在求职信之前")
+    intro, *sub = re.split(r"(?m)^### ", channel)
+    fork, = [s for s in sub if "资格审查" in s and "用人" in s]
+    return flat(intro.replace("*", "")), fork.replace("*", "")
+
+
+def seg():
+    return flat(parts()[1])
+
+
+def formal_review():
+    section, = [s for s in re.split(r"(?m)^#### ", EVAL) if "形式审查" in s and "统招" in s]
+    return flat(section)
 
 
 class TheForkExists(unittest.TestCase):
-    def test_the_section_exists(self):
-        self.assertIn("### ⚠️ 上面那四段假设了读它的人是用人方 —— 有一类不是", TPL)
-
-    def test_it_sits_inside_channel_three(self):
-        """放在别处等于没放 —— 写自评框的人读的是渠道 3。"""
-        a = TPL.index("## 渠道 3：网申自评 / 求职动机")
-        b = TPL.index("### ⚠️ 上面那四段假设了读它的人是用人方")
-        self.assertLess(a, b)
-        self.assertLess(b, TPL.index("## 渠道 4：正式求职信"))
-
-    def test_it_names_the_routing_that_merged_them(self):
-        """不指出路由把三类合在一起，读的人不知道这条为什么存在。"""
-        s = seg()
-        self.assertIn("job-apply.md", s)
-        self.assertRegex(s, r"1\.5a 把\*\*三种东西\*\*一起路由到这条渠道")
-
-    def test_the_routing_it_cites_really_merges_them(self):
-        """引一条不存在的路由，这一整条就悬空了。"""
-        i = APPLY.index("### 1.5a 有没有对话方")
-        row = flat(APPLY[i:APPLY.index("### 1.5b", i)])
-        self.assertRegex(row, r"网申表单、校招官网、考编/事业单位报名系统")
+    def test_form_routes_share_the_same_channel(self):
+        row, = [s for s in APPLY.splitlines() if s.startswith("|") and "网申表单" in s and "校招官网" in s]
         self.assertIn("无对话方", row)
+        self.assertIn("job-apply.md", seg())
+        for path in ("网申", "校招官网", "考编", "事业单位", "报名系统"):
+            self.assertIn(path, row)
+            self.assertIn(path, seg())
 
-    def test_it_names_who_reads_each(self):
-        """「读者不同」是这一整条的支点，不说清就只是又一张表。
+    def test_each_readers_criteria_and_gap_policy_are_local(self):
+        intro = flat(parts()[1].split("|")[0])
+        self.assertRegex(intro, r"(?:用人部门|HR)[^。]*能不能干")
+        self.assertRegex(intro, r"资格审查[^。]*公告[^。]*资格条件")
+        rows = [[c.strip() for c in l.strip("|").split("|")]
+                for l in parts()[1].splitlines() if l.startswith("|")]
+        for key, employer, reviewer in (
+            ("读", r"(?:HR|用人).*能不能干", r"审查.*公告条件"),
+            ("缺口", r"照写|保留", r"(?:不写|省略).*(?:划掉|出局|淘汰)"),
+            ("理解", r"自己的话|复述", r"逐条.*资格条件.*原词"),
+            ("语气", r"能力匹配", r"稳定性.*动机.*长期"),
+        ):
+            _, left, right = [r for r in rows if key in r[0]][0]
+            self.assertRegex(left, employer)
+            self.assertRegex(right, reviewer)
+            self.assertNotRegex(left, r"不写|省略")
 
-        **两处都要钉**：开头那个「两种读者」的列举（它是这一节的论点），
-        和下面那张表里的那一格（它是对照）。第一版只钉了表格那一格 ——
-        把开头的列举整条删掉照样绿（变异实测），而删掉之后这一节读起来
-        就成了「有两种写法」，不再是「因为读它的人不是同一个人」。
-        """
+    def test_uncertain_entry_requires_confirmation(self):
         s = seg()
-        self.assertRegex(s, r"这个框有\*\*两种读者\*\*")
-        self.assertRegex(s, r"用人部门 / HR —— 他要判断你能不能干")
-        self.assertRegex(s, r"\*\*资格审查人员\*\* —— 他只做一件事")
-        # 下面那张表里的对照
-        self.assertRegex(s, r"用人部门 / HR，要判断你能不能干")
-        self.assertRegex(s, r"审查人员，只核符不符合公告条件")
+        self.assertRegex(s, r"公告编号[^。]*报名[^。]*资格条件[^。]*(?:后一类|资格审查)")
+        self.assertRegex(s, r"JD[^。]*(?:前一类|用人)")
+        self.assertRegex(s, r"(?:判不出|不能判|不确定)[^。]*问用户[^。]*(?:别|不)[^。]*默认")
+        self.assertRegex(s, r"少写[^。]*缺口[^。]*加分[^。]*多写[^。]*缺口[^。]*(?:依据|出局)")
+        for text in (s, flat(EVAL)):
+            self.assertRegex(text, r"规则[^。]*用户[^。]*假设")
 
-    def test_the_gap_paragraph_flips(self):
-        """**这是唯一真正反过来的那一段。** 其余三段只是侧重不同。"""
-        s = seg()
-        self.assertRegex(s, r"\*\*不写\*\*。形式审查里一条不符就是一条不符")
-        self.assertRegex(s, r"只是递一个划掉你的理由")
-
-    def test_the_understanding_paragraph_changes_shape(self):
-        s = seg()
-        self.assertRegex(s, r"逐条对着招聘公告的资格条件\*\*，用公告的原词")
-
-    def test_it_adds_the_stability_note(self):
-        """体制内那一关问的是「能不能长期做」，不是「你多能干」。"""
-        self.assertRegex(seg(), r"为什么选这个地方、能不能长期做")
-
-    def test_it_says_how_to_tell_them_apart(self):
-        """给了两套写法却不给判据，执行者只能猜。"""
-        s = seg()
-        self.assertRegex(s, r"公告编号、报名起止时间")
-        self.assertRegex(s, r"给的是一个 JD 页面 → 前一类")
-
-    def test_unknown_falls_to_the_safe_side(self):
-        s = seg()
-        self.assertRegex(s, r"判不出来就问用户一句")
-        self.assertRegex(s, r"别按前一类默认")
-
-    def test_the_asymmetry_is_spelled_out(self):
-        """只说「倒向哪边」，下一个人会觉得两边差不多，然后改回去。"""
-        s = seg()
-        self.assertRegex(s, r"少写一段缺口只是少一点加分")
-        self.assertRegex(s, r"多写一段缺口是直接给对方一条依据")
-
-    def test_it_names_the_recurring_question(self):
-        """这条属于这个仓库点过名的那一类 —— 归类写下来，下次才认得出。"""
-        self.assertRegex(seg(), r"这条规则里藏了一个关于用户是谁的假设吗？")
+    def test_reader_section_cannot_move_to_cover_letter(self):
+        channel = "## 网申自评 / 求职动机\n"
+        cover = "## 正式求职信\n"
+        rule = "### 读者\n资格审查或用人部门\n"
+        self.assertIn("资格审查", parts(channel + rule + cover)[1])
+        with self.assertRaises(ValueError):
+            parts(channel + cover + rule)
 
 
 class TheOriginalFourSectionsSurvive(unittest.TestCase):
-    """这一条是加一道分流，不是改默认写法。四段一个字都不许动。"""
-
-    def _base(self) -> str:
-        i = TPL.index("## 渠道 3：网申自评 / 求职动机")
-        return flat(TPL[i:TPL.index("### ⚠️ 上面那四段", i)])
+    def _base(self):
+        return parts()[0]
 
     def test_the_four_sections_are_intact(self):
         s = self._base()
@@ -149,84 +129,25 @@ class TheOriginalFourSectionsSurvive(unittest.TestCase):
 
     def test_the_default_still_says_write_the_gap(self):
         """默认那一支必须仍然是「照写」—— 否则分流就成了单向禁令。"""
-        self.assertRegex(self._base(), r"这一段不是减分项")
+        self.assertRegex(self._base(), r"缺口与应对.*如实.*缺口.*(?:可信|加分|不是减分)")
 
     def test_the_plain_text_rule_survives(self):
         """网申框多半不认 markdown —— 这条比分流更早，别被挤掉。"""
-        self.assertRegex(self._base(), r"输出必须是\*\*纯文本\*\*")
+        self.assertRegex(self._base(), r"输出[^。]*必须[^。]*纯文本")
 
 
 class TheSiblingJudgementsAgree(unittest.TestCase):
-    """代价不对称时倒向哪边，这个仓库有一贯判法 —— 三处不许各说各的。"""
-
-    def test_the_resume_asking_price_rule_agrees(self):
-        self.assertRegex(flat(APPLY), r"判不出来时不写")
-
-    def test_the_online_resume_rule_agrees(self):
+    def test_resume_salary_handling_agrees(self):
+        self.assertRegex(flat(APPLY), r"(?:判不出|无法判定|不确定)[^。]{0,6}不写")
         t = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
-        self.assertRegex(flat(t), r"按可谈的下限填，不按理想值填")
+        self.assertRegex(flat(t), r"按可谈[^。]*下限[^。]*不按[^。]*理想")
 
-    def test_the_recurring_question_is_still_asked_elsewhere(self):
-        """这句话是 `04` 立的判据。它没了，这条的归类就没依据了。"""
-        self.assertRegex(flat(EVAL), r"这条规则里藏了一个关于用户是谁的假设吗？")
-
-
-class TheSignalItLeansOnIsReal(unittest.TestCase):
-    """现算：形式审查那一类在这个仓库里真的被单独认过。"""
-
-    def test_the_formal_review_class_is_named_elsewhere(self):
-        """`04` 的境外学历那一节也为它单开了一条 —— 两处说的是同一类单位。"""
-        i = EVAL.index("#### 境外学历（含港澳台）算不算「统招」")
-        s = flat(EVAL[i:i + 1200])
-        for w in ("国企", "事业单位", "考编", "校招网申"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-        self.assertIn("形式审查", s)
-
-    def test_the_two_places_list_the_same_kinds(self):
-        """两处列的单位类别要对得上，否则同一个岗在两处被判成两类。
-
-        第一版这里就红过一次，而且报的是真事：06 把「校招官网」整个划给
-        用人方那一边，04 却把「校招网申」列进形式审查。**两边都对一半** ——
-        大厂民企的校招看能力，国企银行事业单位的校招先过资格审查。
-        改法不是挑一边，是**别按渠道名字分，按入口形态分**。
-        """
-        # **先钉那句把两份文件绑在一起的话。** 光比词集不够：这一节里
-        # 「别按渠道名字分」那段也提到国企/事业单位，删掉这半句照样凑得齐
-        #（变异实测），而删掉之后两处就只是碰巧写了同样几个词。
-        self.assertRegex(
-            flat(seg()),
-            r"这一关涉及的单位类别 —— 国企 / 事业单位 / 考编 / 校招网申 ——\s*"
-            r"与 `04-job-evaluation\.md` 那一节里按形式审查单列的是同一批")
-        a = set(re.findall(r"国企|事业单位|考编|校招网申", flat(seg())))
-        i = EVAL.index("#### 境外学历（含港澳台）算不算「统招」")
-        b = set(re.findall(r"国企|事业单位|考编|校招网申", flat(EVAL[i:i + 1200])))
-        self.assertEqual(a, b, f"两处列的类别对不上：{a} vs {b}")
-
-    def test_it_refuses_to_bucket_by_channel_name(self):
-        """按名字分就会把「校招网申」整类判错一半。"""
-        s = seg()
-        self.assertRegex(s, r"别按渠道名字分，按入口形态分")
-        self.assertRegex(s, r"同一个名字，两种读者")
-
-    def test_this_channel_is_thin_in_the_corpus(self):
-        """语料少不是不修的理由 —— 但要如实记着这条眼下验不了。
-
-        （他投的全是平台内直聊，网申自评只有个位数。哪天这一类长起来，
-        这条 skip 会变成真实的覆盖。）
-        """
-        p = ROOT / ".active_user"
-        if not p.is_file():
-            self.skipTest("没有活动用户")
-        apps = (ROOT / "users" / p.read_text(encoding="utf-8").strip()
-                / "documents" / "applications")
-        if not apps.is_dir():
-            self.skipTest("还没有话术")
-        n = sum(1 for f in apps.glob("*/outreach.md")
-                if re.search(r"^#{1,3}\s*网申自评", f.read_text(
-                    encoding="utf-8", errors="replace"), re.M))
-        self.assertLess(n, 60, f"网申自评已经有 {n} 份了 —— 语料够了，"
-                               f"该拿真样本验这道分流，而不只是写规则")
+    def test_formal_review_categories_match(self):
+        self.assertIn("04-job-evaluation.md", seg())
+        for s in (formal_review(), seg()):
+            self.assertEqual(set(re.findall("国企|事业单位|考编|校招网申", s)), {"国企", "事业单位", "考编", "校招网申"})
+        self.assertRegex(seg(), r"(?:别|不)[^。]*渠道[^。]*入口")
+        self.assertRegex(seg(), r"校招网申[^。]*民企[^。]*能力匹配[^。]*国企[^。]*资格审查")
 
 
 if __name__ == "__main__":

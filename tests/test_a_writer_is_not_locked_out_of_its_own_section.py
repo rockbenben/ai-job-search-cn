@@ -63,7 +63,9 @@ class AProfileWriterOpensAtItsOwnTier(unittest.TestCase):
         """造一份资料：`filled=False` 时 apply 档那两节留占位符。"""
         tmpl = (ROOT / "profile.example" / "candidate.md").read_text(
             encoding="utf-8")
-        d = tempfile.mkdtemp()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        d = temp.name
         udir = pathlib.Path(d) / "users" / "甲"
         (udir / "profile").mkdir(parents=True)
         # 把每个占位符换成真值；`filled=False` 时留下 apply 档要的那两节。
@@ -113,16 +115,20 @@ class AProfileWriterOpensAtItsOwnTier(unittest.TestCase):
             self.assertTrue(doctor.profile_gaps(udir, stage)["block"],
                             "一个字没填也放它进去了")
 
-    def test_the_reason_is_written_next_to_the_gate(self):
-        """改这一档的人要看得见为什么 —— 不然下次又被改回 apply。"""
+    def test_expand_accepts_incomplete_apply_sections_and_detects_profile_links(self):
+        import profile_expand
         md = (WF / "job-expand.md").read_text(encoding="utf-8")
-        head = md[:md.index("## Step 1")] if "## Step 1" in md else md[:6000]
-        # **先剥引用标记再拼。** 那句话跨了行，中间隔着一个 `> ` ——
-        # 直接 `" ".join(split())` 拼出来是「填它的命令 > 被挡在」，
-        # 断言红在一个其实写着的句子上（第一版就是这么红的）。
-        seg = " ".join(re.sub(r"^\s*>\s?", "", head, flags=re.M).split())
-        seg = re.sub(r"(?<=[一-鿿]) +(?=[一-鿿])", "", seg)
-        self.assertIn("填它的命令被挡在", seg, "那道门为什么在这一档，没写")
+        guard, = [s for s in re.split(r"(?m)^## ", md) if "doctor.profile_gaps" in s]
+        self.assertRegex(guard, r"能力边界[^。]*(?:不挡|不阻|不拦|继续)")
+        base = self._udir(filled=False).resolve()
+        profile = base / "profile/candidate.md"
+        body = re.sub("https?://", "", profile.read_text(encoding="utf8"))
+        for link in ("", "https://example.org/project"):
+            profile.write_text(body + "\n" + link, encoding="utf8")
+            self.assertEqual(profile_expand.inspect_sources(base), {"sources": [], "has_links": bool(link)})
+        profile.unlink()
+        with self.assertRaises(ValueError):
+            profile_expand.inspect_sources(base)
 
 
 if __name__ == "__main__":

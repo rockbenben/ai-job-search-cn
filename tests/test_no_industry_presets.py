@@ -5,32 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-
-
-def _section(text: str, title: str) -> str:
-    """取标题为 `title` 的那一节；没有就返回空串。
-
-    与 `tools/doctor.section_of` 同一套找法：**任何标题层级都认、标题按前缀比**。
-    实测的教训——真实 `candidate.md` 比模板深一级，标题还可能带括注，写死层级或
-    要求一字不差的话，每一节都会「找不到」，而找不到通常是**静默放行**。
-    """
-    lines = text.splitlines()
-    start = depth = None
-    for i, ln in enumerate(lines):
-        m = _HEADING.match(ln)
-        if m and m.group(2).strip().startswith(title):
-            start, depth = i, len(m.group(1))
-            break
-    if start is None:
-        return ""
-    end = len(lines)
-    for j in range(start + 1, len(lines)):
-        m = _HEADING.match(lines[j])
-        if m and len(m.group(1)) <= depth:
-            end = j
-            break
-    return "\n".join(lines[start:end])
+from tests._rule_sections import search_questions
 
 
 SETUP = ROOT / "workflows" / "job-setup.md"
@@ -65,7 +40,7 @@ def asks_from_evidence(text):
 
 class SetupDoesNotPresetAnIndustry(unittest.TestCase):
     def test_the_example_rule_is_stated(self):
-        t = _section(SETUP.read_text(encoding="utf-8"), "Section 10")
+        t = search_questions(SETUP.read_text(encoding="utf-8"))
         self.assertTrue(asks_from_evidence(t))
         rule = "禁止假定行业。A/B 读资料后举例，请用户确认。C 先问开放问题，不举例。"
         self.assertTrue(asks_from_evidence(rule))
@@ -120,9 +95,8 @@ class Section10DoesNotPresetTheUsersOwnField(unittest.TestCase):
 
     def _question_blocks(self):
         t = self.SETUP.read_text(encoding="utf-8")
-        i = t.index("### Section 10：")
-        j = t.index(chr(10) + "## Step 3：", i)
-        return re.split(r"(?m)^\*\*问：", t[i:j])[1:]
+        questions = search_questions(t)
+        return re.split(r"(?m)^\*\*问：", questions)[1:]
 
     def test_the_scan_finds_questions(self):
         """控制用例：真抽到了问题块。"""
@@ -150,11 +124,10 @@ class Section10DoesNotPresetTheUsersOwnField(unittest.TestCase):
         示例词」的规矩，别处（如硬门取值的格式示范、JD 信号词）不在此列。
         """
         t = self.SETUP.read_text(encoding="utf-8")
-        i = t.index("### Section 10：")
-        j = t.index(chr(10) + "## Step 3：", i)
+        questions = search_questions(t)
         bad = []
-        for m in self.BULLET_EXAMPLES.finditer(t[i:j]):
-            ln = t[:i + m.start()].count(chr(10)) + 1
+        for m in self.BULLET_EXAMPLES.finditer(questions):
+            ln = t[:t.index(questions) + m.start()].count(chr(10)) + 1
             first = m.group(1).strip().splitlines()[0].strip()[:56]
             bad.append(f"setup.md:{ln}  {first}")
         self.assertEqual(

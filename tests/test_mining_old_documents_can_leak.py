@@ -42,109 +42,66 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = EXP.index("#### 落进那张表的，必须带「可披露口径」")
-    return flat(EXP[i:EXP.index("### 要加进 `profile/behavioral.md` 的", i)])
+def disclosure():
+    section, = [s for s in re.split(r"(?m)^#{2,4} ", EXP)
+                if "可披露口径" in s and "03-writing-style.md" in s]
+    return flat(section).replace("*", "").replace("`", "")
 
 
-class TheRoutingTableReachesThatTable(unittest.TestCase):
-    def test_projects_have_a_destination_now(self):
-        """挖到一个具体项目却没有落点，它要么被丢掉、要么被塞进技能那一节。"""
-        i = EXP.index("| Step 3 的组 | 落到哪一节 |")
-        rows = EXP[i:EXP.index("\n\n", i)]
-        self.assertIn("作品与项目的分层", rows)
+class ProjectDisclosure(unittest.TestCase):
+    def test_mapping_matches_actual_writer_and_template(self):
+        import sys
+        from tempfile import TemporaryDirectory
+        from datetime import date
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            import profile_expand as pe
 
-    def test_the_destination_exists_in_the_template(self):
-        """指一个模板里没有的落点，写进去就是新建一个小节、把资料切碎。"""
         self.assertIn("| 线 | 起始 | 项目 | 只能主张 | 可披露口径 |", TPL)
+        self.assertEqual(pe.DISCLOSURE, ("能点名", "只能脱敏", "完全不能提"))
+        for doc in (disclosure(), TPL, STYLE):
+            self.assertRegex(doc.replace("*", ""), r"可披露口径[^。]*能点名\s*/\s*只能脱敏\s*/\s*完全不能提")
+        block, = [s for s in EXP.split("\n\n") if "| 主力能力" in s and "领域知识" in s]
+        with TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp).resolve()
+            target = root / "profile/candidate.md"
+            target.parent.mkdir()
+            target.write_text(TPL, encoding="utf8")
+            today = date(2025, 1, 1)
+            item = dict(group="项目", confirmed=True, source="推荐信", text="测试项目",
+                        claim="参与", track="甲", start="2024")
+            for mode in pe.DISCLOSURE:
+                change, = pe.prepare(root, [dict(item, disclosure=mode)], today)
+                self.assertEqual(change["file"], target.name)
+                self.assertEqual(change["section"], "作品与项目的分层")
+                self.assertEqual(change["content"].split("|")[-2].strip(), mode)
+            for bad in (dict(item, disclosure=""), dict(item, disclosure="随意"),
+                        dict(item, confirmed=False, disclosure="能点名")):
+                with self.assertRaises(ValueError):
+                    pe.prepare(root, [bad], today)
+            for group in ("主力能力", "次要能力", "领域知识", "工作方法", "证照类", "项目", "工具"):
+                self.assertIn(group, block)
+                self.assertIn(pe.GROUPS[group], block)
+            self.assertEqual(target.read_text(encoding="utf8"), TPL)
 
-    def test_the_original_rows_survive(self):
-        i = EXP.index("| Step 3 的组 | 落到哪一节 |")
-        rows = EXP[i:EXP.index("\n\n", i)]
-        for k in ("主力能力", "领域知识", "工作方法", "证照类"):
-            with self.subTest(k=k):
-                self.assertIn(k, rows)
+    def test_private_evidence_requires_separate_permission_before_public_use(self):
+        seg = disclosure()
+        for word in ("客户", "当事人", "患者", "学生", "代号"):
+            self.assertIn(word, seg)
+        self.assertRegex(seg, r"(?:对内|内部)[^。]*对外|对内.*发出去")
+        self.assertRegex(seg, r"定位[^。]*必须[^。]*填")
+        self.assertRegex(seg, r"(?:单独|另行)[^。]*问[^。]*能力")
+        self.assertRegex(seg, r"点名吗？[^。]*脱敏[^。]*不能提")
+        self.assertRegex(seg, r"跳过[^。]*(?:不写|禁止写)[^。]*报告[^。]*(?:等|确认)")
+        self.assertRegex(seg, r"执业[^。]*(?:违规|风险)[^。]*保密")
+        self.assertRegex(seg, r"脱敏[^。]*03[^。]*(?:表|口径)")
 
-
-class TheDisclosureColumnIsMandatory(unittest.TestCase):
-    def test_the_section_exists(self):
-        self.assertIn("#### 落进那张表的，必须带「可披露口径」", EXP)
-
-    def test_it_says_why_this_step_is_special(self):
-        """别的命令读的资料是照模板填的，那一列建档时就问过了。"""
-        s = seg()
-        self.assertRegex(s, r"那些都是\*\*对内写的\*\*")
-        self.assertRegex(s, r"一条挖错的，最后是发出去的")
-
-    def test_it_names_what_counts_as_identifying(self):
-        """只说「注意保密」执行者判不了。要列出哪几类算能定位到主体。"""
-        s = seg()
-        for w in ("客户", "当事人", "患者", "学生", "代号"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-
-    def test_it_names_the_three_values(self):
-        """**钉那句枚举本身，不是那三个词。**
-
-        三个词在下面的问法里也各出现一次 —— 第一版逐词 assertIn，
-        把枚举整句删掉照样绿（变异实测）。枚举是「这一列取什么值」的定义，
-        问法是「怎么开口问」，两件事。
-        """
-        self.assertRegex(
-            seg(), r"三选一：\*\*能点名 / 只能脱敏 / 完全不能提\*\*")
-
-    def test_it_separates_the_two_questions(self):
-        """**这是整条的支点。** 混在一起问，用户点头的是另一个问题。"""
-        s = seg()
-        self.assertRegex(s, r"那是两个问题")
-        self.assertRegex(s, r"答案也常常相反")
-
-    def test_it_gives_the_wording_to_ask(self):
-        """不给问法，这一步会变成执行者自己发挥。"""
-        self.assertRegex(seg(), r"这条能对外点名吗？还是只能脱敏说？")
-
-    def test_unanswered_means_not_written(self):
-        """按「能点名」写进去 = 替他做了一个他自己没做的判断。"""
-        s = seg()
-        # 钉内容不钉星号位置：加粗落在整句还是半句是排版决定。
-        self.assertRegex(s, r"他答不上来或跳过 →\s*\*?\*?不写进资料")
-        self.assertRegex(s, r"列进 Step 6 的报告里等他定")
-
-    def test_it_states_the_real_cost(self):
-        s = seg()
-        self.assertRegex(s, r"执业违规")
-        self.assertRegex(s, r"给前东家的保密主张留下书面证据")
-
-    def test_it_does_not_reinvent_the_redaction_recipe(self):
-        """脱敏怎么写 `03` 已经有一张对照表 —— 这里再写一遍就是第二份。"""
-        s = seg()
-        self.assertIn("03", s)
-        self.assertRegex(s, r"不用这里发明")
-
-    def test_the_measurement_is_recorded(self):
-        s = seg()
-        self.assertRegex(s, r"唯一一个\*\*从对内文件往对外资料\s*搬内容\*\*的命令")
-
-
-class TheRulesItLeansOnAreStillThere(unittest.TestCase):
-    """这一整条建立在两份正本上。任一处没了，它就成了自说自话。"""
-
-    def test_the_writing_rule_still_exists(self):
-        self.assertRegex(flat(STYLE), r"\*\*别人的秘密不是你的证据。\*\*")
-
-    def test_the_redaction_table_still_exists(self):
-        self.assertIn("| 不能写 | 脱敏后 |", STYLE)
-
-    def test_it_still_degrades_to_asking(self):
-        """那条降级路径是没标口径时唯一的防线 —— 这一轮加的是「别让它一直兜底」。"""
-        self.assertRegex(flat(STYLE), r"资料里没标 →\s*起草前问用户一句")
-
-    def test_the_template_column_still_has_its_three_values(self):
-        i = TPL.index("可披露口径三选一")
-        seg_ = flat(TPL[i:i + 400])
-        for v in ("能点名", "只能脱敏", "完全不能提"):
-            with self.subTest(v=v):
-                self.assertIn(v, seg_)
+    def test_style_guide_redaction_and_permission_fallback(self):
+        style = flat(STYLE).replace("*", "")
+        self.assertRegex(style, r"前雇主[^。]*客户[^。]*商业秘密[^。]*保密义务")
+        self.assertRegex(style, r"核对授权[^。]*脱敏[^。]*职责[^。]*方法")
+        self.assertRegex(style, r"\|\s*不能写\s*\|\s*脱敏后\s*\|")
+        self.assertRegex(style, r"资料[^。]*(?:没标|未标)[^。]*起草前[^。]*问用户")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -156,7 +113,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
         self.assertIn("documents/references/", s)
 
     def test_expand_really_writes_into_the_profile(self):
-        self.assertIn("### 写进 `profile/candidate.md`", EXP)
+        mapping, = [s for s in re.split(r"(?m)^### ", EXP) if "| 主力能力" in s]
+        self.assertIn("profile/candidate.md", mapping)
 
     def test_the_profile_is_the_only_source_for_outbound(self):
         """「一条挖错的最后是发出去的」建立在这句上 —— 它变了就要重看。"""

@@ -414,9 +414,12 @@ class PageCountIsAnUpperBoundNotATarget(unittest.TestCase):
 
     def test_apply_checks_an_upper_bound(self):
         t = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-        self.assertNotIn("恰好 `简历页数上限` 页", t,
-                         "/job-apply 还在按「恰好 N 页」硬校验")
-        self.assertIn("不超过 `简历页数上限` 页", t)
+        checks = [line.replace("`", "").replace("**", "") for line in t.splitlines()
+                  if "简历页数上限" in line and re.match(r"^\s*- \[ \]", line)]
+        self.assertTrue(checks)
+        for check in checks:
+            self.assertRegex(check, r"(?:不超过|至多|≤|<=|最多)\s*简历页数上限")
+        self.assertNotRegex(t, r"(?:恰好|必须达到|必须等于)\s*`?简历页数上限")
 
 
 class SubmissionMaterialsAreDecidedPerJob(unittest.TestCase):
@@ -433,34 +436,24 @@ class SubmissionMaterialsAreDecidedPerJob(unittest.TestCase):
 
     APPLY = ROOT / "workflows" / "job-apply.md"
 
-    def test_the_step_is_about_materials_not_only_cover_letters(self):
-        t = self.APPLY.read_text(encoding="utf-8")
-        self.assertIn("第 1.6 步：投递材料判定", t,
-                      "第 1.6 步还叫「求职信判定」——它只判得了一种材料")
-        i = t.index("第 1.6 步：投递材料判定")
-        seg = t[i:i + 2600]
-        self.assertIn("要求提交的全部材料", seg, "没有「读出全部材料」这一步")
-        self.assertIn("求职信", seg, "求职信判定不能丢，它是其中一种材料")
+    def setUp(self):
+        self.doc = self.APPLY.read_text(encoding="utf8").replace("*", "")
+        self.rule, = [s for s in re.split(r"(?m)^## ", self.doc)
+                      if "rank_score: null" in s and "求职信" in s and "材料" in s]
 
-    def test_missing_required_material_is_a_gate_not_a_warning(self):
-        """JD 写「无 X 不予考虑」而候选人没有 X，不能照常生成材料然后报通过。"""
-        t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("第 1.6 步：投递材料判定")
-        seg = t[i:i + 2600]
-        self.assertIn("FAIL", seg, "缺件没有接进硬门判定")
-        self.assertIn("不要照常往下生成材料然后报通过", seg)
+    def test_all_materials_from_job_not_industry(self):
+        self.assertRegex(self.rule, r"JD[^。]*投递入口[^。]*(?:全部|所有|逐一)[^。]*材料[^。]*evaluation\.md")
+        self.assertRegex(self.rule, r"(?:不要|不|禁止|不得)[^。]*预设[^。]*行业")
+        self.assertRegex(self.rule, r"JD[^。]*没写[^。]*问用户")
 
-    def test_no_industry_checklist_is_baked_in(self):
-        """材料清单按行业写死，就又变成一份永远不全、且暗示用户该是什么职业的表。"""
-        t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("第 1.6 步：投递材料判定")
-        self.assertIn("不要预设是哪个行业该交什么", t[i:i + 2600])
+    def test_missing_material_distinguishes_required_and_preferred(self):
+        row, = [line for line in self.rule.splitlines() if line.startswith("|") and "rank_score: null" in line]
+        self.assertRegex(row, r"没有.*必须[^。]*FAIL[^。]*优先[^。]*FLAG")
+        self.assertRegex(row, r"(?:不|禁止)[^。]*报通过")
+        self.assertRegex(row, r"FAIL.*evaluation\.md.*不满足硬性条件")
 
-    def test_the_final_checklist_covers_every_material(self):
-        """核对清单里必须逐件交代，否则又会把无效投递报成完整。"""
-        t = self.APPLY.read_text(encoding="utf-8")
-        self.assertIn("第 1.6a 列出的每一件材料都已交代", t,
-                      "核对清单没管材料，仍然只勾求职信")
+    def test_checklist_accounts_for_every_material(self):
+        self.assertRegex(self.doc, r"(?m)^- \[ \] [^\n]*(?:每一件|每件|所有|全部)材料[^。]*已就位[^。]*硬性条件[^。]*加分项")
 
 
 class LicencesHaveExpiryAndScope(unittest.TestCase):
@@ -503,16 +496,13 @@ class LicencesHaveExpiryAndScope(unittest.TestCase):
         而 setup 的四个加班选项一个都装不下倒班）。
         """
         t = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        # 锚**标题**，不锚裸串「Section 4b」：Path C 开头的提问顺序表里也会点到
-        # 各小节的名字，裸串会先命中那里，窗口整个偏到别处——断言还在，验的却不是
-        # 这一节了。（`tests/jsx.py` 顶上警告过同一个坑，这次是在 md 上又栽一次。）
-        i = t.find("### Section 4b")
-        self.assertNotEqual(i, -1)
-        seg = t[i:i + 1800]
-        # 锚到**追问那两句本身**。只查「复审」两个字会被下面那段解释
-        # （「特种作业操作证 3 年一复审」）满足——把真正的问句删掉照样绿。
-        self.assertIn("这个证有有效期或要复审吗", seg, "/job-setup 没问有效期")
-        self.assertIn("它的适用范围是什么", seg, "/job-setup 没问适用范围")
+        from tests._rule_sections import raw_section
+        rule = raw_section(t, "执业资格|证照", "有效期", "复审", "适用范围|适用区域", depth=3)
+        questions = "\n".join(line.replace("*", "") for line in rule.splitlines()
+                              if not line.lstrip().startswith(">"))
+        self.assertRegex(questions, r"(?:每个|每一个|逐个)[^。\n]{0,15}(?:追问|确认|核实)")
+        self.assertRegex(questions, r"有效期[^。？\n]*复审[^。？\n]*[？?]")
+        self.assertRegex(questions, r"(?:适用范围|适用区域)[^。？\n]*[？?]")
 
     def test_the_profile_schema_has_a_place_for_them(self):
         """问出来了得有地方放。没有字段就等于没问。"""
@@ -543,8 +533,9 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
 
     def _channel_step(self) -> str:
         t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("## 第 1.5 步：渠道判定")
-        return t[i:t.index("## 第 1.6 步", i)]
+        section, = [s for s in re.split(r"(?m)^## ", t)
+                    if "平台内直聊" in s and "网申表单" in s and "isHeadhunter" in s]
+        return section
 
     def test_it_asks_whether_there_is_anyone_to_talk_to_first(self):
         """锚到**那张判定表**，不是「有没有对话方」这句话。
@@ -596,13 +587,8 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
         「**全部**三个渠道」这种无条件的说法，不是「三渠道」这个词。
         """
         t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("## 第 2 步")
-        seg = t[i:t.index("## Step 3", i)]
-        # **讲这条规则本身的行要放过**：改对之后正文里留了一段
-        # 「这里原来写的是『生成全部三个渠道』」的说明，第一版判据当场
-        # 撞上自己的反例。同 `test_no_exact_page_count_in_the_override`
-        # 与 `test_status_spelling_is_one_way` 踩过的形状 —— 断言撞上
-        # 解释自己的文字，是这个仓库的常客。
+        seg, = [s for s in re.split(r"(?m)^## ", t)
+                if "06-outreach-templates.md" in s and "无对话方" in s and "渠道 5" in s]
         live = chr(10).join(
             ln for ln in seg.splitlines()
             if not ln.lstrip().startswith(">") and "原来" not in ln)
@@ -611,9 +597,8 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
                 claim, live,
                 f"第 2 步写着「{claim}」，而第 1.5a 说无对话方时渠道 1 不生成 —— "
                 "两步互相矛盾，执行者按哪一步做都能自圆其说")
-        self.assertIn(
-            "1.5a", seg,
-            "第 2 步没说清按哪一步的判定生成渠道 —— 那个判定就在 1.5a")
+        self.assertRegex(seg, r"(?:按|生成)[^。]*判定[^。]*渠道")
+        self.assertRegex(seg, r"无对话方[^。]*渠道 1 不生成")
 
     def test_the_presentation_head_reports_the_path(self):
         """第 1.5a 说判定结果要写进产出物头部 —— 呈现模板原来只报了一半。
@@ -629,12 +614,8 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
         判据盯「对话方」这个词出现在头部，不盯具体措辞 —— 换个说法照样成立。
         """
         t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("## 投递话术已生成")
-        head = t[i:t.index("### 核对清单", i)]
-        # **要有独立的一行**，不能只在「渠道判定」那行的括号里捎带一句。
-        # 第一版判据就是只查「head 里有没有『对话方』」，结果把整行删掉之后
-        # 它照样绿 —— 因为「渠道判定：…（无对话方时写「不适用」）」也含这三个字。
-        # 变异验证当场暴露的（2026-08-21）。
+        head, = [s for s in re.split(r"(?m)^#{2,3} ", t)
+                 if "<公司>" in s.splitlines()[0] and "<岗位>" in s.splitlines()[0] and "对话方" in s]
         own = [ln for ln in head.splitlines()
                if ln.startswith("- ") and "对话方" in ln and "猎头" not in ln]
         self.assertTrue(
@@ -662,8 +643,8 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
         """
         f = ROOT / "workflows" / "reference" / "06-outreach-templates.md"
         t = f.read_text(encoding="utf-8")
-        i = t.index("# <公司> - <岗位> 投递话术")
-        head = t[i:t.index("## 打招呼开场白", i)]
+        head, = [s for s in re.split(r"(?m)^#{1,2} ", t)
+                 if "<公司>" in s.partition("\n")[0] and "<岗位>" in s.partition("\n")[0] and "对话方" in s]
         own = [ln for ln in head.splitlines()
                if ln.startswith("- ") and "对话方" in ln]
         self.assertTrue(
@@ -682,11 +663,8 @@ class NotEveryJobHasSomeoneToTalkTo(unittest.TestCase):
         「简历/照片相关行」本来就有这么一句条件说明，开场白那几行漏了。
         """
         t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("### 核对清单")
-        seg = t[i:i + 1200]
-        self.assertIn(
-            "开场白相关", seg,
-            "核对清单没说明开场白那几行只在「有对话方」时适用")
+        checklist, = [s for s in re.split(r"(?m)^### ", t) if "- [ ]" in s and "开场白" in s]
+        self.assertRegex(checklist, r"开场白[^。]*只[^。]*有对话方[^。]*适用")
 
     def test_the_fallback_question_offers_the_right_options(self):
         """无法判定时问的那句话，选项里必须包含正确答案。
@@ -723,35 +701,19 @@ class ClosedApplicationsStopEarly(unittest.TestCase):
         两块已对调，现在 0.5 在前、0.7 在后，两种读法一致。
         这里不再写死谁在前后——切片按「下一个 `## ` 一级标题」定界，与顺序无关。）"""
         t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index("## 第 0.7 步")
-        return t[i:t.index("\n## ", i + 4)]
+        blocks = re.split(r"(?m)(?=^## )", t)
+        window, = [s for s in blocks if "起止时间" in s and "截止时间" in s and "还没开始" in s]
+        evaluation, = [s for s in blocks if "评匹配度" in s.splitlines()[0]]
+        self.assertLess(blocks.index(window), blocks.index(evaluation))
+        order = [re.search(r"(?:第|Step)\s*(\d+(?:\.\d+)?)", s.splitlines()[0]) for s in (window, evaluation)]
+        if all(order):
+            self.assertLess(*[float(m.group(1)) for m in order])
+        return window.replace("*", "")
 
-    def test_there_is_a_window_precheck(self):
-        t = self.APPLY.read_text(encoding="utf-8")
-        self.assertIn("## 第 0.7 步：投递窗口预检", t, "/job-apply 没有报名窗口检查")
-
-    def test_it_runs_before_the_evaluation(self):
-        """放在评估之后就没意义了——白做的正是评估那一段。
-
-        比的是**步骤编号**，不是它在文件里的字节位置：把标题上的编号往后改
-        而不挪动位置，按字节比照样通过，而实际执行顺序已经错了。
-        """
-        t = self.APPLY.read_text(encoding="utf-8")
-        import re as _re
-        m = _re.search(r"## 第 ([\d.]+) 步：投递窗口预检", t)
-        self.assertIsNotNone(m, "窗口预检没有步骤编号")
-        self.assertLess(float(m.group(1)), 1.0,
-                        f"窗口预检排在第 {m.group(1)} 步——评估在第 1 步，"
-                        "排在它之后就救不回白做的那一段")
-
-    def test_a_closed_window_stops_the_workflow(self):
+    def test_a_closed_window_stops_before_evaluation(self):
         seg = self._window_step()
-        self.assertIn("**停下**", seg, "已截止时没有停下")
-        self.assertIn("不要往下评估", seg)
-
-    def test_it_does_not_judge_the_job(self):
-        """这一步只回答「来不来得及」，不许顺带下「这岗不值得投」的结论。"""
-        self.assertIn("不判断岗位好不好", self._window_step())
+        self.assertRegex(seg, r"截止时间.*(?:过了|过期).*停.*(?:不要|不再|禁止|不做).*评估.*不.*生成.*材料")
+        self.assertRegex(seg, r"(?:不判断|不评判|不评价)岗位")
 
 
 class PreInterviewStagesExist(unittest.TestCase):
@@ -782,8 +744,7 @@ class PreInterviewStagesExist(unittest.TestCase):
     def test_the_command_offers_them_as_choices(self):
         """地图里有、问的时候不给选项，用户还是选不到。"""
         t = self.CMD.read_text(encoding="utf-8")
-        i = t.index("**问清楚这次面试是什么**")
-        seg = t[i:i + 900]
+        seg, = [s for s in re.split(r"(?m)^\d+\. ", t) if "在线测评" in s and "谁来面" in s]
         for stage in ("在线测评", "笔试", "群面"):
             with self.subTest(stage=stage):
                 self.assertIn(stage, seg, f"问 stage 时没给「{stage}」这个选项")
@@ -978,13 +939,12 @@ class DevelopmentDimensionIsIndustryNeutral(unittest.TestCase):
 
     def _dim5(self) -> str:
         t = self.EVAL.read_text(encoding="utf-8")
-        i = t.index("### 5. 发展与风险")
-        return t[i:t.index("\n### ", i + 4)] if "\n### " in t[i + 4:] else t[i:]
+        section, = [s for s in re.split(r"(?m)^#{2,3} ", t)
+                    if "职称阶梯" in s and "合伙人" in s and "门店" in s]
+        return section.replace("*", "")
 
     def test_it_derives_the_form_first(self):
-        seg = self._dim5()
-        self.assertIn("先判断这个人的上升通道是什么形态", seg,
-                      "第 5 维还是直接给四条判据，没有形态分支")
+        self.assertRegex(self._dim5(), r"先[^。]*上升通道[^。]*形态[^。]*再[^。]*JD")
 
     def test_several_progression_forms_are_covered(self):
         seg = self._dim5()
@@ -994,17 +954,12 @@ class DevelopmentDimensionIsIndustryNeutral(unittest.TestCase):
 
     def test_the_original_four_are_scoped_to_one_form(self):
         """那四条不是错的，是**只在一种形态下成立**。不圈定范围就会继续误用。"""
-        self.assertIn("只在这一档成立", self._dim5())
+        self.assertRegex(self._dim5(), r"序列职级[^\n]*四条[^\n]*只[^\n]*档")
 
-    def test_job_survival_risk_is_separate_from_intensity(self):
-        """末位淘汰、开单期限判成「工作强度大」，用户就看不到真正的结论。"""
-        seg = self._dim5()
-        self.assertIn("岗位存续风险", seg)
-        self.assertIn("与「累不累」是两回事", seg)
-
-    def test_it_checks_whether_the_candidate_can_reach_the_next_level(self):
-        """「差的是大专学历，两年半能补上」比「你不满足硬性条件」有用得多。"""
-        self.assertIn("候选人够不够得到下一级", self._dim5())
+    def test_retention_risk_and_promotion_requirements_are_separate(self):
+        s = self._dim5()
+        self.assertRegex(s, r"岗位存续风险[^。]*(?:末位淘汰|考核)[^。]*(?:累不累|工作强度)[^。]*(?:两回事|不同|分开)")
+        self.assertRegex(s, r"下一级[^。]*学历[^。]*证照[^。]*职称[^。]*差距[^。]*周期")
 
 
 class HandsOnStagesAreNotRoleplayedAsInterviews(unittest.TestCase):
@@ -1041,27 +996,16 @@ class HandsOnStagesAreNotRoleplayedAsInterviews(unittest.TestCase):
     def test_the_mock_protocol_branches_before_the_qa_loop(self):
         """分流必须在「出题—回答」循环**之前**，否则那套还是会先跑起来。"""
         t = self.PREP.read_text(encoding="utf-8")
-        i = t.index("模拟面 roleplay protocol")
-        seg = t[i:i + 2400]
-        # 锚到**分流标记本身**的位置。用「演练型」三个字比位置会被解释性文字满足
-        # ——变异只改了前一句，标记还在，顺序检查照样通过。
-        self.assertIn("下面第 2-6 步整套不适用", seg, "模拟面没有演练关的分流")
-        self.assertIn("**先看这一关是不是「演练型」**", seg,
-                      "分流的触发句被改掉了，读的人不会知道要先分流")
-        self.assertLess(seg.index("下面第 2-6 步整套不适用"),
-                        seg.index("从热身问题开始"),
-                        "分流排在出题循环之后，那套还是会先跑")
-
-    def test_the_ai_plays_the_counterparty_not_the_interviewer(self):
-        t = self.PREP.read_text(encoding="utf-8")
-        i = t.index("模拟面 roleplay protocol")
-        self.assertIn("扮演的是对手方", t[i:i + 2400],
-                      "没说清演练关里 AI 该演谁")
+        section, = [s.replace("*", "") for s in re.split(r"(?m)^## ", t) if "热身" in s and "演练型" in s]
+        self.assertRegex(section, r"先[^\n]*演练型[^。]*。?\s*是的话\s*[^。]*不适用")
+        self.assertRegex(section, r"扮演[^。]*对手方[^。]*不是[^。]*面试官")
+        self.assertLess(section.index("不适用"), section.index("热身"))
+        self.assertRegex(section, r"演练型[^。]*interview-star\.md[^。]*用不上")
 
     def test_the_command_lists_it_as_a_choice(self):
         t = self.CMD.read_text(encoding="utf-8")
-        i = t.index("**问清楚这次面试是什么**")
-        self.assertIn("演练", t[i:i + 900], "问 stage 时没给演练关这个选项")
+        seg, = [s for s in re.split(r"(?m)^\d+\. ", t) if "在线测评" in s and "谁来面" in s]
+        self.assertIn("演练", seg)
 
 
 class PersonalRulingsStayInTheProfile(unittest.TestCase):
@@ -1079,18 +1023,10 @@ class PersonalRulingsStayInTheProfile(unittest.TestCase):
 
     #: 两份共享文件里谈「候选人裁定」的那一段
     def _ruling_segments(self):
-        segs = []
-        t04 = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        i = t04.find("#### 候选人裁定优先")
-        self.assertGreater(i, 0, "04 里「候选人裁定优先」一节没了")
-        j = t04.find("### ", i + 10)
-        segs.append(("04-job-evaluation.md", t04[i:j if j > 0 else i + 2500]))
-        tr = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        i = tr.find("先查候选人自己的裁定")
-        self.assertGreater(i, 0, "job-rank 里「先查候选人自己的裁定」那段没了")
-        segs.append(("job-rank.md", tr[i:i + 900]))
-        return segs
+        from tests._rule_sections import raw_section
+        for path in ("reference/04-job-evaluation.md", "job-rank.md"):
+            doc = (ROOT / "workflows" / path).read_text(encoding="utf-8")
+            yield path, raw_section(doc, "明确排除", "补充确认", "默认", "FLAG", "FAIL")
 
     def test_no_concrete_deduction_value_in_shared_files(self):
         """裁定段里不许出现具体的减分数值——那是某一位用户的取舍。"""
@@ -1106,5 +1042,6 @@ class PersonalRulingsStayInTheProfile(unittest.TestCase):
         """共享文件必须写明「数从活动用户的资料里读」，不能只删数不给出处。"""
         for name, seg in self._ruling_segments():
             with self.subTest(file=name):
-                self.assertIn("写明的数", seg,
-                              f"{name} 没说减分数值从用户资料里读——删了数就没了出处")
+                self.assertRegex(seg, r"明确排除[^\n]*FAIL")
+                self.assertRegex(seg, r"补充确认[^\n]*(?:资料|候选人|用户)[^\n]*(?:数|分值|幅度)[^\n]*减")
+                self.assertRegex(seg, r"补充确认[^\n]*FLAG\s*(?:保留|不变)|补充确认[^\n]*保留\s*FLAG")

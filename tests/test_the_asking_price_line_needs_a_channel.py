@@ -106,18 +106,13 @@ class DeliveryEvidence(unittest.TestCase):
 class TheTailoringDisciplineStillHolds(unittest.TestCase):
     """这一条只放开一行。别的定制纪律一个字不许松。"""
 
-    def test_it_still_forbids_touching_numbers(self):
-        # 原话在 `job-apply.md:1076`（`job-resume.md` 引的是个转述版，
-        # 少了「或日期」三个字 —— 钉原话，别钉转述）。
-        self.assertRegex(flat(APPLY),
-                         r"\*\*不得\*\*重排结构、增删经历、修改任何数字或日期")
-
-    def test_it_still_forbids_reordering_sections(self):
-        self.assertRegex(
-            flat(APPLY), r"任何情况下都不许为这一个岗重排章节")
-
-    def test_the_contact_check_still_follows(self):
-        self.assertIn("**联系方式缺失检测（绝不编造）**", APPLY)
+    def test_tailoring_preserves_structure_and_facts(self):
+        seg, = [flat(s.replace("*", "")) for s in re.split(r"(?m)^### ", APPLY) if salary_rows(s, 2)]
+        self.assertRegex(seg, r"(?:不得|禁止|不许)[^。]*重排结构[^。]*增删经历[^。]*修改[^。]*数字[^。]*日期")
+        self.assertRegex(seg, r"(?:不得|禁止|不许)[^。]*重排章节")
+        self.assertRegex(seg, r"联系方式[^。]*不编造[^。]*profile/candidate\.md[^。]*手机[^。]*邮箱")
+        self.assertRegex(seg, r"缺失[^。]*YOUR_PHONE[^。]*YOUR_EMAIL[^。]*停[^。]*问用户")
+        self.assertRegex(seg, r"PDF[^。]*文本层[^。]*提取")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

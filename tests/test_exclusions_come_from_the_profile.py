@@ -37,14 +37,14 @@ PROFILE = """### 明确排除
 
 
 class TheRuleIsWrittenDown(unittest.TestCase):
-    def test_a_gate_needs_a_clause_in_the_profile(self):
-        self.assertRegex(RANK, r"资料里没有的条款，不许拿来当门",
-                         "job-rank 里没写「资料里没有的条款不许当门」")
-
-    def test_the_alternative_is_a_deduction_not_a_gate(self):
-        """JD 有要求、资料里没有 → 扣分或问用户，不是杀掉。"""
-        self.assertRegex(RANK, r"不是硬门.*扣分|按业务域/技能维\*\*扣分\*\*",
-                         "没说清「不是硬门时该怎么办」")
+    def test_missing_profile_clause_is_not_a_gate(self):
+        from tests._rule_sections import exclusion_policy
+        self.assertTrue(exclusion_policy(RANK))
+        sample = ("profile/candidate.md 的明确排除和明确的能力边界按条目判断。"
+                  "资料未列的要求不算硬门，只扣分。")
+        self.assertTrue(exclusion_policy(sample))
+        self.assertFalse(exclusion_policy(sample.replace("不算", "视为")))
+        self.assertFalse(exclusion_policy(sample + "资料未列的直接淘汰。"))
 
 
 class TheAuditCatchesIt(unittest.TestCase):

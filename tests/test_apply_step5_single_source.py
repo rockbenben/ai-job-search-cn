@@ -242,16 +242,12 @@ class Step5bWritesWhatStep5cCompiles(unittest.TestCase):
 
     APPLY = REPO_ROOT / "workflows" / "job-apply.md"
 
-    def _step(self, name: str, nxt: str) -> str:
-        t = self.APPLY.read_text(encoding="utf-8")
-        i = t.index(name)
-        return t[i:t.index(nxt, i)]
-
     def test_the_stem_is_the_same_in_both_steps(self):
-        import re
-
-        write = self._step("### 5b.", "### 5c.")
-        build = self._step("### 5c.", "### 5d.")
+        sections = re.split(r"(?m)^#{2,3}\s", self.APPLY.read_text(encoding="utf-8"))
+        write, = [s for s in sections if re.search(r"applications/<公司>_<岗位>/[\w-]+\.<简历源扩展名>", s)]
+        build, = [s for s in sections if re.search(r"typst\s+compile\s+[^\n]*applications/<公司>_<岗位>/resume\.typ", s)]
+        self.assertLess(sections.index(write), sections.index(build))
+        self.assertIn("applications/<公司>_<岗位>/resume.pdf", build)
         stems_w = set(re.findall(r"applications/<公司>_<岗位>/([A-Za-z-]+)\.", write))
         stems_b = set(re.findall(r"applications/<公司>_<岗位>/([A-Za-z-]+)\.", build))
         self.assertTrue(stems_w, "5b 里找不到落盘文件名了")

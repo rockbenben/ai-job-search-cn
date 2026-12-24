@@ -14,6 +14,10 @@
 from __future__ import annotations
 
 import sys
+import json
+import re
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 
@@ -28,13 +32,8 @@ from jsx import DESKBAR  # noqa: E402
 class TheRuleIsWrittenDown(unittest.TestCase):
     def test_browser_channels_are_told_to_persist_in_the_same_round(self):
         doc = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        self.assertIn("同一次访问", doc, "没写「抓到 JD 就存，别拖到下一次访问」这条规则")
-        # **2026-08-27：这条路上的命令换成了 `--save`。**
-        # 浏览器渠道是一个一个读的，手上只有一段正文；要用 `--import-from`
-        # 得先把每段拼成 JSON 写到目录里 —— 那正是这条规则一直没人执行的原因
-        # （实测 191 个岗读了没存）。这里钉的是「说了用什么存」，不是钉某个开关。
-        self.assertRegex(doc, r"jd_store\.py --(save|import-from)",
-                         "只说要存、不说用什么存，等于没说")
+        self.assertRegex(doc, r"(?:同一次|当次|本次)访问[^。]*(?:保存|落库)")
+        self.assertRegex(doc, r"jd_store\.py --save [^。]*--apply")
 
     def test_listing_alone_never_counts_as_a_saved_body(self):
         import jd_store
@@ -256,17 +255,12 @@ class ReadJdAtTheRightMoment(unittest.TestCase):
 
     def test_prescreen_runs_before_reading_jd(self):
         d = self._doc()
-        self.assertIn("卡片 → 预筛 → 只给活下来的读", d, "没写清三拍的顺序")
-        self.assertIn("prescreen.py", d, "没说用什么筛")
-        # 锚点同上：那条命令 2026-08-27 换成了 `--save`。比的是先后，不是开关名。
-        i, j = d.index("prescreen.py"), d.index("jd_store.py --save")
-        self.assertLess(i, j, "预筛写在读 JD 后面了——顺序反了，规则就没用")
+        self.assertRegex(d, r"卡片[^。\n]*预筛[^。\n]*(?:活下来|通过|保留)[^。\n]*(?:读|取)")
+        commands = re.findall(r"(?m)^\s*python tools/([a-z_]+\.py)[^\n]*--apply", d)
+        self.assertLess(commands.index("prescreen.py"), commands.index("jd_store.py"))
 
-    def test_why_not_later_is_recorded(self):
-        """把「为什么不能回头补」的两个理由留下，否则下次又会被挪到 /job-rank。"""
-        d = self._doc()
-        self.assertIn("列表会变", d, "没记「回头时卡片可能已经不在页上」这条实测")
-        self.assertIn("风控暴露", d, "没记「回头要重开页面」的代价")
+    def test_return_visit_costs_are_not_hidden(self):
+        self.assertRegex(self._doc(), r"列表[^。]*(?:变|重排|刷新)[^。]*(?:风控|限流)")
 
 
 class PortalsRunInParallel(unittest.TestCase):
@@ -423,44 +417,28 @@ class TheBlockBannerLinksToTheFix(unittest.TestCase):
 
 
 class TheCliLaneIsPacedAndAccounted(unittest.TestCase):
-    """CLI 那条要**记账、按间隔发、撞到就停**。
-
-    2026-08-19 复盘：闸门第一版只数浏览器点击，而 `fetch_details.py` 的 CLI 调用
-    一次都没被计数——08-17 那天一口气发了 926 次详情请求 + 106 次搜索，共 1032 次。
-    当天没报错，**两天后以「您的 IP 被拦截」结账**。
-
-    **这个类 2026-08-26 改过名。** 原来叫 `ADailyCapExists`，钉的是
-    「每家每天的请求总数要有硬上限」。那个上限当天删了 —— 本人裁定：
-    「没有固定额度的，你应该等撞到才算到了额度，我们当前应该是控制单渠道
-    每次访问的间隙时间」。上面那段实测仍然成立，只是它证明的事情变了：
-    它证明的是「这家平台不快速失败」，不是「所以要拍一个日上限」。
-    上限改由平台判（`--block`），我们守的是间隔。
-    """
-
-    def test_the_cli_lane_is_accounted(self):
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        self.assertIn("pb.note", src, "CLI 发了请求不记账，间隔就无从算起")
-
-    def test_the_cli_interval_comes_from_the_gate(self):
-        """间隔是仅剩的那道闸门，**不许在两个地方各写一个数**。
-
-        实测 2026-08-26：`fetch_details` 写死 `INTERVAL_S = 2.0`，而
-        `portal_budget.GAP_S["fetch"]` 是 4 —— 唯一的控制有两个说法。
-        """
+    def test_requests_are_accounted_before_dispatch_even_when_failed(self):
         import fetch_details as fd
         import portal_budget as pb
-        self.assertEqual(fd.INTERVAL_S, pb.gap_for("fetch"),
-                         "CLI 那条的间隔和闸门对不上")
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        self.assertIn("pb.gap_for(", src, "间隔又被写死成一个字面量了")
 
-    def test_it_records_before_the_request_not_after(self):
-        """记在发之前。只记成功的等于把失败请求从账上抹掉，而平台按发出次数算。"""
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        body = src.split("for i, e in enumerate(entries):")[1]
-        note_at = body.index("pb.note")
-        fetch_at = body.index("d = fetch(")
-        self.assertLess(note_at, fetch_at, "记账写在发请求后面了")
+        self.assertEqual(fd.INTERVAL_S, pb.gap_for("fetch"))
+        rows = [{"url": f"https://example.org/{i}", "title": str(i)} for i in range(5)]
+        budget, calls, delays = {}, [], []
+
+        def fetch(runtime, url):
+            calls.append(url)
+            self.assertEqual(len(budget["猎聘"]["actions"]), len(calls))
+            self.assertEqual(budget["猎聘"]["last_kind"], "fetch")
+            return {"error": "模拟响应", "code": "RATE_LIMITED" if len(calls) == 3 else "UNKNOWN"}
+
+        with patch.object(fd, "find_runtime", return_value=[]):
+            result = fd.run("u", rows, True, fetch=fetch, sleep=delays.append, budget=budget)
+            self.assertEqual(result["stopped"], "RATE_LIMITED")
+            self.assertEqual(len(budget["猎聘"]["actions"]), 3)
+            self.assertEqual(delays, [pb.gap_for("fetch")] * 2)
+            retry = fd.run("u", rows, True, fetch=fetch, sleep=delays.append, budget=budget)
+            self.assertEqual(retry["stopped"], "BLOCKED")
+        self.assertEqual(calls, [r["url"] for r in rows[:3]])
 
     def test_a_blocked_lane_really_stops_that_lane(self):
         """**问的那条通道**封着就停 —— 批量调用方据此收手。
@@ -484,19 +462,6 @@ class TheCliLaneIsPacedAndAccounted(unittest.TestCase):
         # 两条都封了才是真的停。
         pb.block(data, "liepin-browser", "要短信验证", now)
         self.assertFalse(pb.check(data, "猎聘", now)[0])
-
-    def test_hitting_the_limit_is_what_stops_it(self):
-        """「撞到才算」要真的接上：收到 RATE_LIMITED 才 `pb.block`。"""
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        body = src.split("for i, e in enumerate(entries):")[1]
-        self.assertIn("STOP_CODES", body, "撞限流那一支没了")
-        self.assertIn("pb.block(", body, "撞了限流不封通道，下一条命令照样走进去")
-
-    def test_the_measured_history_is_recorded(self):
-        src = (ROOT / "tools" / "portal_budget.py").read_text(encoding="utf-8")
-        self.assertIn("1032", src, "08-17 那天的请求量没记——那是「平台不快速失败」的唯一物证")
-        self.assertIn("IP", src, "没记最终后果是 IP 被封")
-
 
 class UnblockingIsAlwaysManual(unittest.TestCase):
     def test_elapsed_time_does_not_clear_a_new_cli_block(self):
@@ -577,68 +542,30 @@ class TheTwoTimingsCrossReference(unittest.TestCase):
 
     def test_cdp_doc_explains_why_cli_differs(self):
         d = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        self.assertIn("和猎聘 CLI 那条路不一样，这不是矛盾", d)
-        self.assertIn("预筛在前", d, "没点出两边共用的那条原则")
+        self.assertRegex(d, r"浏览器[^。]*列表[^。]*。CLI[^。]*分批[^。]*。[^。]*预筛[^。]*前")
 
-    def test_rank_doc_points_back(self):
-        d = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("浏览器渠道的岗不走这一步的抓取部分", d)
-        self.assertIn("cdp-portals.md", d, "没指回浏览器那边的规则")
+    def test_rank_separates_browser_visits_and_preselects_before_cli_fetch(self):
+        d = (ROOT / "workflows/job-rank.md").read_text(encoding="utf-8")
+        seg, = [s for s in re.split(r"(?m)^## ", d)
+                if "cdp-portals.md" in s and "prescreen.py --annual-floor" in s]
+        self.assertRegex(seg, r"浏览器[^。]*不[^。]*抓取[^。]*/job-scrape[^。]*cdp-portals\.md")
+        self.assertRegex(seg, r"预筛[^。\n]*淘汰[^。\n]*排序[^。\n]*。[^。]*预筛后[^。]*fetch_details\.py")
+        self.assertLess(seg.index("预筛"), seg.index("fetch_details.py"))
 
-    def test_prescreen_really_comes_first_on_the_cli_path(self):
-        """`/job-rank` 的顺序必须是先预筛后抓，否则 CLI 也在给死岗花额度。"""
-        d = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        i = d.index("预筛：先淘汰，再排序")
-        j = d.index("fetch_details", i)  # 抓详情的第一次出现必须在预筛之后
-        self.assertLess(i, j, "job-rank 里抓详情排在预筛前面了")
+    def test_browser_policy_covers_liepin(self):
+        d = (ROOT / "workflows/reference/cdp-portals.md").read_text(encoding="utf-8")
+        self.assertIn("猎聘", d.splitlines()[0])
+        self.assertRegex(d, r"(?:真实性|入库)[^。]*猎聘[^。]*(?:适用|执行|遵守)")
 
-
-class LiepinBrowserIsInScope(unittest.TestCase):
-    """猎聘浏览器是浏览器渠道，浏览器那套规则对它一条不少地适用。
-
-    2026-08-19 用户指出：JD 取数时机的表里没有猎聘浏览器。查下来不只是漏说——
-    `cdp-portals.md` 的标题只列了 BOSS/智联/前程无忧，**猎聘字面上不在这份文档的
-    范围里**，而「同一次访问取 JD」「每轮 ≤10 次动作」都写在这份文档里。
-    于是 `liepin-browser` 这条真实存在的通道，规则上是悬空的。
-    """
-
-    def test_the_doc_scope_includes_liepin(self):
-        d = (ROOT / "workflows" / "reference" / "cdp-portals.md").read_text(encoding="utf-8")
-        head = d.split("\n", 1)[0]
-        self.assertIn("猎聘", head, "文档标题没把猎聘后备路径算进范围")
-        self.assertIn("一条不少地适用", d,
-                      "没写清「用的是浏览器，就按浏览器那套来」——"
-                      "否则会有人因为它是猎聘就去套 CLI 的分批逻辑")
-
-    def test_cli_is_preferred_but_the_browser_lane_still_runs(self):
-        """**CLI 优先 ≠ CLI 一停这家就整个没了。**
-
-        原来这条测的是反面：钉着「猎聘只走 CLI」「CLI 长期不可用」，
-        把浏览器那条锁死在「后备、不进常规轮次」。而同一个仓库里有三处说的是
-        相反的话 —— `cdp-portals.md` 的结论 1（「猎聘 CLI 限流 ≠ 这一轮没有猎聘」）、
-        `portal_budget` 的实现（CLI 冷却时浏览器放行、只降速）、
-        `job-scrape.md` Step 0.46（「跳的是通道，不是整家」）。
-
-        实测代价（2026-08-25 一次 `/job-auto`）：CLI 第一个请求就撞限流，
-        执行者照那一行把**整个猎聘**跳过，报告写「明天再说」。补跑浏览器：
-        一页搜索 40 张卡、新增 36 个 —— 而同一天另外三家合计 50 个。
-        猎聘占这个库语料的 84%。
-        """
-        s = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("闸门放行的通道都要抓", s,
-                      "Step 0.44 的标题不再说「按渠道枚举」了")
-        self.assertIn("CLI 被闸门挡住时，浏览器那条照常进这一轮", s,
-                      "CLI 冷却时改走浏览器这条规则丢了")
-        for dead in ("猎聘只走 CLI", "不进常规轮次，只在 CLI 长期不可用"):
-            self.assertNotIn(dead, s,
-                             f"「{dead}」写回来了 —— 它会把猎聘整家跳过，"
-                             "而那是这个库 84% 的语料")
-
-    def test_cli_still_goes_first(self):
-        """反向：也别滑到另一头去，变成「两条通道一起全速跑」。"""
-        s = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("同一家网站不要同时用两条通道抓", s, "同时双通道的禁令丢了")
-        self.assertIn("猎聘：CLI 优先", s, "CLI 优先的顺位丢了")
+    def test_cli_is_preferred_but_browser_is_an_exclusive_fallback(self):
+        s = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf-8")
+        seg, = [part for part in re.split(r"(?m)^#{2,3} ", s)
+                if "portal_budget.py --round" in part and "liepin-browser" in part and "--check" in part]
+        self.assertRegex(seg, r"(?:放行|可用)[^。]*(?:都要抓|均抓|都抓)")
+        self.assertRegex(seg, r"CLI[^。]*(?:挡住|限流|受阻)[^。]*浏览器[^。]*(?:照常|继续|不停)")
+        self.assertRegex(seg, r"同一[^。]*(?:不要|禁止|不可)[^。]*(?:同时|并发)[^。]*通道")
+        self.assertRegex(seg, r"猎聘[^。]*CLI[^。]*(?:优先|首选)")
+        self.assertNotRegex(s, r"猎聘只走\s*CLI|不进常规轮次，只在\s*CLI\s*长期不可用")
 
 
 class SnapshotsAreSelfContained(unittest.TestCase):
@@ -656,22 +583,24 @@ class SnapshotsAreSelfContained(unittest.TestCase):
 
     def test_the_rule_is_in_the_workflow(self):
         d = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-        self.assertIn("JD 正文必须", d, "没写死「快照要自带正文」")
-        self.assertIn("一份依赖缓存的归档不是归档", d, "没写下判据，下次又会改回指针")
-        self.assertIn("本轮没取到 JD 正文", d, "没给「取不到时怎么写」的出口")
+        self.assertRegex(d, r"JD\s*正文[^。]*(?:必须|务必)[^。]*posting\.md[^。]*(?:不许|禁止|不能)[^。]*只写")
+        self.assertRegex(d, r"(?:本轮没取到 JD|没取到 JD 正文)")
 
-    def test_the_audit_watches_it(self):
+    def test_snapshot_audit_distinguishes_dangling_and_missing(self):
         import audit_pipeline as audit
-        names = [n for n, _ in audit.CHECKS]
-        self.assertTrue(any("快照" in n for n in names), "审计里没有这一项检查")
 
-    def test_dangling_pointer_is_an_error_not_a_warning(self):
-        """悬空指针必须是 error：它看起来像存过，比明说没有更容易误事。"""
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        seg = src.split("def check_posting_snapshots_are_self_contained")[1]
-        seg = seg.split("\ndef ")[0]
-        self.assertIn('"error", "JD 快照的指针悬空"', seg)
-        self.assertIn('"warn", "JD 快照里没有正文"', seg)
+        check = audit.check_posting_snapshots_are_self_contained
+        self.assertIn(check, dict(audit.CHECKS).values())
+        with TemporaryDirectory() as tmp, patch.object(audit, "ROOT", Path(tmp)), \
+                patch.object(audit._cli, "pick_user", return_value="u"):
+            app = Path(tmp) / "users/u/documents/applications/job"
+            app.mkdir(parents=True)
+            for body, expected in (("JD 正文见 details/", ["error"]), ("", ["warn"]),
+                                   ("本轮没取到 JD 正文", []), ("岗位职责" * 50, [])):
+                with self.subTest(body=body[:10]):
+                    (app / "posting.md").write_text("- 链接：https://example.org/job\n## JD 原文\n" + body,
+                                                    encoding="utf8")
+                    self.assertEqual([r[0] for r in check({}, {})], expected)
 
 
 class TheJdLifecycleIsFullyCovered(unittest.TestCase):
@@ -696,30 +625,36 @@ class TheJdLifecycleIsFullyCovered(unittest.TestCase):
         # 第二个谓词按「库里有没有」判——没有活动用户时用假用户，必然查不到
         self.assertTrue(fd.judged_without_stored_body("__不存在的用户__", e))
 
-    def test_recheck_queue_covers_both_predicates(self):
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        seg = src.split("def missing_urls")[1].split("\ndef ")[0]
-        self.assertIn("needs_recheck(e)", seg)
-        self.assertIn("judged_without_stored_body(user, e)", seg,
-                      "复核队列没收「自称读过却没存」那一类——283 个岗没人管")
-
-    def test_out_of_reach_backlog_is_reported(self):
-        """够不着的那批必须说出来，否则「待抓 N 个」读起来像全覆盖。"""
+    def test_recheck_and_cli_report_separate_browser_work(self):
+        import contextlib
+        import io
         import fetch_details as fd
-        self.assertTrue(hasattr(fd, "missing_by_portal"))
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        self.assertIn("这个工具够不着", src, "报告没提够不着的那批")
-        self.assertIn("下次 /job-scrape 时顺手落库", src, "没给出它们该怎么补")
+
+        with TemporaryDirectory() as tmp, patch.object(fd, "ROOT", Path(tmp)), \
+                patch.object(fd.st, "ROOT", Path(tmp)), patch.object(fd._cli, "pick_user", return_value="u"):
+            data = {
+                "card": {"证据": "⚠ 依据来自列表页字段，未经 JD 正文复核"},
+                "claim": {"来源": "粗筛（读过 JD 正文）"},
+                "other": {},
+            }
+            seen = {k: {"url": "https://example.org/" + k, "title": k, "status": "ranked",
+                        "portal": "liepin-search", "rank_breakdown": v} for k, v in data.items()}
+            seen["browser"] = {"url": "https://www.zhipin.com/job_detail/1.html", "title": "浏览器岗",
+                               "status": "new", "portal": "boss-browser"}
+            folder = Path(tmp) / "users/u/job_scraper"
+            folder.mkdir(parents=True)
+            (folder / "seen_jobs.json").write_text(json.dumps({"seen": seen}), encoding="utf8")
+            self.assertEqual(fd.missing_urls("u"), [])
+            self.assertCountEqual([r["title"] for r in fd.missing_urls("u", recheck=True)], ["card", "claim"])
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(fd.main(["--recheck"]), 0)
+            self.assertRegex(output.getvalue(), r"boss-browser\s+1")
+            self.assertRegex(output.getvalue(), r"列表[^。]*(?:变|重排)[^。]*/job-scrape")
+            self.assertIn("--browser-list", output.getvalue())
 
     def test_the_audit_watches_the_evidence_gap(self):
         import audit_pipeline as audit
         names = [n for n, _ in audit.CHECKS]
         self.assertTrue(any("自称读过" in n for n in names),
                         "审计里没有「判词自称读过就必须存下」这一项")
-
-    def test_liepin_only_scope_is_deliberate_and_stated(self):
-        """只收猎聘不是漏，是设计——但必须写明理由，否则下次有人「补全」它。"""
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        seg = src.split("def missing_urls")[1].split("\ndef ")[0]
-        self.assertIn("只收猎聘", seg)
-        self.assertIn("列表会重排", seg, "没写清为什么其余渠道不能回头补")

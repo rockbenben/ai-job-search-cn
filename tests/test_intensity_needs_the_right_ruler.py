@@ -67,116 +67,49 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = RANK.index("他属于哪种强度形态")
-    return flat(RANK[max(0, i - 200):i + 900])
+from tests._rule_sections import batch_prompt, section
 
 
-class TheEnumerationCarriesTheShape(unittest.TestCase):
-    def test_it_is_in_the_enumeration(self):
-        """枚举是代理唯一能拿到的东西 —— 不在这儿等于不存在。"""
-        i = RANK.index("**不要**让代理再去读一遍资料文件。")
-        j = RANK.index("他属于哪种强度形态")
-        self.assertLess(j, i, "写在枚举之外了，代理拿不到")
+def signals(text):
+    return all(re.search(f"(?:{shape})" + r"[^。，；]{0,24}" + signal, text)
+               for shape, signal in (("项目|版本", "加班"), ("班次", "夜班"), ("周期", "淡旺季")))
 
-    def test_it_distinguishes_shape_from_preference(self):
-        """**这是整条的支点。** 枚举里本来就有「偏好」，混起来就等于没加。"""
-        s = seg()
-        self.assertRegex(s, r"这是\*\*两件事\*\*")
-        self.assertRegex(s, r"偏好是「他能接受多大强度」")
-        self.assertRegex(s, r"形态是「他这一行的强度用什么词说」")
 
-    def test_it_names_all_three_shapes(self):
-        s = seg()
-        for k in ("按项目/版本推进", "按班次运转", "按周期考核"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-    def test_each_shape_comes_with_what_to_look_for(self):
-        """只给形态名，代理还是不知道该找什么词。"""
-        s = seg()
-        for k in ("加班节奏", "排班", "夜班频次", "考核口径", "淡旺季"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-    def test_it_says_why_the_agent_cannot_derive_it(self):
-        """钉完整那句，不是「代理手上没有资料文件」这半句 ——
-        同一段里「明确排除」那一条也写着同样六个字，窗口正好盖到它，
-        于是把这半句整个删掉照样绿（变异实测）。"""
-        s = seg()
-        self.assertRegex(
-            s, r"代理手上没有资料文件\*\*，\s*只给它偏好、不给形态，它只能套一份通用词表")
-
-    def test_it_demands_the_signal_be_written_down(self):
-        """04 要的那句话得有人转达 —— 那是用户唯一能纠正它的地方。"""
-        s = seg()
-        self.assertRegex(s, r"在 `依据` 里写一句本次按什么信号判的")
-
-    def test_the_field_it_writes_into_exists(self):
-        """指一个输出里没有的字段，等于又一个悬空指针。"""
+class IntensityInputs(unittest.TestCase):
+    def test_shape_and_preference_have_different_sources(self):
+        prompt = batch_prompt(RANK)
+        guide = section(EVAL, "compScale", "compStage", "工作强度", "夜班")
+        self.assertRegex(prompt, r"强度.{0,10}偏好")
+        self.assertRegex(prompt, r"偏好.{0,12}接受")
+        self.assertRegex(prompt, r"形态.{0,30}(?:词|信号)")
+        self.assertRegex(prompt, r"(?:资料|candidate\.md).{0,20}(?:判断|推断).{0,20}形态")
+        self.assertRegex(prompt, r"(?:不要|不得|禁止|不让).{0,12}代理.{0,12}读.{0,8}资料")
+        for key in ("排班", "频次", "考核", "发展", "风险", "地点", "薪资", "底线", "强/中/弱"):
+            self.assertIn(key, prompt)
+        self.assertRegex(guide, r"candidate\.md.{0,20}形态")
+        self.assertRegex(guide, r"(?:不要|禁止|不得|不).{0,6}(?:照搬|套用|照抄)")
+        self.assertRegex(guide, r"(?:不提|缺少|未提).{0,12}未知")
+        self.assertRegex(guide, r"(?:不要|不得|不能|不).{0,18}轻松")
+        for text in (guide, prompt):
+            self.assertTrue(signals(text))
+            self.assertRegex(text, r"依据.{0,20}信号")
+        template = (ROOT / "profile.example/candidate.md").read_text(encoding="utf8")
+        self.assertNotIn("强度形态", template)
         self.assertIn("rank_breakdown", RANK)
-        self.assertRegex(flat(RANK), r"「依据」|`依据`")
 
-    def test_the_measurement_is_recorded(self):
-        s = seg()
-        self.assertRegex(s, r"在 `依据` 里写一句本次按什么信号判的|强度形态")
+    def test_crossed_signal_mapping_is_rejected(self):
+        self.assertFalse(signals("按版本看夜班，按班次看加班，按周期看淡旺季"))
 
-    def test_the_neighbours_survive(self):
-        """这一条是插进一长串枚举中间的 —— 前后各项一个都不许挤掉。"""
-        s = flat(RANK)
-        for k in ("技能匹配的强/中/弱三类领域", "期望薪资区间与底线",
-                  "发展与风险那几项", "地点限制", "硬门判据"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-
-class TheRuleItServesIsStillWritten(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("### 3. 工作强度与公司性质")
-        return flat(EVAL[i:EVAL.index("**公司性质**", i)])
-
-    def test_it_still_forbids_a_fixed_wordlist(self):
-        self.assertRegex(self._seg(), r"按候选人所在行业现推，不要照搬下面的例子")
-
-    def test_it_still_has_the_three_shapes(self):
-        s = self._seg()
-        for k in ("按项目/版本推进的", "按班次运转的", "按周期考核的"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-    def test_it_still_says_where_the_shape_comes_from(self):
-        self.assertRegex(
-            self._seg(), r"先从 `profile/candidate\.md` 判断候选人在哪种形态里")
-
-    def test_it_still_demands_the_signal_be_stated(self):
-        self.assertRegex(self._seg(), r"判完在依据里写清「本次按什么信号判的」")
-
-    def test_it_still_records_what_a_fixed_wordlist_costs(self):
-        """这一整条建立在那段代价上 —— 它没了，加进枚举就成了无端加负担。"""
-        self.assertRegex(self._seg(), r"静默地全部标成未知")
-        self.assertRegex(self._seg(), r"不是没信息，是拿错了尺子")
-
-    def test_unknown_is_still_not_optimistic(self):
-        self.assertRegex(self._seg(), r"JD 不提就标记未知")
-        self.assertRegex(self._seg(), r"不要因为没提就假设是轻松的")
-
-
-class TheShapeIsDerivedNotStored(unittest.TestCase):
-    """不改资料模板 —— 「三类领域」也不是字段，是 Step 1 提炼出来的。"""
-
-    def test_the_template_has_no_such_field(self):
-        tpl = (ROOT / "profile.example" / "candidate.md").read_text(encoding="utf-8")
-        self.assertNotIn("强度形态", tpl,
-                         "改成存字段了 —— 那就得让 /job-setup 问一遍，"
-                         "这一条的前提（不加问答）要重看")
-
-    def test_the_sibling_item_is_also_derived(self):
-        """「三类领域」是同一条路上的先例 —— 它没了，这个类比就断了。"""
-        self.assertIn("技能匹配的强/中/弱三类领域", RANK)
-
-    def test_step_one_really_reads_the_profile(self):
-        """提炼的前提是 Step 1 手上有资料。"""
-        self.assertRegex(flat(RANK), r"从 Step 1 读过的那几份文件里提炼出来")
+    def test_coarse_and_deep_scores_require_an_explanation(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import audit_pipeline as audit
+        for evaluated in (True, False):
+            for score, basis, missing in ((65, "专业能力匹配", True), (65, "工作强度未知", False),
+                                          (65, "工作强度按夜班频次判断", False), (None, "", False)):
+                with self.subTest(evaluated=evaluated, score=score, basis=basis):
+                    row = {"evaluated": evaluated, "rank_breakdown": {"工作强度": score, "依据": basis}}
+                    self.assertEqual(bool(audit.check_intensity_score_has_a_basis({"u": row}, {})), missing)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

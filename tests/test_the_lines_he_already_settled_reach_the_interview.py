@@ -47,158 +47,67 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = IV.index("### 3.3 口径对照单")
-    return flat(IV[i:IV.index("### 3.4 难题，按这一家定制", i)])
+def seg():
+    block, = [s for s in re.split(r"(?m)^### ", IV)
+              if "profile/hr-answers.md" in s and "交叉验证" in s and "/job-offer" in s]
+    return flat(block.replace("*", ""))
 
 
-class TheCommandReadsIt(unittest.TestCase):
-    def test_it_is_in_the_read_list(self):
-        i = IV.index("**框架只读一次**")
-        self.assertIn("`profile/hr-answers.md`",
-                      IV[i:IV.index("这三份可选输入", i)])
+class InterviewInputs(unittest.TestCase):
+    def test_optional_sources_are_read_and_never_invented(self):
+        block, = [s.replace("*", "") for s in re.split(r"(?m)^## ", IV)
+                  if "profile/hr-answers.md" in s and "/job-dashboard" in s]
+        self.assertRegex(block, r"可选[^。]*不(?:要|得)?中止")
+        items = [flat(s) for s in re.split(r"(?m)^\s*- ", block)]
+        fallback, = [s for s in items if s.startswith("`profile/hr-answers.md`") and "占位符" in s]
+        source, = [s for s in items if s.startswith("`profile/hr-answers.md`") and s != fallback]
+        self.assertRegex(source, r"聊天框[^。]*定稿|聊天框[^。]*定过稿")
+        self.assertRegex(source, r"总览页[^。]*HR")
+        self.assertRegex(fallback, r"只出纸面[^。]*背调")
+        self.assertRegex(fallback, r"/job-dashboard[^。]*总览页")
+        self.assertNotIn("python tools/serve.py", fallback)
+        self.assertRegex(fallback, r"(?:绝不|禁止|不得)[^。]*占位符[^。]*YOUR_WHY_LOOKING")
+        self.assertRegex(fallback, r"不[^。]*编[^。]*定稿")
+        self.assertRegex(flat(block), r"behavioral\.md[^。]*(?:不做|跳过)[^。]*语域校准")
+        self.assertRegex(flat(block), r"题目与考点[^。]*不编造案例")
 
-    def test_the_read_list_says_what_it_is(self):
-        """只给个路径，执行者不知道那里面装的是什么、能拿它干什么。"""
-        i = IV.index("- `profile/hr-answers.md`（")   # 读取清单那一条带括注
-        s = flat(IV[i:i + 400])
-        self.assertRegex(s, r"他在聊天框里已经定过稿的那几句")
-        self.assertRegex(s, r"总览页上「HR 常问的」那一块就是它")
-
-    def test_the_optional_count_was_updated(self):
-        """原来写「这**两份**可选输入」—— 加了一份不改数，下一个人就少读一份。"""
-        self.assertIn("**这三份可选输入常常没填", IV)
-        self.assertNotIn("**这两份可选输入常常没填", IV)
-
-    def test_it_has_a_fallback_branch(self):
-        i = IV.index("- `profile/hr-answers.md` **不存在 / 仍是占位符**")
-        s = flat(IV[i:i + 700])
-        self.assertRegex(s, r"「口径对照单」只出纸面那半")
-        self.assertRegex(s, r"面试里现编，和背调对不上的风险自己知道")
-
-    def test_the_fallback_says_where_to_write_it(self):
-        """空态也要给出口 —— AGENTS「每一处引导都要写出该敲的命令」。"""
-        i = IV.index("- `profile/hr-answers.md` **不存在 / 仍是占位符**")
-        s = IV[i:i + 700]
-        self.assertIn("总览页", s)
-        # 给斜杠命令，不给裸 `python tools/serve.py`：那既不是用户学过的敲法，
-        # 也会让「用 Python 的命令」那份清单凭空多出一条（实测当场被守卫拦下）。
-        self.assertIn("/job-dashboard", s)
-        self.assertNotIn("python tools/serve.py", s)
-
-    def test_the_fallback_refuses_to_invent(self):
-        """占位符推说法、或替他现编一版冒充定稿 —— 两条都要拦。"""
-        i = IV.index("- `profile/hr-answers.md` **不存在 / 仍是占位符**")
-        s = flat(IV[i:i + 700])
-        self.assertRegex(s, r"绝不拿占位符 `\[YOUR_WHY_LOOKING\]` 之类去推")
-        self.assertRegex(s, r"不要替他现编一版塞进准备包冒充「已定稿」")
-
-    def test_the_sibling_fallbacks_survive(self):
-        """这一条是照着那两条的形状加的，它们一个字不许动。"""
-        s = flat(IV)
-        self.assertRegex(s, r"`behavioral\.md` 未填，本轮不做语域校准")
-        self.assertRegex(s, r"准备包只出题目与考点、\*\*不编造案例\*\*")
-
-
-class TheCheckListCoversBothHalves(unittest.TestCase):
-    def test_it_says_there_are_two_halves(self):
-        self.assertRegex(seg(), r"\*\*两半，缺一半就漏掉被查得最凶的那几条。\*\*")
-
-    def test_the_paper_half_is_unchanged(self):
-        """原来那一句是对的，加的是另一半 —— 别把它改掉。"""
+    def test_written_and_spoken_claims_are_checked_together(self):
         s = seg()
-        self.assertRegex(s, r"\*\*纸上没有的，当场别说；纸上有的，每一条都要经得起深挖。\*\*")
-        self.assertRegex(s, r"简历和求职信里\*\*最可能被追问\*\*")
+        self.assertRegex(s, r"简历[^。]*求职信[^。]*追问")
+        self.assertRegex(s, r"纸上没有[^。]*别说[^。]*深挖")
+        for doc in (s, flat(PREP)):
+            self.assertRegex(doc, r"离职原因[^。]*交叉验证[^。]*一致")
+        for field in ("离职原因", "期望薪资", "当前薪资"):
+            self.assertIn(field, s)
+        self.assertRegex(s, r"不写在简历[^。]*HR 初面")
+        self.assertRegex(s, r"稳定性[^。]*离职原因[^。]*薪资[^。]*背调[^。]*红线")
+        row, = [l for l in PREP.splitlines() if l.replace("*", "").startswith("| HR 初面")]
+        for key in ("稳定性", "离职原因"):
+            self.assertIn(key, row)
 
-    def test_the_chat_half_names_the_file(self):
-        self.assertIn("`profile/hr-answers.md`", seg())
-
-    def test_it_says_why_paper_alone_misses_them(self):
-        """离职原因、薪资不写在简历上 —— 这就是为什么只查纸面漏得掉。"""
+    def test_expansion_preserves_the_approved_answer(self):
         s = seg()
-        self.assertRegex(s, r"离职原因、期望薪资、当前薪资\*\*不写在简历上\*\*")
-        self.assertRegex(s, r"是在打招呼和 HR 初面的对话里说的")
+        self.assertRegex(s, r"照抄[^。]*不重新起草")
+        self.assertRegex(s, r"STAR[^。]*hr-answers\.md[^。]*不再新起")
+        self.assertRegex(IV, r"(?m)^### .*STAR.*案例")
+        self.assertRegex(s, r"展开[^。]*不[^。]*改写[^。]*骨架[^。]*profile/candidate\.md")
+        self.assertRegex(s, r"展开[^。]*准备包[^。]*说")
+        for doc in (s, flat(TPL)):
+            self.assertRegex(doc, r"聊天框[^。]*短.*candidate\.md.*渠道[^。]*长度")
+        self.assertRegex(flat(TPL), r"(?:别|不要|禁止)[^。]*合并")
 
-    def test_it_quotes_the_cross_check_rule(self):
-        self.assertRegex(seg(), r"面试官对同一个问题（比如离职原因）\s*反复问，是在交叉验证一致性")
+    def test_salary_defers_to_the_offer_workflow(self):
+        for doc in (seg(), flat(TPL.replace("*", ""))):
+            self.assertRegex(doc, r"不该是一个\s*数字")
+        self.assertRegex(seg(), r"薪资[^。]*接回去")
+        self.assertRegex(seg(), r"/job-offer[^。]*解耦话术[^。]*不[^。]*数")
+        offer = (ROOT / "workflows/job-offer.md").read_text(encoding="utf-8")
+        self.assertIn("target_range", offer)
+        self.assertIn("解耦话术", offer)
 
-    def test_that_rule_really_exists(self):
-        self.assertRegex(flat(PREP), r"面试官对同一个问题（比如离职原因）反复问，是在交叉验证一致性")
-
-    def test_it_cites_the_stage_map_row(self):
-        s = seg()
-        self.assertRegex(s, r"HR 初面考的就是「稳定性、离职原因、薪资摸底」")
-        self.assertRegex(s, r"背调那一行更是整张表里唯一一条红线")
-
-    def test_the_stage_map_really_says_that(self):
-        row = next(l for l in PREP.splitlines() if l.startswith("| **HR 初面**"))
-        for w in ("稳定性", "离职原因"):
-            with self.subTest(w=w):
-                self.assertIn(w, row)
-
-
-class ItReusesInsteadOfRewriting(unittest.TestCase):
-    """**这是整条的要害。** 另写一版就是亲手制造那种不一致。"""
-
-    def test_it_says_do_not_redraft(self):
-        s = seg()
-        self.assertRegex(s, r"照抄进对照单，不重新起草")
-        self.assertRegex(s, r"备面时另写一版，就是亲手制造 07 说的那种不一致")
-
-    def test_it_stops_star_from_redrafting_them_either(self):
-        """Step 3.2 起草 STAR 那一步同样会撞上这几题。"""
-        self.assertRegex(seg(), r"`hr-answers\.md` 已经答过的题不再新起一版")
-
-    def test_the_star_step_still_exists(self):
-        self.assertIn("### 3.2 STAR 案例怎么对上题", IV)
-
-    def test_expanding_is_not_rewriting(self):
-        s = seg()
-        self.assertRegex(s, r"是「展开」不是「改写」")
-        self.assertRegex(s, r"骨架用他那一版，细节从")
-
-    def test_it_quotes_the_files_own_statement_of_that_relation(self):
-        """两者的关系是那份文件自己定的，别在这儿另立一套。"""
-        self.assertRegex(seg(), r"两者不是重复，是两个渠道两种长度")
-
-    def test_the_template_really_says_that(self):
-        self.assertRegex(flat(TPL), r"两者不是重复，是两个渠道两种长度 —— 别把它们合并")
-
-    def test_it_says_to_declare_what_was_expanded(self):
-        self.assertRegex(seg(), r"展开了哪几条，在准备包里说一句")
-
-
-class TheSalaryLinesKeepTheirOwnRule(unittest.TestCase):
-    """薪资那两条的答案「不该是一个数字」—— 在这儿另立规矩最贵。"""
-
-    def test_it_defers_to_the_file(self):
-        s = seg()
-        self.assertRegex(s, r"按它写的办，别在这里另立规矩")
-        self.assertRegex(s, r"「不该是一个数字」，是「怎么把话接回去」")
-
-    def test_the_template_really_says_that(self):
-        self.assertRegex(flat(TPL), r"这一条的答案\*\*不该是一个数字\*\*")
-
-    def test_it_routes_a_forced_number_to_the_right_command(self):
-        s = seg()
-        self.assertIn("/job-offer", s)
-        self.assertRegex(s, r"不在这里现想一个数")
-
-    def test_that_command_really_does_it(self):
-        offer = (ROOT / "workflows" / "job-offer.md").read_text(encoding="utf-8")
-        self.assertIn("## Step 1: 算可守区间（单个 offer）", offer)
-        self.assertRegex(flat(offer), r"解耦话术")
-
-
-class AConflictIsSurfacedNotResolved(unittest.TestCase):
-    """两处都是他写的，工具没有资格裁定哪个是真的。"""
-
-    def test_it_says_to_ask(self):
-        s = seg()
-        self.assertRegex(s, r"摆出来问他以哪个为准，\*\*别自己挑一个\*\*")
-
-    def test_it_says_why(self):
-        self.assertRegex(seg(), r"工具没有资格裁定哪个是真的")
+    def test_user_resolves_conflicts(self):
+        self.assertRegex(seg(), r"candidate\.md[^。]*对不上[^。]*问[^。]*别自己挑")
+        self.assertRegex(seg(), r"工具[^。]*没有资格裁定")
 
 
 class TheFileIsOnTheRegister(unittest.TestCase):
@@ -250,8 +159,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
             text = f.read_text(encoding="utf-8")
             if f.name == "job-reset.md":
                 # Disclosing an untouched file does not consume its contents.
-                before, rest = text.split("不在本次重置范围内", 1)
-                text = before + rest.split("### 范围里含 `documents`", 1)[1]
+                text = "\n".join(line for line in text.splitlines()
+                                 if not ("`keep`" in line and "不在" in line and "重置" in line))
             if "hr-answers" in text:
                 hits.append(f.name)
         self.assertEqual(hits, ["job-interview.md"])

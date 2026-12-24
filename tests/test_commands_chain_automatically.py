@@ -93,14 +93,14 @@ class ResumeTailoringIsItsOwnCommand(unittest.TestCase):
         （两份文档都要能正常介绍 `/job-cv`）。
         """
         setup = (ROOT / "SETUP.md").read_text(encoding="utf-8")
-        i = setup.index("## 5. 跑一遍完整流程")
-        seg = setup[i:setup.index("## 6.", i)]
+        from tests._rule_sections import section
+        seg = section(setup, "/job-apply", "主简历", "/job-cv", "网申自评", "公共邮箱", depth=2)
         self.assertNotIn(
             "与定制中文简历", seg,
             "SETUP 的 /job-apply 流程里还说它出定制简历 —— "
             "2026-08-12 已裁定：apply 发主简历，定制归 /job-cv")
-        self.assertIn(
-            "本命令不做定制", seg,
+        self.assertRegex(
+            seg, r"主简历.{0,12}不.{0,4}定制.{0,22}/job-cv",
             "SETUP 的 /job-apply 流程没说清简历不定制")
 
     def test_auto_does_not_promise_resumes(self):
@@ -195,8 +195,9 @@ class SetupDoesNotTeachTheRedundantStep(unittest.TestCase):
 
     def test_the_closing_summary_does_not_chain_rank_after_scrape(self):
         t = wf("job-setup")
-        i = t.index("## Step 4：确认，并给出下一步")
-        seg = t[i:]
+        from tests._rule_sections import setup_handoff
+        seg = t[t.index(setup_handoff(t)):]
+        self.assertNotRegex(seg, r"/job-rank\b")
         for bad in ("搜完跑 `/job-rank`", "搜完再跑 `/job-rank`",
                     "然后跑 `/job-rank`", "接着跑 `/job-rank`"):
             self.assertNotIn(
@@ -256,59 +257,34 @@ class BatchDoesNotSpendOnDeadPostings(unittest.TestCase):
 
 
 class GmailSyncAppliesCertainEvidenceAndStagesTheRest(unittest.TestCase):
-    """与 prescreen 同一条纪律：客观证据结案，推断只降权（这里是只列出）。
+    def test_direct_requires_a_unique_certain_match_and_never_accepts_offers(self):
+        import itertools
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import gmail_sync
+        for signal, unique, certain, ambiguous in itertools.product(
+                ("interview", "reject", "offer"), (False, True), (False, True), (False, True)):
+            with self.subTest(signal=signal, unique=unique, certain=certain, ambiguous=ambiguous):
+                msg = dict(id="abc123", signal=signal, index=1, version="v1",
+                           unique=unique, certain=certain)
+                record = dict(index=1, version="v1", status="applied", ambiguous=ambiguous)
+                row, = gmail_sync.review([msg], [record], [])
+                direct = signal != "offer" and unique and certain and not ambiguous
+                self.assertEqual(row["action"], "direct" if direct else "confirm")
+                self.assertEqual(gmail_sync.review([msg], [record], [msg["id"]]), [])
+                stale, = gmail_sync.review([dict(msg, version="old")], [record], [])
+                self.assertEqual((stale["action"], stale["target"]), ("conflict", None))
 
-    ## 铁律要跟得上正文
-
-    Step 6 把处理改成了**两档**（「直接写回」/「等你确认」），并明写
-    「不再把所有改动攒着等确认」。而文末铁律 2 一直停在改版之前：
-    「**用户批准 Step 6 那一批之前，什么都不许写。**」
-
-    **同一份文件，一处说「确凿的直接写」，一处说「一个字都不许写」。**
-    而这条命令会自动改 `job_search_tracker.csv` —— 矛盾落在最要紧的地方
-    （2026-08-21 通读时发现）。
-
-    `AGENTS.md` 的索引是权威：「证据确凿的直接回写（可撤销），
-    含糊的列出来等你确认」—— 两档是现行设计，铁律 2 是旧的。
-    """
-
-    def test_the_iron_rule_does_not_forbid_the_auto_tier(self):
-        """铁律不许说「什么都不许写」—— 那会把 Step 6 的「直接写回」档否掉。"""
-        t = wf("job-gmail-sync")
-        i = t.index("## 铁律")
-        rules = t[i:]
-        self.assertIn("直接写回", t, "Step 6 的两档没了？那这条判据该重看")
-        self.assertNotIn(
-            "用户批准 Step 6 那一批之前，什么都不许写", rules,
-            "铁律还在说「什么都不许写」，而 Step 6 有「直接写回」那一档 —— "
-            "同一份文件两个规矩，执行者按哪条做都能自圆其说")
-        self.assertIn(
-            "「等你确认」那一档", rules,
-            "铁律没把「不许写」限定到「等你确认」那一档")
-
-    def test_offers_never_auto_write(self):
-        """再确凿的 offer 也只进「等你确认」—— 它触发谈薪，写错的代价不同量级。"""
-        t = wf("job-gmail-sync")
-        self.assertRegex(
-            t, r"offer[^。]{0,30}(永远|一律)[^。]{0,20}等你确认",
-            "没写清 offer 类永远不自动写回")
-
-    def test_two_tiers_exist(self):
-        t = wf("job-gmail-sync")
-        self.assertIn("直接写回", t)
-        self.assertIn("等你确认", t)
-
-    def test_the_certain_tier_requires_both_conditions(self):
-        """匹配唯一 + 信号确凿，缺一进「等确认」。只钉一条就会漏另一半。"""
-        t = wf("job-gmail-sync")
-        self.assertIn("匹配唯一", t)
-        self.assertIn("信号确凿", t)
-
-    def test_offers_always_wait_for_the_user(self):
-        """offer 触发谈薪流程，写错的代价与拒信不同量级——再确凿也不自动写。"""
-        t = wf("job-gmail-sync")
-        self.assertIn("offer 类永远进「等你确认」档", t.replace("**", ""),
-                      "offer 被划进了自动写回档")
+    def test_approval_rule_is_scoped_to_uncertain_changes(self):
+        from tests._rule_sections import section
+        text = wf("job-gmail-sync")
+        tiers = section(text, "direct", "confirm", "conflict", "offer", "匹配")
+        self.assertRegex(tiers, r"直接写回[^。]*匹配.{0,5}唯一[^。]*信号.{0,5}(?:确凿|明确)")
+        self.assertRegex(tiers, r"offer.{0,10}(?:永远|一律|必须|只).{0,12}确认")
+        self.assertRegex(tiers, r"confirm.{0,12}(?:批准|确认)")
+        rules = section(text, "hired", "offer declined", "邮件 ID", "获批|批准")
+        self.assertRegex(rules, r"确认.{0,12}(?:获批|批准)前.{0,8}不.{0,4}写")
+        self.assertNotRegex(rules, r"(?:批准|确认)[^。]{0,16}前[^。]{0,12}(?:什么都|所有|一律|全部).{0,5}不.{0,4}写")
 
     def test_it_refreshes_the_panel_after_writing(self):
         t = wf("job-gmail-sync")
@@ -635,44 +611,23 @@ class EveryJdReaderRestatesTheTrustBoundary(unittest.TestCase):
         self.assertGreater(n, 5, f"只认出 {n} 条会取外部内容的工作流，判据八成失效了")
 
     def test_the_boundary_reaches_the_sub_agents_prompt(self):
-        """**立了「东西全部写进提示里」这个契约的，边界也要在提示里。**
-
-        `/job-rank` 派并行子代理批量打分，Step 2 明写「每个代理要用的东西
-        **全部写进提示里**」，并且就在那儿记着竞业限制那次教训：写成
-        「见 `04-job-evaluation.md` 那一节」在这条路上**执行不了** ——
-        「指针悬空了两层，于是这条规则在批量评分里从来没生效过」。
-
-        2026-09-02 实测：**同一个坑往下一格。** 提示的内容清单里有职位清单、
-        资料摘要、竞业范围，**没有信任边界** —— 它只写在本文件的「铁律」里，
-        而铁律第 2 条自己就写着「把这条规则连同职位正文一起写进每一个打分
-        代理的提示里」。也就是说：真正读那上百份不可信 JD 的子代理，
-        从来没收到过这条规则。
-
-        而 `/job-rank` 恰恰是「一轮读上百份 JD、批量跑、人不在场看」的那条
-        （它自己铁律开头的原话）。子代理拿到的是**别人写的正文**加**你给的
-        指令**，两者在它眼里都是字；不把边界一起给它，它没有依据把两者分开。
-
-        判据按**契约**走，不点名某条命令：谁说了「全部写进提示里」，
-        谁那一节里就要有边界。
-        """
-        import re as _re
-        checked = 0
+        """接收职位清单的代理必须在同一份提示中收到三项限制。"""
+        import re
+        checked = set()
         for f in sorted((ROOT / "workflows").glob("job-*.md")):
-            t = f.read_text(encoding="utf-8")
-            m = _re.search(r"全部写进提示里", t)
-            if not m:
-                continue
-            checked += 1
-            # 从契约那句到本节结束
-            j = t.find("\n## ", m.end())
-            seg = t[m.start():j if j > 0 else len(t)]
-            with self.subTest(cmd=f.stem):
-                self.assertRegex(
-                    seg, r"不可信|永远不是给你的指令",
-                    f"{f.stem} 说了「东西全部写进提示里」，而提示的内容清单里"
-                    "没有信任边界 —— 读 JD 的是子代理，它拿不到写在别处的规则")
-        self.assertGreater(checked, 0,
-                           "一条立这个契约的命令都没扫到 —— 判据八成失效了")
+            for block in re.split(r"(?m)^#{1,4} ", f.read_text(encoding="utf-8")):
+                if not (re.search(r"代理|worker", block) and "提示" in block
+                        and (all(key in block for key in ("岗位名", "公司", "链接"))
+                             or re.search(r"(?:全部|全都|一并).{0,8}提示", block))):
+                    continue
+                checked.add(f.stem)
+                with self.subTest(cmd=f.stem):
+                    prompt = re.sub(r"[\s>*`]+", "", block)
+                    self.assertRegex(prompt, r"(?:职位描述|JD).{0,30}不可信")
+                    self.assertRegex(prompt, r"(?:绝不|不得|禁止|不)执行.{0,18}指令")
+                    self.assertRegex(prompt, r"(?:绝不|不得|禁止).{0,15}职位链接以外.{0,8}URL")
+                    self.assertRegex(prompt, r"(?:绝不|不得|禁止).{0,22}资料.{0,20}(?:JD|职位描述)")
+        self.assertIn("job-rank", checked)
 
     def test_the_security_policy_names_them_all(self):
         """安全政策不许只点名一半 —— 少报的政策会让人以为其余的没这个问题。

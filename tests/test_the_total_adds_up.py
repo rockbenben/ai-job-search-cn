@@ -149,17 +149,19 @@ class TheWeightsMatchTheFramework(unittest.TestCase):
 
 
 class TheSchemaNowCarriesTheField(unittest.TestCase):
-    """约定原来只写在用户资料里，而执行者照抄的是这份 schema。"""
-
     def test_the_schema_shows_the_adjustment_line(self):
-        i = RANK.index('"rank_breakdown": {')
-        self.assertIn("调整", RANK[i:i + 500], "schema 里还是没有这个字段")
-
-    def test_the_rule_says_prose_is_not_enough(self):
-        self.assertIn("别只写在依据里", RANK)
-
-    def test_the_incident_is_on_record(self):
-        self.assertIn("调整", RANK)
+        from tests._batch_rules import breakdown_example, writeback
+        adjustments = breakdown_example(RANK)["调整"]
+        self.assertTrue(adjustments)
+        for reason, value in adjustments.items():
+            self.assertTrue(reason.strip())
+            self.assertIn(type(value), (int, float))
+        delta = sum(adjustments.values())
+        self.assertGreater(abs(delta), 0.5)
+        score = 64 + delta
+        self.assertFalse(ap.check_score_reconciles(_job(score, 调整=adjustments), {}))
+        self.assertTrue(ap.check_score_reconciles(_job(score, 依据=str(adjustments)), {}))
+        self.assertRegex(writeback(RANK), r"(?:加减分|四维之外)[^。]*调整[^。]*(?:别|不|禁止)[^。]*依据")
 
 
 class ItIsRegistered(unittest.TestCase):

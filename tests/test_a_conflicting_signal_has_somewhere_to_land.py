@@ -32,120 +32,56 @@ OUT = (ROOT / "workflows" / "job-outcome.md").read_text(encoding="utf-8")
 GMAIL = (ROOT / "workflows" / "job-gmail-sync.md").read_text(encoding="utf-8")
 
 
-def _seg() -> str:
-    i = OUT.index("## Step 2：问清楚发生了什么")
-    return OUT[i:OUT.index("问用户发生了什么，然后归类：", i)]
+class ConflictingEvidence(unittest.TestCase):
+    def test_gmail_holds_conflicts_and_clears_proposed_targets(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            import gmail_sync
+        record = dict(index=1, status="applied", version="v", ambiguous=False)
+        for signals, expected in ((["interview"], ["direct"]), (["offer"], ["confirm"]),
+                                  (["conflict"], ["conflict"]), (["reject", "interview"], ["conflict"] * 2),
+                                  (["offer", "reject"], ["conflict"] * 2)):
+            with self.subTest(signals=signals):
+                messages = [dict(id=s, index=1, version="v", signal=s, unique=True, certain=True)
+                            for s in signals]
+                result = gmail_sync.review(messages, [record], [])
+                self.assertEqual([r["action"] for r in result], expected)
+                self.assertTrue(all(r["target"] is None for r in result if r["action"] == "conflict"))
+        for status in ("rejected", "offer"):
+            item, = gmail_sync.review(messages[:1] if status == "rejected" else messages[1:],
+                                      [dict(record, status=status)], [])
+            self.assertEqual((item["action"], item["target"]), ("conflict", None))
+        self.assertEqual(record["status"], "applied")
 
+    def test_workflows_agree_on_manual_handoff(self):
+        gm = GMAIL.replace("*", "").replace("`", "")
+        self.assertRegex(gm, r"(?:冲突|矛盾)[^。]*(?:不要|不|不得)[^。]*覆盖")
+        self.assertRegex(gm, r"confirm[^。]*用户[^。]*批准[^。]*conflict[^。]*/job-outcome")
+        self.assertRegex(gm, r"(?m)^### [^\n]*(?:打架|冲突)[^\n]*/job-outcome")
+        seg, = [s for s in re.split(r"(?m)^## ", OUT) if "/job-gmail-sync" in s and "群发模板" in s]
+        text = re.sub(r"[\s`*>]", "", seg)
+        self.assertRegex(text, r"/job-gmail-sync[^。]*(?:打架|冲突|矛盾)")
+        self.assertRegex(text, r"(?:两份|两封)[^。]*矛盾[^。]*证据")
+        self.assertRegex(text, r"按证据[^。]*不按新旧")
+        rows = [r.replace("*", "") for r in seg.splitlines() if r.startswith("> |")][2:]
+        self.assertEqual(len(rows), 3)
+        self.assertRegex(rows[0], r"同一.*推翻.*后.*状态.*新")
+        self.assertRegex(rows[1], r"不同.*投递.*别改.*认.*新起")
+        self.assertRegex(rows[2], r"(?:看不出|含糊).*不判.*状态.*不动.*追加")
+        self.assertRegex(text, r"(?:三种|全部)[^。]*记录[^。]*追加[^。]*日期、发件人、标题")
+        self.assertRegex(text, r"(?:幂等|不重复)[^。]*不[^。]*改写历史")
+        self.assertRegex(text, r"(?:别|不能|不许)替[^。]*判[^。]*。[^。]*群发模板")
+        self.assertRegex(text, r"问他[^？]*同一[^？]*两个岗")
+        self.assertLess(seg.index(rows[0][:5]), seg.index("面试邀请"))
 
-class TheHandoffLands(unittest.TestCase):
-    def test_step2_knows_the_case_exists(self):
-        self.assertIn("被 `/job-gmail-sync` 推过来定夺一条打架的信号", _seg(),
-                      "Step 2 仍然只会问「发生了什么」")
-
-    def test_it_comes_before_the_normal_question(self):
-        """摆在归类之后就晚了 —— 那时候已经按普通新事在问了。"""
-        self.assertLess(OUT.index("被 `/job-gmail-sync` 推过来"),
-                        OUT.index("问用户发生了什么，然后归类："))
-
-    def test_it_says_what_arrives_is_not_a_new_event(self):
-        """这是整段的要害：推过来的是一个**局面**，不是一件待记的事。"""
-        self.assertRegex(" ".join(_seg().split()),
-                         r"已经有两份互相矛盾证据的局面，不是一件待记的新事")
-
-    def test_it_gives_three_outcomes_not_two(self):
-        """**三种，不是两种。** 二分（改 / 不改）会把「其实是两次投递」
-        那一类挤进「不改」，而那一类要做的事完全不同 —— 回 Step 1 重新认行。
-
-        （从 `| 情形 |` 切起时表头那一行已经丢了行首的 `>`，所以这里数到的
-        就是三行数据 —— 第一版按「表头 + 三行 = 4」写，当场差一。）"""
-        seg = _seg()
-        i = seg.index("| 情形 |")
-        rows = [ln for ln in seg[i:].splitlines()
-                if ln.strip().startswith(">") and "|" in ln and "---" not in ln]
-        self.assertEqual(len(rows), 3, f"不是三行：{rows}")
-        self.assertIn("以后一封为准", rows[0])
-        self.assertIn("不是同一次投递", rows[1])
-        self.assertIn("不判", rows[2])
-
-    def test_the_split_is_by_evidence_not_recency(self):
-        """按新旧分是最容易写的，也是错的。"""
-        self.assertRegex(" ".join(_seg().split()), r"按\*\*证据\*\*分，不按新旧分")
-
-    def test_the_unclear_case_writes_nothing(self):
-        """看不出哪个对时改状态，就是拿一次猜测污染永久记录。"""
-        seg = " ".join(_seg().split())
-        self.assertIn("看不出哪个对", seg)
-        self.assertRegex(seg, r"状态原样不动")
-
-    def test_the_two_applications_case_is_there(self):
-        """同一家公司两次投递是国内常态（不同部门各自推进）——
-        那根本不是冲突，是认错了行。"""
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"不是同一次投递")
-        self.assertIn("Step 1", seg, "没说清该回哪一步重新认")
-
-    def test_all_three_append_both_letters(self):
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"三种都往 `## 记录` 里追加")
-        self.assertRegex(seg, r"日期、发件人、标题", "没说清每封要记什么")
-
-    def test_it_says_why_the_loser_is_kept(self):
-        """只留胜者最省事，也最没用。"""
-        self.assertRegex(" ".join(_seg().split()),
-                         r"「为什么这家先拒后邀」本身就是要查的东西")
-
-    def test_it_refuses_to_default_to_the_later_letter(self):
-        """「后一封为准」听起来最像默认 —— 而国内拒信多是群发模板。"""
-        seg = " ".join(_seg().split())
-        self.assertRegex(seg, r"别替他判第一种")
-        self.assertRegex(seg, r"群发模板")
-        self.assertIn("问他", seg, "没给出该问的那一句")
-
-    def test_it_leans_on_the_existing_append_only_rule(self):
-        """「只追加、绝不覆盖」是这份归档本来的规矩，别在这里另立一条。"""
-        seg = _seg()
-        self.assertIn("幂等", seg, "没引 Step 3 那条既有规矩")
-
-
-class TheOtherSideOfTheHandoffIsIntact(unittest.TestCase):
-    """这一段的前提：gmail-sync 真的会把冲突推过来，而且自己不写。"""
-
-    def test_gmail_still_refuses_to_overwrite(self):
-        self.assertIn("**不要提议覆盖它**", GMAIL)
-
-    def test_gmail_still_points_here(self):
-        self.assertRegex(" ".join(GMAIL.split()),
-                         r"留给用户手动跑 `/job-outcome` 定夺")
-
-    def test_gmail_still_has_the_section_in_its_report(self):
-        self.assertIn("### 信号打架，要你自己判断（没提改动，用 `/job-outcome` 记）",
-                      GMAIL)
-
-    def test_gmail_conflicts_require_manual_resolution(self):
-        self.assertIn("`conflict` 交 /job-outcome", GMAIL)
-        self.assertIn("`confirm` 等用户明确批准", GMAIL)
-
-
-class TheNormalPathIsUntouched(unittest.TestCase):
-    def test_the_classification_still_follows(self):
-        self.assertIn("问用户发生了什么，然后归类：", OUT)
-        for k in ("算进展的", "收到面试邀请", "拿到 offer"):
-            with self.subTest(k=k):
-                self.assertIn(k, OUT)
-
-    def test_the_offer_nudge_survives(self):
-        """记到 offer 时要在同一轮里提 `/job-offer` —— 谈薪准备必须在报数字之前。"""
-        self.assertIn("/job-offer <公司>", OUT)
-        self.assertRegex(" ".join(OUT.split()), r"事后再算没有意义")
-
-    def test_the_append_only_archive_rule_survives(self):
-        self.assertRegex(" ".join(OUT.split()),
-                         r"既不会重复记，也不会改写历史")
-
-    def test_the_followup_branch_survives(self):
-        """上几轮加的两件事都在这条分支上。"""
-        self.assertIn("## Step 2b：跟进分支", OUT)
-        self.assertIn("猎头那批，催之前先看一眼邮箱", OUT)
+    def test_normal_paths_remain_available(self):
+        text = re.sub(r"[\s`*]", "", OUT)
+        self.assertRegex(text, r"问用户[^。]*归类[^。]*面试邀请[^。]*offer")
+        self.assertRegex(text, r"/job-offer<公司>[^。]*报数字之前")
+        self.assertRegex(text, r"追加新信息[^。]*不[^。]*重复[^。]*不[^。]*改写历史")
+        self.assertRegex(text, r"猎头[^。]*邮箱")
+        self.assertIn("followups.py--all", text)
 
 
 if __name__ == "__main__":

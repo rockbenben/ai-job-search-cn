@@ -39,66 +39,32 @@ WS = (ROOT / "workflows" / "reference"
       / "03-writing-style.md").read_text(encoding="utf-8")
 
 
-def rule() -> str:
-    i = CV.index("### 公司名后面加不加一句：看行业内的人认不认得它")
-    return CV[i:CV.index("### 期望年包写不写", i)]
+def rule():
+    parent, = [s for s in re.split(r"(?m)^## ", CV) if "工作经历" in s and "教育背景" in s and "GMV" in s]
+    block, = [s for s in re.split(r"(?m)^### ", parent) if "GMV" in s and "单位" in s]
+    return block.replace("*", "").replace("`", "")
 
 
 class TheRuleExists(unittest.TestCase):
-    def test_it_is_in_the_cv_reference(self):
-        self.assertIn("### 公司名后面加不加一句：看行业内的人认不认得它", CV,
-                      "简历规则里仍然没有一条管「单位」那一栏")
-
-    def test_it_sits_in_the_structure_section(self):
-        """它是结构规则。放到「已知陷阱」里没人会照着做。"""
-        self.assertLess(CV.index("## 简历结构"),
-                        CV.index("### 公司名后面加不加一句"))
-        self.assertLess(CV.index("### 公司名后面加不加一句"),
-                        CV.index("## 页数：按内容量定"))
-
-    def test_the_criterion_is_recognisability_not_size(self):
-        """判据是「认不认得」，不是「大不大」—— 小而有名的一样自带坐标。"""
-        seg = " ".join(rule().split())
-        self.assertRegex(seg, r"这家公司的名字，行业内的人一眼认得吗")
-
-    def test_both_branches_are_given(self):
-        rows = [ln for ln in rule().splitlines()
-                if ln.strip().startswith("|") and "---" not in ln
-                and "单位` 那一栏怎么写" not in ln]
-        self.assertEqual(len(rows), 2, f"不是两行：{rows}")
-        self.assertIn("只写名字 + 城市", rows[0])
-        self.assertIn("行业 + 一个可核的规模数", rows[1])
-
-    def test_the_known_branch_says_do_not_add(self):
-        """两边都加等于没有判据，还白占一行。"""
-        self.assertIn("再加解释是浪费一行", rule())
-
-    def test_it_gives_concrete_shapes(self):
-        """「加一句坐标」太虚，给三种真能照抄的形态。"""
+    def test_recognition_changes_only_the_employer_cell(self):
         seg = rule()
-        for ex in ("跨境电商，年 GMV", "SaaS，员工", "服务过"):
-            with self.subTest(ex=ex):
-                self.assertIn(ex, seg)
+        self.assertRegex(seg, r"行业内[^。]*认得")
+        rows = [[v.strip() for v in line.strip("|").split("|")] for line in seg.splitlines() if line.startswith("|")]
+        known, = [r for r in rows if r[0].startswith("认得")]
+        unknown, = [r for r in rows if r[0].startswith("认不出")]
+        self.assertRegex(known[1], r"只写[^。]*名字[^。]*城市")
+        self.assertRegex(known[1], r"浪费|无需解释|不加")
+        self.assertRegex(unknown[1], r"行业[^。]*可核[^。]*规模")
+        for example in (r"年\s*GMV", r"员工\s*\d", r"服务过|客户"):
+            self.assertRegex(unknown[1], example)
 
-    def test_it_says_where_it_goes(self):
-        """写成新段落就变成公司介绍了，那是另一回事。"""
-        seg = " ".join(rule().split())
-        self.assertIn("`entry` 的 `单位` 参数", seg)
-        self.assertRegex(seg, r"跟在同一行\*\*，不另起段落")
-
-    def test_it_refuses_made_up_numbers(self):
-        """这一条最容易被执行成「随便编一句让它好看」。"""
-        seg = " ".join(rule().split())
-        self.assertRegex(seg, r"数要能核，编不出来就留空")
-        self.assertIn("03-writing-style.md", seg, "没引那条既有铁律")
-
-    def test_the_writing_rule_it_cites_exists(self):
-        self.assertIn("不用没有证据支撑的评价词", WS)
-
-    def test_it_says_who_it_matters_most_for(self):
-        """一条规则不说清什么时候最要紧，就会被当成可有可无的润色。"""
-        self.assertRegex(" ".join(rule().split()),
-                         r"对「一家都不认得」的人最要紧")
+    def test_one_line_and_verifiable_facts_only(self):
+        s = " ".join(rule().split())
+        self.assertRegex(s, r"entry[^。]*单位[^。]*同一行[^。]*不另起")
+        self.assertRegex(s, r"数[^。]*能核[^。]*留空")
+        self.assertIn("03-writing-style.md", s)
+        self.assertRegex(WS, r"不用[^。]*证据[^。]*评价词")
+        self.assertRegex(s, r"一家都不认得[^。]*(?:最要紧|重点|重要)")
 
     def test_the_template_can_carry_it(self):
         """规则要能落地：`entry` 的 `单位` 得是个自由字符串。"""
@@ -107,42 +73,17 @@ class TheRuleExists(unittest.TestCase):
 
 
 class TheAuditChecksIt(unittest.TestCase):
-    """规则写了没有东西验它 —— 这个仓库点名过的一类缺陷。"""
-
-    def _s23(self) -> str:
-        i = JR.index("### 2.3 结构与页数")
-        return JR[i:JR.index("### 2.4", i)]
-
-    def test_the_check_is_there(self):
-        self.assertIn("行业内的人认不认得", self._s23(),
-                      "六项检查里仍然没有这一项")
-
-    def test_it_points_at_the_rule(self):
-        seg = self._s23()
-        self.assertIn("05-cv-templates.md", seg)
-        self.assertIn("公司名后面加不加一句", seg)
-
-    def test_it_must_report_the_all_unknown_case(self):
-        """一家都不认得、一条坐标都没有 —— 那正是最该报的情形。"""
-        self.assertRegex(" ".join(self._s23().split()),
-                         r"全是不认得的公司、一条坐标都没有时这一项必报")
-
-    def test_it_says_why(self):
-        self.assertRegex(" ".join(self._s23().split()),
-                         r"HR 首轮几秒钟扫的就是这一栏")
-
-    def test_it_does_not_ask_to_pad_known_companies(self):
-        self.assertIn("认得的公司不要为了「统一」去加", self._s23())
-
-    def test_the_existing_checks_survive(self):
-        seg = self._s23()
-        self.assertIn("章节顺序是否符合基线", seg)
-        self.assertIn("typst compile", seg)
-        self.assertIn("**不得**建议删掉诚实标注的缺口说明", seg)
-
-    def test_it_sits_under_the_structure_check(self):
-        """2.3 本来就是「对照 `05-cv-templates.md`」那一项 —— 挂在这儿才对。"""
-        self.assertIn("对照 `05-cv-templates.md`", self._s23())
+    def test_resume_audit_uses_same_disclosure_decision(self):
+        section, = [s for s in re.split(r"(?m)^#{2,3} ", JR) if "typst compile" in s and "章节顺序" in s]
+        s = " ".join(section.replace("*", "").split())
+        self.assertIn("05-cv-templates.md", s)
+        self.assertRegex(s, r"行业内[^。]*认不认得")
+        self.assertRegex(s, r"认不出[^。]*单位[^。]*行业[^。]*可核[^。]*规模[^。]*05-cv-templates")
+        self.assertRegex(s, r"全是[^。]*不认得[^。]*坐标[^。]*没有[^。]*必报")
+        self.assertRegex(s, r"HR[^。]*首轮[^。]*扫")
+        self.assertRegex(s, r"认得的公司[^。]*不要[^。]*加")
+        self.assertRegex(s, r"章节顺序[^。]*基线")
+        self.assertRegex(s, r"不得[^。]*删[^。]*缺口")
 
 
 class TheDisclosureDecisionIsUntouched(unittest.TestCase):

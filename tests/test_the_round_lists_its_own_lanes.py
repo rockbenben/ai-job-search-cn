@@ -26,6 +26,7 @@
 这一轮没有这家」。
 """
 import datetime as dt
+import re
 import contextlib
 import io
 import pathlib
@@ -143,25 +144,29 @@ class TheCliSaysIt(unittest.TestCase):
         """真封着的时候，那句话要出现在屏幕上 —— 它是这条命令存在的理由。"""
         out = self._round(block_primary=True)
         self.assertIn("✗ liepin-search", out)
-        self.assertIn("一家的主通道被挡住 ≠ 这一轮没有这家", out)
+        self.assertRegex(out, r"(?m)^(?!.*【本轮使用】).*liepin-browser.*(?:照跑|继续|仍可).*(?:降速|放慢)")
 
 
 class TheWorkflowPointsAtIt(unittest.TestCase):
-    def test_step_044_runs_it(self):
+    def test_round_command_is_documented(self):
         self.assertIn("python tools/portal_budget.py --round", SCRAPE)
 
-    def test_it_says_not_to_hand_roll_the_list(self):
-        i = SCRAPE.index("### Step 0.44")
-        seg = " ".join(SCRAPE[i:i + 1800].split())
-        self.assertIn("不要自己拼", seg)
+    def test_round_table_agrees_with_actual_lane_inventory(self):
+        seg, = [s for s in re.split(r"(?m)^#{2,3}\s+", SCRAPE)
+                if "portal_budget.py --round" in s and "liepin-browser" in s and "--check" in s]
+        self.assertRegex(seg, r"(?:不要|禁止|不许|不得)[^。]{0,10}(?:拼|手写|自行列)")
+        rows = re.findall(r"(?m)^\|\s*\d+\s*\|\s*([^|]+)\|([^|]+)\|\s*`([^`]+)`\s*\|([^|\n]+)", seg)
+        def lane(name):
+            return pb.site_of(name), pb.lane_of(name)
 
-    def test_the_table_survives(self):
-        """表答的是「为什么」，单子答的是「这一轮跑哪几条」—— 两件事，都要在。"""
-        i = SCRAPE.index("### Step 0.44")
-        seg = SCRAPE[i:i + 3000]
-        for row in ("liepin-search", "liepin-browser", "只有这条路"):
-            with self.subTest(row=row):
-                self.assertIn(row, seg)
+        self.assertCountEqual([lane(channel) for _, _, channel, _ in rows],
+                              [lane(channel) for _, channel, _ in _plan({})])
+        for site, driver, channel, condition in rows:
+            with self.subTest(channel=channel):
+                self.assertEqual(site.strip(), pb.site_of(channel))
+                self.assertIn({"browser": "浏览器", "cli": "CLI"}[pb.lane_of(channel)], driver)
+                if site.strip() != "猎聘":
+                    self.assertRegex(condition, r"只有|唯一|仅此")
 
     def test_workflow_uses_the_selected_lane(self):
         self.assertIn("【本轮使用】", SCRAPE)

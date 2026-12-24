@@ -83,21 +83,21 @@ class TheWriteBackChecklistCarriesIt(unittest.TestCase):
     """落盘那一刻还有一次机会 —— 那张清单已经有一条同形的。"""
 
     def _seg(self):
-        i = APPLY.index("**写之前对一眼判词天花板**")
-        return APPLY[i:i + 1400]
+        block, = [s for s in re.split(r"(?m)^#{2,3}\s", APPLY)
+                  if '"rank_verdict"' in s and '"eval_date"' in s]
+        return re.sub(r"[`*]", "", block)
 
-    def test_the_check_exists(self):
-        self.assertIn("投前必问", self._seg(), "写回清单里没有这一条")
-
-    def test_it_is_scoped_to_the_tier(self):
-        self.assertIn("可以考虑", self._seg())
-
-    def test_it_carries_the_measured_cost(self):
-        self.assertIn("投前必问", self._seg())
+    def test_required_question_matches_the_evaluation_template(self):
+        for seg in (self._seg(), _section(EVAL, "### 投前必问")):
+            rules = re.findall(r"可以考虑[^。]*?(?:必写|须在|必须|至少一条)[^。]*", seg)
+            self.assertTrue(rules)
+            self.assertTrue(any(re.search(r"(?:不许|不得|禁止|不能)[^。]{0,6}无", s) for s in rules))
+            for rule in rules:
+                self.assertNotRegex(rule, r"(?:无需|不必写|不须|可选)")
+        self.assertRegex(self._seg(), r"可以考虑[^。]*至少一条[^。]*投前必问")
 
     def test_the_original_check_is_untouched(self):
-        """判词天花板那条不许被挤掉 —— 它管的是另一件事。"""
-        self.assertIn("判词档不得高于技能与经验", self._seg())
+        self.assertRegex(self._seg(), r"(?:判词|结论)[^。]*(?:不得高于|不高于|不能超过|受限于)[^。]*技能与经验[^。]*专业能力")
 
 
 class TheTwoSynonymousSectionsAreDistinguished(unittest.TestCase):
@@ -123,10 +123,10 @@ class TheTwoSynonymousSectionsAreDistinguished(unittest.TestCase):
 
     def test_the_downstream_accepts_either(self):
         """两个标题并存的前提是下游宽进。哪天收窄了，这两节就得合并。"""
-        src = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-        i = src.index("def parse_ask_before(")
-        self.assertRegex(src[i:i + 1600], r"投前必问\|必问\|要问清",
-                         "下游不再宽进，而模板还摆着两个标题")
+        from tests.test_reference_behavior import web
+        for title in ("投前必问", "必问", "要问清"):
+            self.assertEqual(web.parse_ask_before(f"### {title}\n- 到岗日期？\n"), ["到岗日期？"])
+        self.assertEqual(web.parse_ask_before("### 推荐理由\n- 到岗日期？\n"), [])
 
 
 if __name__ == "__main__":

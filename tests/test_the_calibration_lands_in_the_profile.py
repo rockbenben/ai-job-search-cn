@@ -36,106 +36,56 @@ SETUP = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
 GMAIL = (ROOT / "workflows" / "job-gmail-sync.md").read_text(encoding="utf-8")
 
 
-def _step5() -> str:
-    i = OUT.index("## Step 5：把校准信号交出去")
-    return OUT[i:OUT.index("## Step 6", i)]
+from tests._rule_sections import raw_section, plain
 
 
-class TheHandoffNamesTheRightFile(unittest.TestCase):
-    def test_the_intro_line_points_at_the_profile(self):
-        i = OUT.index("路线 A 会来挖它")
-        seg = OUT[i:i + 160]
-        self.assertIn("profile/candidate.md", seg)
-        self.assertIn("不是 `04-job-evaluation.md`", seg,
-                      "没把「不是那份」说出来 —— 那正是原来读错的地方")
+class Calibration(unittest.TestCase):
+    def test_only_closed_archives_trigger_the_count_threshold(self):
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / "tools"))
+        from followups import archive_summary
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            for i, status in enumerate(("in_progress", "invalid", "rejected", "hired", "no response")):
+                folder = base / str(i)
+                folder.mkdir()
+                (folder / "job-outcome.md").write_text(
+                    f"**状态：** {status}\n## 备注\n**状态：** hired\n", encoding="utf8")
+                result = archive_summary(base)
+                self.assertEqual(result["closed"], [str(j) for j in range(2, i + 1)])
+                self.assertEqual(result["unknown"], ["1"] if i else [])
+                self.assertEqual(result["suggest_setup"], i == 4)
 
-    def test_the_offer_to_the_user_says_where_it_lands(self):
-        """他要能对着结果去核。说「并进评估标准」，他会去看错的文件。
+    def test_archive_and_outcome_have_the_same_destination_and_consent(self):
+        handoff = raw_section(OUT, "followups.py --archives", "suggest_setup", "STAR")
+        intro = plain(OUT.split("\n## ", 1)[0])
+        setup = raw_section(SETUP, "documents/applications/", "posting.md", "求职偏好", "明确排除")
+        for text in (intro, plain(handoff), plain(setup)):
+            self.assertRegex(text, r"(?:写入|写进|存入|保存到).{0,8}profile/candidate\.md")
+            self.assertRegex(text, r"(?:不是|不要|禁止|不得|不可).{0,12}04-job-evaluation\.md")
+            self.assertNotRegex(text, r"(?:写入|写进|并进|更新)\s*04-job-evaluation\.md")
+        for text in (plain(handoff), plain(setup)):
+            self.assertRegex(text, r"(?:面试|约到面|offer).{0,32}匹配")
+            self.assertRegex(text, r"(?:两|2)次.{0,18}(?:被拒|拒绝).{0,20}排除")
+            self.assertIn("求职偏好", text)
+            self.assertIn("明确排除", text)
+        self.assertRegex(plain(handoff), r"/job-setup.{0,12}路线 A.{0,12}确认后.{0,8}写")
+        self.assertRegex(plain(handoff), r"suggest_setup.{0,15}(?:三|3).{0,8}结案")
+        archive = raw_section(SETUP, "applications/", "job-outcome.md", "in_progress")
+        self.assertRegex(plain(archive), r"(?:跳过|排除|忽略).{0,5}in_progress")
+        self.assertIn("job-outcome.md", setup)
 
-        **只看念给他听的那几行**（`> ` 引用块）。下面那段 ⚠️ 逐字引了旧措辞
-        （说明它为什么被换掉），整段扫会撞上自己的解释 —— 变异实测抓到。"""
-        want = ("> 你已经有", "> 真的约到面", "> 面试反馈里")
-        quoted = chr(10).join(ln for ln in _step5().splitlines()
-                              if ln.strip().startswith(want))
-        self.assertTrue(quoted, "念给他听的那段不见了")
-        self.assertIn("并进你的资料", quoted)
-        self.assertNotIn("并进评估标准", quoted, "念给他听的那句还指着框架文件")
-
-    def test_it_names_the_two_kinds_of_signal(self):
-        """一句「校准」什么也没说。约到面的记成什么、被拒的记成什么，要写出来。"""
-        seg = " ".join(_step5().split())
-        self.assertRegex(seg, r"已验证的匹配信号")
-        self.assertRegex(seg, r"两次以上没下文或被拒")
-
-    def test_the_star_half_survives(self):
-        """路线 A 同时会挖 STAR 素材 —— 那半不许被这次改动带掉。"""
-        self.assertIn("STAR", _step5())
-
-    def test_the_prohibition_survives(self):
-        """禁令是对的，只是理由错了。别把禁令一起改掉。"""
-        self.assertIn("**不要**自己往 `04-job-evaluation.md`", _step5())
-
-    def test_only_confirmed_signals_go_to_the_profile(self):
-        seg = _step5()
-        self.assertIn("/job-setup 路线 A", seg)
-        self.assertIn("用户确认后才写入 `profile/candidate.md`", seg)
-        self.assertIn("求职偏好", seg)
-        self.assertIn("明确排除", seg)
-
-
-class RouteAReallyDoesThis(unittest.TestCase):
-    """这一段全建立在路线 A 的行为上。它变了，这里要跟着。"""
-
-    def test_route_a_reads_the_applications_archive(self):
-        self.assertIn("`applications/`", SETUP)
-        i = SETUP.index("**`applications/<公司>_<岗位>/` 这些子目录：**")
-        self.assertIn("job-outcome.md", SETUP[i:i + 600])
-
-    def test_route_a_writes_to_the_profile(self):
-        """**要那句祈使，不是那一行的抬头。** 那一段的抬头本身就是
-        「`profile/candidate.md`（校准信号，来自归档的…」—— 从锚点往后切，
-        文件名在锚点**前面**，于是把「写进 `profile/candidate.md`」删掉照样绿
-        （变异实测）。"""
-        i = SETUP.index("校准信号，来自归档的")
-        seg = SETUP[i:i + 700]
-        self.assertIn("写进 `profile/candidate.md`", seg, "没说清写到哪儿去")
-        self.assertIn("求职偏好", seg)
-        self.assertIn("明确排除", seg)
-
-    def test_route_a_refuses_to_touch_the_framework(self):
-        i = SETUP.index("校准信号，来自归档的")
-        self.assertIn("不要改 `04-job-evaluation.md`", SETUP[i:i + 700])
-
-    def test_route_a_skips_unfinished_applications(self):
-        """还在跑的给不了信号 —— 这条是校准能成立的前提。"""
-        self.assertRegex(" ".join(SETUP.split()), r"校准时跳过 `in_progress` 的")
-
-
-class NobodyWritesTheFramework(unittest.TestCase):
-    """整条论证的事实基础：04 全仓只读。哪天真有人写它，上面几条都要重写。"""
-
-    def test_route_a_and_this_step_agree(self):
-        """**两处必须说同一件事。** 这才是当初露出来的那一头：
-        路线 A 写「不要改 04，写进 candidate.md」，而这一步说「并进评估标准」。
-
-        （第一版这里是个正则扫描器，想在全仓找「声称会写 04」的句子 ——
-        中文散文判不准：`这一项不写入独立占位符——04…`、`就写「无」，04 的这道门
-        自动不适用` 都被当成了违规，加上我自己引用旧措辞的那一句，三个误报。
-        判不准的扫描器比没有更坏，换成这两处对齐。）"""
-        self.assertIn("不要改 `04-job-evaluation.md`", SETUP)
-        self.assertIn("**不要**自己往 `04-job-evaluation.md`", _step5())
-        self.assertIn("profile/candidate.md", _step5())
-
-    def test_the_gmail_side_does_not_name_it_either(self):
-        """`job-gmail-sync` 指的是「与 `/job-outcome` 提的同一条」——
-        它不点 04 的名，所以只要这边说对了它就跟着对。"""
-        i = GMAIL.index("走 `/job-setup` 路线 A 的校准")
-        seg = GMAIL[max(0, i - 200):i + 200]
-        self.assertNotIn("04-job-evaluation", seg)
-        self.assertIn("与 `/job-outcome` 提的是同一条", seg)
-
-    def test_the_gmail_side_still_refuses_to_duplicate(self):
-        self.assertIn("不要在这里复制那套逻辑，指过去就行", GMAIL)
+    def test_user_facing_offer_and_mail_do_not_retarget_the_framework(self):
+        block = raw_section(OUT, "followups.py --archives", "suggest_setup")
+        quoted = plain(" ".join(line for line in block.splitlines() if line.lstrip().startswith(">")))
+        self.assertRegex(quoted, r"/job-setup.{0,25}(?:资料|档案)")
+        self.assertIn("STAR", quoted)
+        self.assertNotRegex(quoted, r"评估标准|04-job-evaluation")
+        mail = plain(raw_section(GMAIL, "/job-setup", "/job-outcome", "校准"))
+        self.assertNotIn("04-job-evaluation", mail)
+        self.assertRegex(mail, r"/job-setup.{0,12}路线 A")
+        self.assertRegex(mail, r"(?:不要|禁止|不得|不).{0,12}(?:复制|重复|另写)")
 
 
 if __name__ == "__main__":

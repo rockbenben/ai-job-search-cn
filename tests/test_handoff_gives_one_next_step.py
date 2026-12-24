@@ -33,91 +33,36 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SETUP = ROOT / "workflows" / "job-setup.md"
-DOCTOR = ROOT / "tools" / "doctor.py"
+from tests._rule_sections import setup_handoff
 
-#: 命令行。`[\s>]*` 里的 `>` 不能少——交接那段整个在引用块里，围栏内每一行都带
-#: `> ` 前缀。第一版写的是 `^\s*`，于是连基线都是红的，而我还照着跑了两次变异验证：
-#: 两次都「变红」了，但红的是同一条既有失败，不是被变异触发的。
-#: **基线不绿，变异验证不成立**——先看基线，再谈变异。
-CMD = re.compile(r"^[\s>]*(/[a-z][a-z-]*)", re.M)
+
+def commands(text):
+    fences = re.findall(r"(?ms)^[> \t]*```\w*\n(.*?)^[> \t]*```", text)
+    return [s.strip(" >\t") for block in fences for s in block.splitlines() if s.strip(" >\t")]
 
 
 class OneNextStepNotAMenu(unittest.TestCase):
+    def test_doctor_offers_one_action_for_each_entry_state(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import doctor
+        for state, action in (({}, "/job-setup"), ({"user": "gone", "user_missing": True}, "/job-user")):
+            lines = doctor.next_step({}, {"in_repo": True, **state})
+            self.assertEqual([s.split()[0] for s in lines if s.strip().startswith("/")], [action])
 
-    def setUp(self):
-        text = SETUP.read_text(encoding="utf-8")
-        self.step4 = text.split("## Step 4：")[1].split("\n## ")[0]
+    def test_completed_setup_offers_one_copyable_command(self):
+        text = SETUP.read_text(encoding="utf8")
+        handoff = setup_handoff(text)
+        self.assertEqual(commands(handoff), ["/job-auto"])
+        closing = text[text.index(handoff):]
+        self.assertNotRegex(closing, r"/job-apply\b")
+        self.assertNotRegex(closing, r"(?i)see the full application workflow|体验一下")
+        principles = closing[len(handoff):].replace("*", "")
+        self.assertRegex(principles, r"(?:只给|仅给|只列|唯一|仅提供).{0,5}(?:一条|一个|下一步).{0,14}/job-auto")
 
-    def test_the_rule_is_still_written_down(self):
-        """控制用例：doctor 里那条约束还在，否则本测试没有依据。
-
-        哪天那条规矩被撤了，这条会红——那时该重新讨论，而不是留一条无源之水。
-        """
-        d = DOCTOR.read_text(encoding="utf-8")
-        self.assertIn(
-            "只给一条", d,
-            "doctor.py 顶上「下一步只给一条」的约束不见了——本测试的依据没了")
-
-    def test_the_handoff_has_a_fenced_command_block(self):
-        fences = re.findall(r"```[a-z]*\n(.*?)```", self.step4, re.S)
-        self.assertTrue(
-            fences,
-            "Step 4 的交接里没有围栏命令块。新用户刚建完资料，"
-            "下一步该敲什么必须一眼能抄走——doctor 就是这么排的。")
-        cmds = [c for f in fences for c in CMD.findall(f)]
-        self.assertEqual(
-            len(cmds), 1,
-            f"围栏块里有 {len(cmds)} 条命令：{cmds}。"
-            "\n「下一步」只给一条——给三条并列选项等于没给"
-            "（tools/doctor.py 的设计约束第 4 条）。"
-            "\n次要建议写进正文即可，别和它并列成「你挑一个」。")
-
-    def test_it_does_not_call_apply_a_demo(self):
-        """`/job-apply` 不是演示——它真的写文件、出 PDF、生成要发给雇主的话术。"""
-        for bad in ("see the full application workflow", "试一下 /job-apply", "体验一下"):
-            self.assertNotIn(
-                bad, self.step4,
-                f"Step 4 把 /job-apply 说成了演示（「{bad}」）——"
-                "它会真的落盘并产出要投出去的材料")
-
-
-    def test_the_design_principles_do_not_contradict_step_4(self):
-        """设计原则那一节不能还写着「顺便拿 `/job-apply` 试一个职位」。
-
-        Step 4 改成只给一条之后，文末「Design Principles」的最后一行仍写着：
-
-            At the end, suggest running `/job-scrape` and `/job-apply` with a test job posting.
-
-        **同一份文件里的第二处**，而且它是给执行者看的总纲——执行者照总纲办，
-        Step 4 的修改就白改了。上面那几条只看 Step 4 的围栏块，看不见这里。
-        """
-        text = SETUP.read_text(encoding="utf-8")
-        i = text.find("## 设计原则")
-        self.assertGreater(i, 0, "setup.md 里找不到「设计原则」一节了")
-        block = text[i:]
-        # 中英两种说法都要挡。第一版只查中文「试」，而原文正是英文
-        # `with a test job posting` —— 变异验证当场证明它对英文形式空转。
-        # 这个仓库里「同一个概念换种语言就绕过守卫」已经出现过两次
-        # （另一次是废弃的「五维」写成 five-dimension）。
-        TRY = ("试", "test job", "try ", "demo", "see the full")
-        bad = [l.strip()[:80] for l in block.splitlines()
-               if "/job-apply" in l
-               and any(k in l.lower() for k in (t.lower() for t in TRY))
-               and "不是" not in l]
-        self.assertEqual(
-            bad, [],
-            "设计原则里还把 /job-apply 当成可以试一试的演示：" + chr(10) + "  "
-            + (chr(10) + "  ").join(bad)
-            + chr(10) + "它会真的写文件、出 PDF、生成要发给雇主的话术。")
-
-    def test_the_design_principles_name_one_next_step(self):
-        """正面判据：那一行必须明说只给一条。"""
-        text = SETUP.read_text(encoding="utf-8")
-        block = text[text.find("## 设计原则"):]
-        self.assertRegex(
-            block, r"只给\*{0,2}一条|只给一条",
-            "设计原则里没写明「结束时只给一条下一步」——"
-            "而 doctor.py 的设计约束第 4 条正是这么规定的")
+    def test_inline_suggestions_do_not_hide_extra_actions(self):
+        self.assertEqual(commands("> ```\n> /job-auto\n> ```\n另见 `/job-setup`"), ["/job-auto"])
+        self.assertNotEqual(commands("```\n/job-auto\n/job-rank\n```"), ["/job-auto"])
 
 
 if __name__ == "__main__":

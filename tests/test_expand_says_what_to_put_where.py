@@ -32,19 +32,16 @@ DOCS = (ROOT / "documents" / "README.md").read_text(encoding="utf-8")
 
 
 def _seg() -> str:
-    i = EXPAND.index("**先看一眼有没有东西可扫，别扫完才说。**")
-    j = EXPAND.index("把每一个能拿到的来源都扫一遍", i)
-    return EXPAND[i:j]
+    section, = [s for s in re.split(r"(?m)^## ", EXPAND) if "has_links" in s and "profile_expand.py" in s]
+    return re.split(r"(?m)^### ", section, maxsplit=1)[0]
 
 
 class ItChecksBeforeItScans(unittest.TestCase):
-    def test_the_check_exists(self):
-        self.assertIn("**先看一眼有没有东西可扫，别扫完才说。**", EXPAND)
-
-    def test_it_comes_before_the_sub_steps(self):
-        """摆在 1a 后面就白拦了 —— 那时候已经开始扫了。"""
-        self.assertLess(EXPAND.index("**先看一眼有没有东西可扫"),
-                        EXPAND.index("### 1a. documents/cv/"))
+    def test_check_before_scanning_sources(self):
+        self.assertRegex(_seg(), r"目录[^。]*空[^。]*has_links[^。]*假")
+        inventory, = re.finditer(r"(?m)^python tools/profile_expand\.py[ \t]*$", EXPAND)
+        sources, = re.finditer(r"(?m)^### [^\n]*documents/cv/", EXPAND)
+        self.assertLess(inventory.end(), sources.start())
 
     def test_it_gives_a_runnable_check(self):
         seg = _seg()
@@ -74,18 +71,12 @@ class ItChecksBeforeItScans(unittest.TestCase):
 
 class ItTellsHimWhatToPutWhere(unittest.TestCase):
     def test_empty_input_is_actionable(self):
-        self.assertIn("准备好后再跑 `/job-expand`", _seg())
+        self.assertRegex(_seg(), r"(?:准备|补)[^。]*(?:再跑|重跑|执行)[^。]*/job-expand")
 
-    def test_it_lists_the_directories_with_what_goes_in_them(self):
-        seg = _seg()
-        for d, what in (("cv/", "简历"), ("diplomas/", "学位证")):
-            with self.subTest(d=d):
-                i = seg.index(f"`{d}` ——")
-                self.assertIn(what, seg[i:i + 80], f"{d} 没说放什么")
-
-    def test_it_mentions_the_online_resume_export(self):
-        """平台那份在线简历通常比 PDF 细 —— 1a 已经写过这条，这里要接上。"""
-        self.assertIn("在线简历导出也放这儿", _seg())
+    def test_directory_guidance_and_online_resume_export(self):
+        self.assertRegex(_seg(), r"cv/[^。\n]*简历[^。\n]*在线简历[^。\n]*导出")
+        self.assertRegex(_seg(), r"diplomas/[^。\n]*学位证")
+        self.assertRegex(_seg(), r"链接[^。]*(?:不用|无需)[^。]*文件")
 
     def test_it_points_at_the_readme_instead_of_copying_the_table(self):
         """那张表的正本在 `documents/README.md`。抄过来两处就会各长各的。"""
@@ -94,31 +85,27 @@ class ItTellsHimWhatToPutWhere(unittest.TestCase):
         rows = re.findall(r"^\s*\|", seg, re.M)
         self.assertEqual(rows, [], "把那张表抄过来了")
 
-    def test_it_offers_the_url_route_too(self):
-        """有作品/主页链接的话不用放文件 —— 那是另一条路，不该只给一条。"""
-        self.assertRegex(" ".join(_seg().split()), r"那条路不用放文件")
-
-    def test_it_says_partial_is_fine(self):
-        """要求四个都放齐会把人拦在门外 —— 多数人没有领英导出。"""
-        self.assertIn("哪个有放哪个，不用齐", _seg())
-
-
-class ItDoesNotOverstep(unittest.TestCase):
-    def test_no_creation_and_partial_sources_are_allowed(self):
-        self.assertIn("不建目录", _seg())
-        self.assertIn("部分为空时继续", _seg())
-        self.assertIn("注明跳过", _seg())
-
-
-class ThePremisesStillHold(unittest.TestCase):
-    """这一步引的两件事：`applications/` 有意不扫，`README` 有那张表。"""
-
-    def test_applications_is_still_deliberately_excluded(self):
-        self.assertIn("再读回去就是自己抄自己", EXPAND,
-                      "`applications/` 的排除理由没了 —— 那 838 个就会被扫进去")
-
-    def test_postings_is_still_excluded_too(self):
-        self.assertRegex(EXPAND, r"postings/`.*第三方写的职位描述")
+    def test_only_supported_sources_are_read_and_duplicates_collapse(self):
+        import sys
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            import profile_expand
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for kind in ("cv", "linkedin", "diplomas", "references", "postings", "applications"):
+                folder = root / "documents" / kind
+                folder.mkdir(parents=True)
+                (folder / "example.txt").write_text(kind, encoding="utf8")
+            (root / "documents/cv/copy.txt").write_text("linkedin", encoding="utf8")
+            self.assertCountEqual([sorted(g) for g in profile_expand.sources(root)],
+                                  [["cv/example.txt"], ["cv/copy.txt", "linkedin/example.txt"],
+                                   ["diplomas/example.txt"], ["references/example.txt"]])
+        seg = _seg().replace("*", "")
+        self.assertRegex(seg, r"部分[^。]*空[^。]*继续[^。]*跳过")
+        self.assertRegex(seg, r"不(?:建|创建)目录")
+        self.assertRegex(seg, r"applications/[^。\n]*(?:工具|自动)[^。\n]*投递材料")
+        self.assertRegex(seg, r"postings/[^。\n]*第三方[^。\n]*职位描述")
 
     def test_the_readme_still_has_the_table(self):
         self.assertIn("| 子目录 | 放什么 |", DOCS)
@@ -133,9 +120,9 @@ class ThePremisesStillHold(unittest.TestCase):
 
     def test_step0_guard_is_untouched(self):
         """Step 0 查的是资料在不在，这一步查的是素材在不在 —— 两道门，别合并。"""
-        self.assertIn("## Step 0：先读用户现有的资料", EXPAND)
-        i = EXPAND.index("## Step 0：先读用户现有的资料")
-        self.assertIn("profile/candidate.md", EXPAND[i:i + 1200])
+        guard, = [s for s in re.split(r"(?m)^## ", EXPAND) if "doctor.profile_gaps" in s]
+        self.assertIn("profile/candidate.md", guard)
+        self.assertLess(EXPAND.index(guard), EXPAND.index(_seg()))
 
 
 class EverySubdirIsEitherScannedOrExplained(unittest.TestCase):
@@ -169,14 +156,7 @@ class EverySubdirIsEitherScannedOrExplained(unittest.TestCase):
             len(got), 5, f"从 documents/README.md 只抽到 {got} —— 表的写法改了？")
 
     def _preamble(self) -> str:
-        """Step 1 的前言：从标题到第一个子步骤 `### 1a`。
-
-        **不能用 `_seg()`** —— 它从「先看一眼有没有东西可扫」起截，
-        而「有意不扫的两个」那段引用块在它**前面**。第一版就这么写的，
-        当场报 `postings` 缺失，而它明明在文里。
-        """
-        i = EXPAND.index("## Step 1：")
-        return EXPAND[i:EXPAND.index("### 1a.", i)]
+        return _seg()
 
     def test_each_one_is_scanned_or_excluded(self):
         seg = self._preamble()

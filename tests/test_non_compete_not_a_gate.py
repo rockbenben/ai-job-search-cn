@@ -74,29 +74,29 @@ class FrameworkNoLongerListsItAsAGate(unittest.TestCase):
     def test_not_in_the_veto_table(self):
         t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
             encoding="utf-8")
-        veto = t[t.index("## 第一步"):t.index("### 竞业限制")]
-        self.assertNotIn("| **竞业限制**", veto, "竞业还在一票否决表里")
-
-    def test_the_reason_is_written_down(self):
-        """要写清为什么不是硬门，否则下次又会被加回去。"""
-        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(
-            encoding="utf-8")
-        self.assertIn("竞业限制**不是硬门**", t)
-        self.assertIn("没有签过竞业协议", t)
+        from tests._rule_sections import section
+        veto = section(t, "工作年限", "学历与院校", "候选人自己划的排除项")
+        self.assertNotRegex(veto, r"\|\s*竞业(?:限制|协议)?\s*\|")
+        rule = section(t, "竞业限制", "rank_breakdown.依据", "/job-apply")
+        self.assertRegex(rule, r"不.{0,4}硬门.{0,10}不.{0,4}一票否决")
+        self.assertRegex(rule, r"(?:命中|符合).{0,6}范围.{0,40}不计分")
+        self.assertRegex(rule, r"用户.{0,6}(?:判断|决定)")
+        self.assertNotRegex(rule, r"竞业限制.{0,8}(?:一律|直接)(?:FAIL|淘汰)")
 
     def test_rank_prompt_does_not_ask_for_it(self):
-        t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertNotIn('"竞业限制": "PASS"', t,
-                         "rank 的输出结构里还要求这一项，agent 就还会去判")
+        from tests._batch_rules import rank_payload
+        t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf8")
+        self.assertNotRegex(rank_payload(t), r'"竞业(?:限制|协议)?"\s*:')
 
 
 class SetupDoesNotMarkItAsAssumed(unittest.TestCase):
     def test_setup_tells_not_to_mark_assumed(self):
-        t = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        i = t.index("问：竞业限制")
-        seg = t[i:i + 700]
-        self.assertIn("不要加", seg, "要明确交代别标成假设值")
-        self.assertIn("假设值", seg)
+        import re
+        from tests._rule_sections import search_questions, plain
+        text = search_questions((ROOT / "workflows/job-setup.md").read_text(encoding="utf8"))
+        rule, = [plain(s) for s in re.split(r"(?m)^\*\*问[：:]", text) if "[YOUR_NON_COMPETE]" in s]
+        self.assertRegex(rule, r"跳过.{0,10}无.{0,10}(?:不|禁止).{0,8}假设值")
+        self.assertRegex(rule, r"真实.{0,6}范围.{0,20}提醒")
 
 
 if __name__ == "__main__":

@@ -131,7 +131,8 @@ class TheScaffoldCreatesEveryFolderItPromises(unittest.TestCase):
 
     def test_setup_names_each_subdir_explicitly(self):
         text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        seg = text.split("无 Python 时", 1)[1].split("## Step 0：", 1)[0]
+        from tests._rule_sections import raw_section
+        seg = raw_section(text, r"(?:无|没有|缺少)\s*Python", "profile.example/", "documents/", depth=2)
         missing = [d for d in SUBDIRS if f"{d}/" not in seg]
         self.assertEqual(
             missing, [],
@@ -140,7 +141,8 @@ class TheScaffoldCreatesEveryFolderItPromises(unittest.TestCase):
 
     def test_no_vague_etc_in_that_paragraph(self):
         text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        seg = text.split("无 Python 时", 1)[1].split("## Step 0：", 1)[0]
+        from tests._rule_sections import raw_section
+        seg = raw_section(text, r"(?:无|没有|缺少)\s*Python", "profile.example/", "documents/", depth=2)
         seg = "\n".join(l for l in seg.splitlines()
                         if not l.lstrip().startswith(">"))
         self.assertNotRegex(

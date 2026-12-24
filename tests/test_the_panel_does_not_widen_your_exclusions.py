@@ -70,7 +70,8 @@ class TheRuleItMustNotContradict(unittest.TestCase):
     def test_the_gate_rule_still_says_profile_only(self):
         """上面那条测试的前提：排除条款只认资料里明写过的。这条没了，那条就失去意义。"""
         rank = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("资料里没有的条款，不许拿来当门", rank)
+        from tests._rule_sections import exclusion_policy
+        self.assertTrue(exclusion_policy(rank))
 
     def test_his_boundary_is_the_narrow_one(self):
         """判据取自模板而不是他的真实资料——资料是 gitignore 的个人数据。"""

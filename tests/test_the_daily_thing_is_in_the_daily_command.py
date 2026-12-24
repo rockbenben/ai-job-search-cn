@@ -89,26 +89,14 @@ class TheClosingReportSaysIt(unittest.TestCase):
 class ThePremiseStillHolds(unittest.TestCase):
     """这一句借的是 2.6 的判据。2.6 那半没了，它就成了无源之水。"""
 
-    def test_section_two_six_still_exists(self):
-        self.assertIn("### 2.6 在线简历", RESUME)
-
-    def test_the_refresh_row_still_says_daily(self):
-        i = RESUME.index("### 2.6 在线简历")
-        seg = RESUME[i:i + 3000]
-        self.assertIn("最近刷新/活跃时间", seg)
-        self.assertIn("每天都要做", seg,
-                      "2.6 不再把刷新叫「每天都要做的事」—— auto 那一句的前提没了")
-
-    def test_the_tool_still_refuses_to_touch_the_platform(self):
-        """2.6 仍然把手缩着 —— 只是「刷新」那一行被明确摘了出去。
-        缩到只剩一句「都不能改」会和 auto 收尾直接打架；
-        写成「一项例外都没有」也一样 —— 两边分叉正是这条测试要挡的。"""
-        i = RESUME.index("### 2.6 在线简历")
-        seg = RESUME[i:i + 3000]
-        self.assertIn("没有一项是这个工具能替你改的", seg)
-        self.assertRegex(seg, r"除了「刷新」那一行|刷新.{0,6}例外",
-                         "2.6 没把刷新摘出去 —— 和 auto 收尾自相矛盾")
-        self.assertIn("/job-refresh", seg, "2.6 没指向那条单独的命令")
+    def test_daily_refresh_is_the_only_exception(self):
+        from tests.test_the_inbound_half_is_covered import online_section
+        section = online_section(RESUME)
+        row, = [line for line in section.splitlines() if line.startswith("|") and "最近刷新" in line]
+        self.assertRegex(row, r"活跃时间.*(?:每天|每日)")
+        self.assertRegex(section, r"除了[^。]*刷新[^。]*没有[^。]*改|刷新[^。]*例外")
+        self.assertIn("/job-refresh", section)
+        self.assertRegex(section, r"不改内容[^。]*设置[^。]*不付费[^。]*不代投")
 
     def test_auto_still_reports_the_four_numbers(self):
         """原来那份总账答的是另一件事，不许被这次加的挤掉。"""

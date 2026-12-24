@@ -42,17 +42,10 @@ APPLY = ROOT / "workflows" / "job-apply.md"
 
 
 def batch_section() -> str:
-    """`### --top N` 那一整节，到下一个同级标题为止。
-
-    **不要用固定字数的窗口。** 原来这里写 `doc[i:i+3000]`，那一节后来补了选岗口径、
-    兜底路径与「批量不回头问」几段，长度翻倍——于是「停手条件」掉出窗口，
-    测试红了，而文档一个字都没少。固定窗口断言会随着文档变长而假报警，
-    正是本仓库反复吃过亏的那种脆断言。
-    """
     text = APPLY.read_text(encoding="utf-8")
-    m = re.search(r"^###\s+`--top N`.*?(?=^###\s|\Z)", text, re.S | re.M)
-    assert m, "apply.md 里找不到 `--top N` 那一节 —— 改标题了？"
-    return m.group(0)
+    block, = [b for b in re.split(r"(?m)^###\s+", text)
+              if all(term in b for term in ("--top", "dupOf", "materials", "applied", "outreach.md"))]
+    return block.replace("*", "").replace("`", "")
 
 
 def app() -> str:
@@ -115,15 +108,9 @@ class TheCommandTheyAreToldToRunActuallyExists(unittest.TestCase):
 
     def test_apply_defines_the_gate(self):
         seg = batch_section()
-        self.assertIn("闸门", seg,
-                      "批量模式没有闸门 —— 会把最贵的那段花在读完 JD 才发现不该投的岗上")
-        for w in ("值得投", "不建议"):
-            self.assertIn(w, seg, f"闸门没说清「{w}」这一档怎么办")
-
-    def test_apply_defines_a_stop_condition(self):
-        """批量最怕闷头跑完 20 个。环境坏了要停、整批都不过也要停。"""
-        seg = batch_section()
-        self.assertIn("停手条件", seg, "批量模式没有停手条件")
+        self.assertRegex(seg, r"\|[^|\n]*值得投[^|\n]*\|[^|\n]*开场白")
+        self.assertRegex(seg, r"\|[^|\n]*可以考虑[^|\n]*\|[^|\n]*开场白.*投前必问")
+        self.assertRegex(seg, r"\|[^|\n]*不建议[^|\n]*\|[^|\n]*停.*evaluation\.md.*seen_jobs\.json")
 
     def test_the_selection_reads_the_panels_own_snapshot(self):
         """选岗必须读面板那份快照，不能照着 `seen_jobs.json` 自己再筛一遍。
@@ -155,33 +142,14 @@ class TheCommandTheyAreToldToRunActuallyExists(unittest.TestCase):
         seg = batch_section()
         for w in ("跳过", "不建议", "skipped", "已有目录"):
             self.assertIn(w, seg, f"兜底口径没排除「{w}」那一类")
-        self.assertIn("公司不同就不要合并", seg,
-                      "兜底没说清跨公司不许合并 —— 同一份 JD 模板会被不同雇主复用")
+        self.assertRegex(seg, r"(?:公司不同|不同公司|跨公司)[^。]*(?:不|禁止|勿)[^。]*合并")
 
     def test_a_disappointing_verdict_is_not_a_stop_condition(self):
-        """「连续 N 个没过闸门」不许再作为中止批量的理由。
-
-        没过闸门的岗**照样是产出**：落了评估、深评结论写回了库、从待评堆里出去了。
-        把它当失败中止，等于用户要了 20 个、你给了 13 个。
-
-        实测就是这么用错的：跑到第 13 个时连续 5 个「可以考虑」于是停下，
-        而剩下 7 个里恰恰有一个技能分 73（全批最高）、只被薪资压住的岗——
-        中途停手把它埋了。用户原话：「apply 让你跑，你就继续，不要因为结论而停止」。
-
-        真正该停的只有「同一个错误连续 2 次」（环境坏了，跑不下去）与「用户喊停」。
-        """
-        seg = batch_section()
-        i = seg.find("停手条件")
-        self.assertNotEqual(i, -1, "批量这一节没有停手条件了")
-        block = seg[i:]
-        self.assertNotRegex(
-            block, r"连续\s*\d+\s*个都?没过闸门\s*\*{0,2}\s*——[^\n]*停",
-            "「连续 N 个没过闸门就停」又回来了 —— 那是把产出当失败")
-        self.assertIn("不是停手条件", block,
-                      "没写明「结论不理想不是停手条件」，下次还会照旧中止")
-        # 真正的两条要还在
-        self.assertIn("同一个错误连续", block, "环境类停手条件不见了")
-        self.assertIn("用户喊停", block)
+        block = batch_section()
+        self.assertNotRegex(block, r"连续\s*\d+\s*个都?没过闸门[^。\n]*停")
+        self.assertRegex(block, r"(?:结论|结果)[^。]*不理想[^。]*不[^。]*停")
+        self.assertRegex(block, r"同一.*错误.*连续.*(?:2|两)\s*次")
+        self.assertRegex(block, r"用户(?:喊|叫|要求|主动)?停")
 
     def test_the_batch_still_writes_the_join_key(self):
         """批量产出必须带「职位链接」——那是材料接回职位列表的唯一键。

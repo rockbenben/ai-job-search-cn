@@ -169,47 +169,31 @@ class ItIsADifferentQuestionFromTheStopList(unittest.TestCase):
                     G.off_direction_words(box, key=G.PICK))
         self.assertEqual(pick.get("甲词"), 30)
 
-    def test_the_difference_is_written_down(self):
-        """**要那句分工本身，不是附近出现过「query_yield」这几个字。**
-        第一版就是后者：变异只删掉那句断言，两个锚点在下一行照样在，绿。"""
-        src = (ROOT / "tools" / "gap_split.py").read_text(encoding="utf-8")
-        i = src.index("def off_direction_words(")
-        # **先把折行压平。** 中文散文在源码里是折着写的，一个句子中间会带
-        # 换行加缩进，按原样匹配必然落空 —— 而那不是文档的问题，是断言的问题。
-        seg = " ".join(src[i:i + 2200].split())
-        self.assertIn("不是同一件事", seg, "没说清和停用清单的分工")
-        self.assertIn("那边问「这个词 出过可投的岗吗」", seg, "没说那边问什么")
-        self.assertIn("这边问「这个词抓来的岗在不在他赛道上」", seg, "没说这边问什么")
-        self.assertIn("只有 `AI工具` 重合", seg, "没留下实测的量")
-
-    def test_the_stop_list_still_exists(self):
-        """这条分工的另一半。它没了，上面那段解释就成了无主之谈。"""
-        src = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
-        self.assertIn("该停一停的词", src)
+    def test_stopping_and_changing_direction_are_independent(self):
+        n = max(Q.DEAD_MIN_N, 30)
+        # A word can produce off-direction jobs and a high match, or neither.
+        for high, off in ((True, True), (False, True), (True, False), (False, False)):
+            with self.subTest(high=high, off=off):
+                rows = [_e(50 if off else 90, 30 if off else 80, "甲词") for _ in range(n)]
+                if high:
+                    rows[0]["rank_verdict"] = "值得投"
+                stop = Q.dead_ends({"甲词": {next(iter(Q.PORTALS)): rows}})
+                wrong = G.off_direction_words(G.split(dict(enumerate(rows))))
+                self.assertEqual(bool(stop), not high)
+                self.assertEqual(bool(wrong), off)
+                if wrong:
+                    self.assertEqual(wrong[0], ("甲词", n, n))
 
 
 class TheWorkflowTellsTheExecutorToReadThemOut(unittest.TestCase):
-    """算了不念等于没算 —— 这个仓库反复出现的那一族。"""
-
-    def test_it_says_to_read_the_words_out(self):
-        """**要那句祈使，不是「跑偏最多的几个词」这几个字出现过。**
-        第一版验的是后者，而它在解释段里也有一份 —— 删掉指令照样绿。"""
-        self.assertIn("把 `gap_split` 报的那几个词一并念给他", UPSKILL,
-                      "没让执行者把那几个词说出来")
-        self.assertIn("off_direction_words", UPSKILL, "没说清判据在哪")
-        self.assertRegex(UPSKILL, r"「先调搜索词」不说改哪个词，等于把活推回给他自己猜")
-
-    def test_it_gives_the_command(self):
-        i = UPSKILL.index("「选岗问题」那格 ≥「可以靠学」那格")
-        self.assertIn("/job-setup --section search", UPSKILL[i:i + 1200])
-
-    def test_rescraping_before_narrowing_is_called_out(self):
-        """词没换，重抓一遍只会抓回同一批 —— 原来那条先让人去 /job-scrape。"""
-        self.assertRegex(UPSKILL, r"词没换，重抓一遍只会抓回同一批")
-
-    def test_it_still_says_this_is_a_hint_not_a_block(self):
-        """原有的规矩：用户说「还是要学习计划」就照常出。"""
-        self.assertIn("这是提示，不是拦截", UPSKILL)
+    def test_wrong_direction_leads_to_search_review_before_rescraping(self):
+        from tests._rule_sections import section
+        rule = section(UPSKILL, "gap_split.py", "off_direction_words")
+        self.assertRegex(rule, r"选岗问题.{0,12}(?:≥|不少于|大于等于).{0,8}可以靠学.{0,40}/job-setup --section search")
+        self.assertRegex(rule, r"gap_split.{0,12}词.{0,10}(?:念|告诉|报|列)")
+        self.assertRegex(rule, r"不.{0,6}(?:停|擅自)")
+        self.assertRegex(rule, r"(?:没换|未改|不变).{0,8}(?:重抓|再抓).{0,10}(?:同一批|重复)")
+        self.assertRegex(rule, r"用户.{0,12}(?:继续|照常)")
 
 
 if __name__ == "__main__":

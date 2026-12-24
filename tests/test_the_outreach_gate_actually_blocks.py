@@ -159,49 +159,32 @@ class ScanningNothingIsNotPassing(unittest.TestCase):
 
 
 class TheWorkflowActuallyRunsIt(unittest.TestCase):
-    """工具存在 ≠ 有人跑它。那正是这道闸门要修的病。
-
-    ## 它为什么装在 `/job-auto` 而不是 `/job-apply`
-
-    第一版装在了 `job-apply.md` 里，当场被三条既有测试拦下
-    （`test_no_python_sneaks_in`、`test_apply_still_has_no_python`、
-    `test_the_batch_does_not_introduce_a_python_dependency`）——
-    **`/job-apply` 承诺不依赖 Python**，原话是「没装 Python 的人就用不了它了」。
-
-    仓库对同一件事早有样板：「落盘前对一眼小节」那一步就是
-    **单岗肉眼对、批量跑工具、审计兜底**三层，而且那段自己写着
-    「这里不写它，因为 `/job-apply` 承诺不依赖 Python」。照抄它的形状就对了。
-    """
-
     AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
     APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 
-    def test_job_auto_runs_it_per_batch(self):
-        self.assertIn("python tools/check_outreach.py", self.AUTO,
-                      "/job-auto 没有跑这条 —— 判据回到了只有自检")
+    def test_batch_gate_precedes_writeback_and_shares_the_section_scope(self):
+        import re
+        section, = re.finditer(r"(?m)^([ \t]*)python tools/audit_pipeline\.py --sections (.*)$", self.AUTO)
+        check, = re.finditer(r"(?m)^([ \t]*)python tools/check_outreach\.py (.*)$", self.AUTO)
+        end, = re.finditer(r"(?m)^([ \t]*)python tools/writeback\.py --apply", self.AUTO)
+        self.assertLess(section.start(), check.start())
+        self.assertLess(check.start(), end.start())
+        self.assertEqual(section.group(1), check.group(1))
+        self.assertGreater(len(check.group(1)), len(end.group(1)))
+        for command in (section, check):
+            self.assertRegex(command.group(2), r"(?:这|本|当)批")
+        self.assertRegex(self.AUTO[check.end():end.start()], r"非零[^。\n]*(?:重跑|重查|复查)")
 
-    def test_it_runs_in_the_same_block_as_the_sections_check(self):
-        """要和 `--sections` 同一批跑 —— 那一格的语境是「这一批还在手里」。
-        挪到收尾那段就变成第三道网了，材料早落盘。"""
-        i = self.AUTO.index("python tools/audit_pipeline.py --sections")
-        j = self.AUTO.index("python tools/check_outreach.py")
-        self.assertLess(abs(j - i), 900, "两条检查离得太远，不在同一批的语境里了")
-        self.assertLess(j, self.AUTO.index("收尾（无条件）"), "掉到收尾去了")
-
-    def test_apply_stays_python_free_but_still_says_to_check(self):
-        """单岗那条路不许出现 python 命令，**但也不能因此就不查**。"""
-        self.assertNotRegex(self.APPLY, r"python\s+tools/check_outreach",
-                            "/job-apply 又引入 Python 依赖了")
-        self.assertIn("落盘前把话术对一遍禁语", self.APPLY,
-                      "单岗那条路连「对一遍」这一步都没有了")
-
-    def test_apply_points_at_the_batch_net(self):
-        """指出批量有兜底，否则读的人以为只有自己这一眼。
-        判据抄的是兄弟条目 `test_apply_points_at_the_batch_net`。"""
-        i = self.APPLY.index("### 落盘前把话术对一遍禁语")
-        seg = self.APPLY[i:self.APPLY.index("### 落盘\n")]
-        self.assertIn("每批写完盘就跑一条逐份检查", seg)
-        self.assertIn("不依赖 Python", seg)
+    def test_single_job_reviews_before_saving_and_points_to_batch_guard(self):
+        import re
+        self.assertNotRegex(self.APPLY, r"python\s+tools/check_outreach")
+        sections = re.split(r"(?m)^###\s", self.APPLY)
+        seg, = [s for s in sections if "06-outreach-templates.md" in s
+                and "03-writing-style.md" in s and "/job-auto" in s]
+        self.assertRegex(seg, r"(?:写盘|落盘|保存)(?:之)?前")
+        self.assertRegex(seg, r"每批[^。]*逐份[^。]*检查")
+        self.assertRegex(seg, r"(?:不依赖|无需|不需要)\s*Python")
+        self.assertRegex(seg, r"(?:单岗|单个岗位)[^。]*(?:一眼|人工|自己|自行)")
 
     def test_the_tool_ships(self):
         """新工具忘了 `git add` 是静默故障 —— 本机全绿，发出去是坏的。

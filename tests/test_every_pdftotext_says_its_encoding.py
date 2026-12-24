@@ -27,6 +27,10 @@ Python 里），两次都漏了这个参数，两次都得到「汉字占比 0%�
   执行者学「该跑什么」的权威入口。
 """
 import pathlib
+import sys
+import tempfile
+from unittest.mock import patch
+from tools import verify_pdf as pdf
 import re
 import subprocess
 import unittest
@@ -92,23 +96,39 @@ class EveryCodeInvocationDeclaresIt(unittest.TestCase):
         self.assertEqual(bad, [],
                          f"这些地方调 pdftotext 没带 `-enc UTF-8`：{bad}")
 
-    def test_the_page_count_fallback_carries_it(self):
-        """实测补的就是这一处。"""
-        src = (ROOT / "tools" / "verify_pdf.py").read_text(encoding="utf-8")
-        i = src.index('.count("\\f")')
-        self.assertIn('"-enc", "UTF-8"', src[max(0, i - 300):i])
-
-    def test_the_text_extraction_still_carries_it(self):
-        src = (ROOT / "tools" / "verify_pdf.py").read_text(encoding="utf-8")
-        self.assertIn('["pdftotext", "-layout", "-enc", "UTF-8"', src)
+    def test_both_readers_request_utf8_and_use_the_same_pdf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "中文 简历.pdf"
+            path.touch()
+            missing = pdf.VerificationError("不可用", missing_tool="pdfinfo")
+            with patch.object(pdf, "run_tool", side_effect=[missing, "甲\f乙\f", "中文简历"]) as run:
+                pdf.verify_pdf(path, expected_pages=2, required_text=["中文简历"])
+            info, fallback, text = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(info, ["pdfinfo", str(path)])
+            for args in (fallback, text):
+                self.assertEqual(args[0], "pdftotext")
+                self.assertEqual(args[-2:], [str(path), "-"])
+                self.assertEqual(args.count("-enc"), 1)
+                self.assertEqual(args[args.index("-enc") + 1], "UTF-8")
+            self.assertIn("-layout", text)
 
     def test_run_tool_still_decodes_as_utf8(self):
-        """两端要一致：命令按 UTF-8 输出，解码也按 UTF-8。少一边就白搭。"""
-        src = (ROOT / "tools" / "verify_pdf.py").read_text(encoding="utf-8")
-        i = src.index("def run_tool(")
-        seg = src[i:src.index("\ndef ", i + 10)]
-        self.assertIn('encoding="utf-8"', seg)
-        self.assertIn("cp936", seg, "那条 cp936 的教训被删掉了")
+        sample = "简历资料"
+        data = sample.encode("utf-8")
+        self.assertNotEqual(data.decode("cp936", errors="replace"), sample)
+        with patch.object(subprocess, "run", wraps=subprocess.run) as execute:
+            got = pdf.run_tool([sys.executable, "-c", f"import sys; sys.stdout.buffer.write({data!r})"])
+        self.assertEqual(execute.call_args.kwargs["encoding"].lower(), "utf-8")
+        self.assertEqual(got, sample)
+
+
+def encoding_rule(row):
+    text = re.sub(r"[`*]", "", row)
+    return (re.search(r"(?:-enc\s+UTF-8|UTF-8)[^。]{0,9}(?:不是可选|必需|必须|不可省|不能省|不得省|强制)|(?:必须|务必|强制)[^。]{0,8}-enc\s+UTF-8", text)
+            and not re.search(r"(?:可以省略|可选参数|无需指定|建议省略)", text)
+            and re.search(r"cp936|GBK|中文\s*Windows", text, re.I)
+            and re.search(r"汉字|中文字符|乱码|中文占比", text)
+            and re.search(r"误判|误报|假警报|假阳性|错判", text))
 
 
 class EveryDocumentedCommandDeclaresIt(unittest.TestCase):
@@ -119,35 +139,24 @@ class EveryDocumentedCommandDeclaresIt(unittest.TestCase):
         self.assertEqual(bad, [],
                          f"这些文档里的 pdftotext 命令没带 `-enc UTF-8`：{bad}")
 
-    def test_the_capability_table_names_the_flag(self):
-        """工具中立的执行者只读这张表 —— 表里漏了，它就会敲一条错的。"""
+    def test_pdf_capability_requires_utf8_and_explains_the_risk(self):
         doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        i = doc.index("| PDF 编译与文本层校验 |")
-        row = doc[i:doc.index("\n", i)]
-        self.assertIn("pdftotext -layout -enc UTF-8", row)
+        row, = [line for line in doc.splitlines() if line.startswith("|") and "pdftotext" in line]
+        self.assertTrue(encoding_rule(row))
+        self.assertRegex(row, r"pdftotext\s+-layout\s+-enc\s+UTF-8\b")
+        self.assertFalse(encoding_rule(row.replace("-enc UTF-8", "-enc GBK")))
+        alternative = "中文 Windows 必须指定 -enc UTF-8，避免乱码造成误判。"
+        self.assertTrue(encoding_rule(alternative))
+        for removed in ("必须", "中文 Windows", "乱码", "误判"):
+            self.assertFalse(encoding_rule(alternative.replace(removed, "")))
 
-    def test_the_capability_table_says_it_is_not_optional(self):
-        doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        i = doc.index("| PDF 编译与文本层校验 |")
-        row = doc[i:doc.index("\n", i)]
-        self.assertIn("不是可选的", row)
-        self.assertIn("cp936", row)
-
-    def test_the_capability_table_says_what_goes_wrong(self):
-        """只说「要带」，下一个人还是会觉得可有可无。"""
-        doc = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        i = doc.index("| PDF 编译与文本层校验 |")
-        row = doc[i:doc.index("\n", i)]
-        self.assertIn("没有汉字", row)
-        self.assertIn("假警报", row)
-
-    def test_the_workflows_that_already_had_it_still_do(self):
-        for rel, n in (("workflows/job-apply.md", 2),
-                       ("workflows/job-resume.md", 1)):
-            with self.subTest(rel=rel):
-                txt = (ROOT / rel).read_text(encoding="utf-8")
-                self.assertGreaterEqual(
-                    txt.count("pdftotext -layout -enc UTF-8"), n)
+    def test_resume_and_cover_letter_have_distinct_extractions(self):
+        apply, resume = [(ROOT / "workflows" / f"job-{name}.md").read_text(encoding="utf-8")
+                         for name in ("apply", "resume")]
+        command = r"pdftotext\s+-layout\s+-enc\s+UTF-8\b"
+        self.assertRegex(resume, command)
+        for artifact in ("resume", "cover-letter"):
+            self.assertRegex(apply.replace("\\\n", " "), command + rf"[^\n]*{artifact}\.pdf")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

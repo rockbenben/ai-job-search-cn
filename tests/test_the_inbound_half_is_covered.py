@@ -15,6 +15,7 @@
 这一节里没有一项是工具能改的，全在平台的登录态后面，很容易被写成一段
 「建议你去检查一下」的空话。
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -22,16 +23,28 @@ ROOT = Path(__file__).resolve().parents[1]
 RESUME = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
 
 
+def online_section(doc):
+    section, = [s for s in re.split(r"(?m)^#{2,3} ", doc)
+                if "在线简历" in s and "公开范围" in s and "/job-refresh" in s]
+    return section.replace("*", "")
+
+
 class TheInboundHalfIsCovered(unittest.TestCase):
-    def test_there_is_a_step_for_the_online_profile(self):
-        self.assertIn("2.6", RESUME, "少了在线简历那一步")
-        self.assertIn("在线简历", RESUME)
-        self.assertIn("六项检查", RESUME, "步骤数没跟着改——数和内容对不上")
+    def test_online_audit_belongs_to_the_six_checks(self):
+        audit, = [s for s in re.split(r"(?m)^## ", RESUME) if "公开范围" in s and "/job-refresh" in s]
+        self.assertEqual(len(re.findall(r"(?m)^### ", audit)), 6)
+        self.assertRegex(audit.splitlines()[0], r"(?:六|6)\s*项检查")
+        self.assertIn("在线简历", online_section(audit))
+
+    def test_locator_never_reads_other_sections(self):
+        block = "### 平台核对\n在线简历 公开范围 /job-refresh\n"
+        self.assertNotIn("必须改", online_section(block + "## 报告\n必须改"))
+        with self.assertRaises(ValueError):
+            online_section(block.replace("公开范围", "") + "### 后续\n公开范围")
 
     def test_it_says_which_direction_it_covers(self):
         """要说清这一节管的是**反方向**，否则读者以为又在说那份 PDF。"""
-        self.assertRegex(RESUME, r"简历库里搜|主动搜|搜简历",
-                         "没说清 HR 是反过来搜人的")
+        self.assertRegex(self._section(), r"简历库里搜|主动搜|搜简历")
 
     def test_the_settings_that_make_you_invisible_are_named(self):
         """具体是哪几项。少一项，用户就在那一项上一直看不见自己。"""
@@ -41,35 +54,18 @@ class TheInboundHalfIsCovered(unittest.TestCase):
                 ("刷新", "搜索结果基本按最近活跃排"),
                 ("屏蔽现任公司", "在职的人不开这个，现公司能搜到你")):
             with self.subTest(item=item):
-                self.assertIn(item, RESUME, f"漏了「{item}」：{why}")
+                self.assertIn(item, self._section(), f"漏了「{item}」：{why}")
 
     @staticmethod
     def _section():
-        """2.6 那一节的正文。**锚标题，不锚「2.6」这两个字**。
-
-        原来三处都写 `RESUME[RESUME.index("2.6"):]` —— 而文件里第一个「2.6」
-        是第 19 行的**前向引用**（「见下面 2.6」），于是切出来的是
-        **从第 19 行到文件末尾**，几乎是整份文档。
-
-        实测代价（2026-08-23）：把 2.6 节内的「没查」「必须改」全删掉，
-        `test_it_does_not_pretend_to_have_checked` 与
-        `test_the_findings_have_somewhere_to_go` **照样全绿** ——
-        那两个词在文件别处各有 2 处和 4 处，断言落在了别人的文字上。
-        整节删掉时是**另外**几条（对着整份文档的 `assertIn`）在兜底，
-        这三条一直是空转的。
-        """
-        import re as _re
-        i = RESUME.index("### 2.6 在线简历")
-        m = _re.search(r"^### ", RESUME[i + 10:], _re.M)
-        return RESUME[i:i + 10 + m.start()] if m else RESUME[i:]
+        return online_section(RESUME)
 
     def test_both_degradation_paths_are_written(self):
-        """有浏览器就去看，没有就给清单 —— 两条都要在，且都要落到具体动作。"""
         seg = self._section()
-        self.assertIn("有浏览器能力时", seg, "没写有浏览器时怎么做")
-        self.assertIn("没有浏览器能力时", seg, "没写没有浏览器时怎么做")
-        self.assertRegex(seg, r"只读|不要动任何设置",
-                         "没写明是只读——工具不该替用户改平台设置")
+        self.assertRegex(seg, r"有浏览器[^。]*只读[^。]*实际取值")
+        self.assertRegex(seg, r"(?:没有|缺少|无)浏览器[^。]*表[^。]*(?:自己|自行)")
+        self.assertRegex(seg, r"不(?:要|得)?动[^。]*设置")
+        self.assertNotRegex(seg, r"(?:直接|自动|代为)修改设置")
 
     def test_it_does_not_pretend_to_have_checked(self):
         """查不了的要如实说没查。「没查」和「查过没有」是两件事。"""

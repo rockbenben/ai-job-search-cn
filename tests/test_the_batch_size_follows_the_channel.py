@@ -48,12 +48,15 @@ class TheCliLaneKeepsItsCap(unittest.TestCase):
     def test_the_cli_default_is_still_twelve(self):
         self.assertEqual(fd.DEFAULT_LIMIT, 12)
 
-    def test_it_says_where_the_number_came_from(self):
-        """这个数的出处要写在它旁边 —— 不然下一个人只看到一个裸常数。"""
-        src = (ROOT / "tools" / "fetch_details.py").read_text(encoding="utf-8")
-        i = src.index("DEFAULT_LIMIT = 12")
-        self.assertIn("CLI", src[max(0, i - 1200):i],
-                      "没写清 12 是给猎聘 CLI 定的")
+    def test_timing_table_scopes_limit_to_cli_and_preserves_browser_range(self):
+        import re
+
+        workflow = (ROOT / "workflows/job-rank.md").read_text(encoding="utf-8")
+        table, = [block for block in workflow.split("\n\n")
+                  if "RATE_LIMITED" in block and "CLI" in block and "浏览器" in block]
+        self.assertRegex(table, rf"猎聘\s*CLI[^\n]*RATE_LIMITED[^\n]*\|\s*{fd.DEFAULT_LIMIT}\b[^\n]*停")
+        lo, hi = re.search(r"猎聘[^|\n]*浏览器[^\n]*?(\d+)[-~至](\d+)", table).groups()
+        self.assertIn(fd.BROWSER_BATCH["liepin-browser"], range(int(lo), int(hi) + 1))
 
 
 class TheBrowserLanesGetTheirOwnNumbers(unittest.TestCase):

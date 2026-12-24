@@ -272,9 +272,8 @@ class ThePanelCanRecordIt(unittest.TestCase):
                       API)
 
     def test_the_type_says_the_field_may_be_absent(self):
-        i = TYPES.index("resumeStale?: number;")
-        seg = flat(TYPES[max(0, i - 800):i])
-        self.assertRegex(seg, r"没记过时这个字段不在")
+        self.assertRegex(TYPES, r"\bresumeStale\?\s*:\s*number\b")
+        self.assertNotRegex(TYPES, r"\bresumeStale\s*:\s*number\b")
 
 
 class TheSelfcheckSaysItWhenItMatters(unittest.TestCase):
@@ -431,10 +430,15 @@ class WhereToClickIsDefinedOnce(unittest.TestCase):
     def test_the_workflow_does_not_redraw_the_table(self):
         """工作流不许再画一张同样的表。判据是表头里同时出现那几列 ——
         「四个按钮长得像刷新」那张表另一个表头，不会被误伤。"""
-        step1 = self.WF[self.WF.index("## Step 1"):self.WF.index("## Step 2")]
-        for head in ("| 平台 |", "网页能不能刷"):
-            self.assertNotIn(head, step1,
-                             f"Step 1 又画了一张渠道表（{head}）—— 正本在 WEB_REFRESH")
+        import resume_refresh as rr
+
+        instructions, = [s for s in re.split(r"(?m)^## ", self.WF) if "WEB_REFRESH" in s]
+        for line in instructions.splitlines():
+            if line.strip().startswith("|"):
+                key = line.strip().split("|")[1].strip(" *`")
+                self.assertNotIn(key, rr.WEB_REFRESH)
+                self.assertNotIn(key, ("平台", "渠道", "网站"))
+                self.assertNotRegex(line, r"网页[^|]*(?:能不能|是否)[^|]*刷")
 
     def test_the_workflow_points_at_the_single_source(self):
         self.assertIn("WEB_REFRESH", self.WF, "工作流没说正本在哪")

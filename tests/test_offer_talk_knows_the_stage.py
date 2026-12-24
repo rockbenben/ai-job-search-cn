@@ -13,6 +13,7 @@
 这是同一条轴上的第三处：简历章节顺序（`05`）、季节日历（`season_note`）、
 这里。**工具是照「有经验的社招」写的**，每处都要单独补。
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -21,9 +22,8 @@ OFF = (ROOT / "workflows" / "job-offer.md").read_text(encoding="utf-8")
 
 
 def _grad() -> str:
-    i = OFF.index("### 应届生：上面那三个数里有一个不存在")
-    return OFF[i:OFF.index("\n### ", i + 4)]
-
+    block, = [s for s in re.split(r"(?m)^#{2,3} ", OFF) if "三方协议" in s and "签字费" in s and "档位制" in s]
+    return block
 
 class TheMissingNumberIsCalledOut(unittest.TestCase):
     def test_the_table_row_flags_it(self):
@@ -34,12 +34,7 @@ class TheMissingNumberIsCalledOut(unittest.TestCase):
         全漏掉 —— 实测活动用户那一行写的是「不报：自有公司经营所得」，
         而他的求职状态是「离职」。判据改成「表里说了这一格常常填不出」。
         """
-        i = OFF.index("涨幅的分母")
-        seg = OFF[i:i + 220]
-        self.assertIn("这一格常常给不出一个数", seg,
-                      "「当前」那一格没标出它常常填不出来")
-        self.assertIn("判据是填不出数，不是身份", seg,
-                      "又退回按身份分流了 —— 那会漏掉非应届的那几种")
+        self.assertRegex(OFF, r"涨幅的分母[^\n]*(?:给不出|填不出)[^\n]*不是身份")
 
     def test_the_branch_starts_from_the_profile_field(self):
         """判据和季节日历同源 —— 认「求职状态」，不猜。"""

@@ -29,9 +29,13 @@ IV = (ROOT / "workflows" / "job-interview.md").read_text(encoding="utf-8")
 
 
 def _stage_map() -> str:
-    i = PREP.index("## 一、国内面试阶段地图")
-    m = re.search(r"^## ", PREP[i + 5:], re.M)
-    return PREP[i:i + 5 + m.start()] if m else PREP[i:]
+    from tests._rule_sections import raw_section
+    return raw_section(PREP, "在线测评", "笔试", "交叉面", "谈薪", depth=2)
+
+
+def interview_questions():
+    from tests._rule_sections import raw_section
+    return raw_section(IV, "07-interview-prep.md", "在线测评", "交叉面")
 
 
 class TheStageMapSaysItIsNotIndexedByOrdinal(unittest.TestCase):
@@ -46,23 +50,22 @@ class TheStageMapSaysItIsNotIndexedByOrdinal(unittest.TestCase):
 
     def test_the_merged_rounds_caveat_survives(self):
         """「可能合并或跳过其中几关」是这条规矩的前提，不许被挤掉。"""
-        self.assertIn("可能合并或跳过其中几关", _stage_map())
+        self.assertRegex(_stage_map(), r"合并.{0,6}跳过")
 
 
 class TheWorkflowAsksTheResolvingQuestion(unittest.TestCase):
     def _seg(self):
-        i = IV.index("**问清楚这次面试是什么**")
-        return IV[i:i + 900]
+        return interview_questions()
 
     def test_who_is_interviewing_is_not_optional_any_more(self):
         """原来那一问是括号里的「知道名字和职务的话一并问」——
         而它才是决定整份准备包怎么分流的那一项。"""
         seg = self._seg()
-        self.assertIn("**谁来面**", seg, "「谁来面」还是可选的附带项")
+        self.assertRegex(seg, r"谁来面|面试官.{0,6}(职务|角色)", "「谁来面」还是可选的附带项")
         self.assertNotIn("知道名字和职务的话一并问", seg)
 
     def test_it_says_the_ordinal_is_not_the_answer(self):
-        self.assertRegex(self._seg(), r"他多半会答「二面」|那不是性质")
+        self.assertRegex(self._seg(), r"序数.{0,12}(?:没有|不能|不代表).{0,8}(?:映射|阶段|性质)")
 
     def test_it_does_not_draw_its_own_table(self):
         """判据只有一份。把序数→性质写成表就是伪造那个映射 ——
@@ -86,7 +89,7 @@ class TheWorkflowAsksTheResolvingQuestion(unittest.TestCase):
 
     def test_step_three_still_branches_on_nature(self):
         """这一步的全部意义就是喂给 Step 3 那个分流。它没了就白问。"""
-        self.assertIn("**这一关是什么性质**", IV)
+        self.assertRegex(IV, r"性质.{0,5}分流")
 
 
 class TheStageListItselfIsUnchanged(unittest.TestCase):
@@ -103,7 +106,7 @@ class TheStageListItselfIsUnchanged(unittest.TestCase):
 
     def test_the_workflow_still_lists_them_when_asking(self):
         """Step 1 问的时候要把清单摆出来 —— 用户不知道有「交叉面」这种东西。"""
-        seg = IV[IV.index("**问清楚这次面试是什么**"):][:1600]
+        seg = interview_questions()
         for st in ("在线测评", "群面", "交叉面", "谈薪"):
             with self.subTest(stage=st):
                 self.assertIn(st, seg)

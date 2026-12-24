@@ -60,92 +60,36 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-class TheFrameworkDecidesWhichNumber(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("### 年限门：")
-        return flat(EVAL[i:EVAL.index("### 专业不符", i)])
-
-    def test_the_section_exists(self):
-        self.assertIn("### 年限门：那个数**带不带领域限定**，决定它是不是门", EVAL)
-
-    def test_all_three_cases_are_covered(self):
-        """三分法缺一格，那一格就回到「各判各的」。"""
-        seg = self._seg()
-        self.assertIn("没有领域限定", seg)
-        self.assertRegex(seg, r"他正在做的那个方向")
-        self.assertRegex(seg, r"他没做过的领域")
-
-    def test_the_domain_case_is_not_a_gate(self):
-        """**锚在那张三分表的第三行上。** 第一版只查这一节里有没有「不是门」
-        四个字，而散文里本来就有 —— 把表格那一行改成「是门」，测试照样绿
-        （变异实测活下来了）。判据在表里，就得比表里那一行。
-        """
-        row = next(x for x in EVAL.splitlines()
-                   if x.startswith("|") and "他没做过的领域" in x)
-        self.assertIn("**不是门**", row)
-        self.assertIn("**不比**", row)
-
-    def test_the_other_two_rows_are_gates(self):
-        """三分表另外两行必须还是门 —— 全判成「不是门」等于把这道门整个拆了。"""
-        for key in ("没有领域限定", "他正在做的那个方向"):
-            row = next(x for x in EVAL.splitlines()
-                       if x.startswith("|") and key in x)
-            with self.subTest(key=key):
-                self.assertIn("**是门**", row)
-
-    def test_it_gives_a_one_line_test(self):
-        """判据要能当场套用，不能只讲道理。"""
-        self.assertRegex(self._seg(),
-                         r"把年数拿掉，剩下的那半句是不是一条领域要求")
-
-    def test_it_says_where_the_gap_goes_instead(self):
-        """只说「不是门」不够——不说它归哪儿，执行者只能自己发明一个去处。"""
-        seg = self._seg()
-        self.assertIn("业务领域", seg)
-
-    def test_it_leans_on_the_rule_already_in_this_file(self):
-        """这一节不是新规矩，是把既有那条落到最常漏的一格。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"行业经验.{0,12}不是门|技术栈、行业经验、专业")
-        self.assertRegex(seg, r"唯一一道长得像「能力够不够」的门")
-
-    def test_qualified_experience_is_not_total_experience(self):
-        self.assertIn("领域年限不足只影响业务领域分", self._seg())
-
-    def test_it_names_the_real_cost(self):
-        """「多标几个 FLAG」和「永久出局」不是一个量级。"""
-        self.assertRegex(self._seg(), r"永久\s*出局")
-
-    def test_the_gate_row_points_here(self):
-        """读的人是在那张表上判的门，规矩写在别处就等于没写。"""
-        i = EVAL.index("| **工作年限** |")
-        row = EVAL[i:EVAL.index("\n", i)]
-        self.assertIn("两个数", row)
-        self.assertIn("年限门：那个数带不带领域限定", row)
+from tests._rule_sections import batch_prompt, section
 
 
-class TheBatchGetsBothNumbers(unittest.TestCase):
-    def test_the_enumeration_asks_for_two(self):
-        """只给一个读数，代理要么永远 PASS 要么见「N 年」即 FAIL。"""
-        i = RANK.index("学历院校 / 工作年限（")
-        seg = flat(RANK[i:i + 400])
-        self.assertIn("两个年限读数都要给", seg)
-        self.assertIn("总年限", seg)
-        self.assertRegex(seg, r"主要方向的年限")
+class ExperienceRequirements(unittest.TestCase):
+    def test_framework_maps_each_requirement_to_its_own_comparison(self):
+        guide = section(EVAL, "总年限", "方向", "业务领域", "FLAG", "FAIL")
+        for condition, comparator, verdict in (
+            ("无领域|没有领域|不限领域", "总年限", "是门"),
+            ("正在做|当前方向|本方向", "(?:那个|该|本)?方向.{0,3}年限", "是门"),
+            ("没做过|无经验|陌生领域", "不比|不比较", "不是门|非硬门"),
+        ):
+            with self.subTest(condition=condition):
+                self.assertRegex(guide, rf"(?:{condition})[^|]*\|\s*(?:{comparator})\s*\|\s*(?:{verdict})")
+        self.assertRegex(guide, r"领域.{0,15}(?:缺口|不足).{0,15}业务领域")
+        self.assertRegex(guide, r"行业经验.{0,24}(?:不是|不作|不当).{0,4}门")
+        gate, = [row for row in EVAL.splitlines() if "总年限" in row and re.match(r"^\|\s*\**工作年限\**\s*\|", row)]
+        for text in (gate, batch_prompt(RANK)):
+            for key in ("总年限", "方向", "领域"):
+                self.assertIn(key, text)
+            self.assertRegex(text, r"差\s*1\s*年以内.{0,6}FLAG.{0,6}(?:非|不是|不判)\s*FAIL")
 
-    def test_it_says_what_breaks_with_only_one(self):
-        i = RANK.index("学历院校 / 工作年限（")
-        seg = flat(RANK[i:i + 400])
-        self.assertRegex(seg, r"给总年限就永远 PASS")
-        self.assertRegex(seg, r"给方向年限就见「N 年」即 FAIL")
-
-    def test_it_points_at_the_framework_section(self):
-        i = RANK.index("学历院校 / 工作年限（")
-        self.assertIn("年限门：那个数带不带领域限定", RANK[i:i + 400])
-
-    def test_the_tolerance_survived_the_edit(self):
-        """这一格原来就有的那条别被挤掉。"""
-        self.assertIn("差 1 年以内是 FLAG 不是 FAIL", RANK)
+    def test_only_domain_requirements_with_enough_total_experience_are_reclassified(self):
+        for requirement, total, expected in (
+            ("5年以上工作经验", 5, False), ("5年以上相关经验", 7, False),
+            ("5年以上智能座舱产品经验", 4, False), ("5年以上智能座舱产品经验", 5, True),
+            ("5年以上智能座舱产品经验", 6, True), ("智能座舱产品经验", 10, False),
+        ):
+            with self.subTest(requirement=requirement, total=total):
+                actual, _ = _cli.years_gate_is_domain_only(requirement, total)
+                self.assertEqual(actual, expected)
 
 
 class TheTemplateLineIsMachineReadable(unittest.TestCase):

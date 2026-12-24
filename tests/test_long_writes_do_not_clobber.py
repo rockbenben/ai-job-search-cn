@@ -81,11 +81,20 @@ class StaleWritesAreRefused(unittest.TestCase):
             self.fail("没抛 StaleWrite")
         except _cli.StaleWrite as e:
             self.assertIn("被改过了", str(e), "报错没说清发生了什么")
-        self.assertIn("重新读一次", _cli.StaleWrite.__doc__ or "",
-                      "给库调用方的下一步没了")
-        import inspect
-        self.assertIn("再跑一遍", inspect.getsource(_cli.run_cli),
-                      "给命令行用户的下一步没了")
+        import io
+        from contextlib import redirect_stderr
+        stale = _cli.StaleWrite("文件已变更")
+        self.assertRegex(_cli.StaleWrite.__doc__ or "", "重新读|重读|再次读")
+
+        def conflict(argv):
+            raise stale
+
+        output = io.StringIO()
+        with redirect_stderr(output):
+            self.assertEqual(_cli.run_cli(conflict, []), 2)
+        self.assertIn(str(stale), output.getvalue())
+        self.assertRegex(output.getvalue(), "再跑|重跑|重新执行")
+        self.assertNotIn("Traceback", output.getvalue())
 
 
 class TheToolsThatHoldTheStoreUseIt(unittest.TestCase):
@@ -99,10 +108,11 @@ class TheToolsThatHoldTheStoreUseIt(unittest.TestCase):
 
     def test_the_rank_workflow_says_so(self):
         wf = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("写回前先确认这期间没人动过库", wf)
-        self.assertIn("StaleWrite", wf)
-        # 重试的正确做法要写出来——直接重试等于把用户那一下再抹一次
-        self.assertIn("不要直接重试", wf)
+        from tests._batch_rules import section
+        rule = section(wf, "StaleWrite", "版本")
+        self.assertRegex(rule, r"StaleWrite[^。]*(?:不|禁止|勿)[^。]*(?:重试|重写)")
+        self.assertRegex(rule, r"(?:重读|重新读)[^。]*跳过[^。]*下线[^。]*深评[^。]*提交")
+        self.assertRegex(rule, r"(?:禁止|不得|不可)[^。]*整库覆盖")
 
 
 class LongWritersCarryTheStamp(unittest.TestCase):

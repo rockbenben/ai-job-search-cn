@@ -32,34 +32,15 @@ import audit_pipeline as AP  # noqa: E402
 from _srcscan import strip_comments  # noqa: E402
 
 RESUME = (ROOT / "workflows" / "job-resume.md").read_text(encoding="utf-8")
-def _step1() -> str:
-    return RESUME.split("## Step 1: 读三样")[1].split("## Step 2")[0]
-
-
 class TheWorkflowLooksForOtherResumes(unittest.TestCase):
-    def test_extra_names_feed_the_skipped_section(self):
-        self.assertIn("extras", _step1())
-        self.assertIn("没查的", _step1())
-
-    def test_it_asks_instead_of_deciding(self):
-        """废稿还是有意留的详版，工具判不了。"""
-        seg = _step1()
-        self.assertIn("别替他决定", seg)
-        self.assertRegex(seg, r"由他说")
-
-    def test_it_names_the_drift_risk(self):
-        """这是他该在意的理由 —— 没有它，这一步读起来像洁癖。"""
-        seg = _step1()
-        self.assertRegex(seg, r"两份并行就会漂")
-        self.assertRegex(seg, r"面试或背调")
-
-    def test_the_three_inputs_survive(self):
-        """原来那三样是被审的对象与判据，不许被这一步挤掉。"""
-        i = RESUME.index("## Step 1: 读三样")
-        seg = RESUME[i:i + 400]
-        for f in ("resume/main.typ", "profile/candidate.md", "05-cv-templates.md"):
-            with self.subTest(f=f):
-                self.assertIn(f, seg)
+    def test_other_versions_are_disclosed_without_choosing_for_the_user(self):
+        from tests._rule_sections import section
+        rule = section(RESUME, "extras", "resume/main.typ", "profile/candidate.md", "05-cv-templates.md")
+        self.assertRegex(rule, r"extras.{0,18}(?:没查|未查|跳过)")
+        self.assertRegex(rule, r"(?:问清|询问|核实).{0,12}(?:版本|用途)")
+        self.assertRegex(rule, r"(?:由他|用户|本人).{0,10}(?:说|决定|确认)")
+        self.assertRegex(rule, r"(?:别|不|禁止).{0,6}替.{0,4}决定")
+        self.assertRegex(rule, r"(?:漂|不一致|对不上).{0,15}(?:面试|背调)")
 
 
 def _mk(root: Path, resumes=(), reports=()):

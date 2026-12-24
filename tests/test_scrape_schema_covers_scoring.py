@@ -72,10 +72,18 @@ class SchemaCoversScoringFields(unittest.TestCase):
     def test_the_loss_is_documented_so_it_is_not_re_introduced(self):
         """光加字段不够——要写清为什么，否则下次精简 schema 时又会被删掉。"""
         t = SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("打分要用的字段", t)
-        self.assertRegex(
-            t, r"薪资与职级.*25%",
-            "要写明丢掉这些字段会让哪一块权重失去依据")
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            import ingest
+
+        self.assertTrue(set(SCORING_FIELDS).issubset(ingest.CARRY))
+        rules, = [s for s in re.split(r"(?m)^#{2,4} ", t)
+                  if "薪资与职级" in s and "CARRY" in s]
+        weight, = re.findall(r"薪资与职级[：:]\s*(\d+)%", EVAL.read_text(encoding="utf-8"))
+        self.assertEqual(weight, "25")
+        self.assertRegex(rules, rf"薪资与职级[^。]*{weight}%")
+        self.assertRegex(rules, r"(?:未标|缺失|无)薪资[^。]*(?:不能|禁止|不得)[^。]*(?:零|0)")
 
 
 class FieldNamesMatchTheCli(unittest.TestCase):

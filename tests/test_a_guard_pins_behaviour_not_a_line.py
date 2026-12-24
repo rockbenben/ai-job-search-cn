@@ -62,7 +62,7 @@ _MODULES = ("_cli", "_ex", "_sc", "_vp", "ap", "AP", "bd", "ex", "tk", "wb",
 _QUALIFIED = re.compile(r"^(?:" + "|".join(_MODULES) + r")\.")
 
 #: 已知直接匹配实现代码的断言上限，只允许收紧。
-BASELINE = 187
+BASELINE = 176
 
 
 def _pins() -> list:

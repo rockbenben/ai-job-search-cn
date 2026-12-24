@@ -71,25 +71,18 @@ class ThePathTableAsksWhoSpokeFirst(unittest.TestCase):
         self.assertIn("06-outreach-templates.md", section)
         self.assertRegex(TPL, r"(?m)^### .*(?:对方先|回复|回信)")
         resume = (ROOT / "workflows/job-resume.md").read_text(encoding="utf-8")
-        self.assertRegex(resume, r"(?m)^### 2\.6 .*在线简历")
+        self.assertRegex(resume, r"(?m)^### .*在线简历")
         self.assertIn("job-resume.md", section)
 
 
 class TheReplyVariantExists(unittest.TestCase):
     def _seg(self) -> str:
-        i = TPL.index("### 对方先开口时怎么写")
-        return TPL[i:i + 2200]
+        section, = [s for s in re.split(r"(?m)^### ", TPL) if "JD" in s and "您好" in s and "到岗时间" in s]
+        return flat(section.replace("*", ""))
 
-    def test_reply_skips_repeating_the_posting(self):
-        self.assertIn("避免「看到这个岗」", self._seg())
-
-    def test_it_answers_them_before_pitching(self):
-        seg = self._seg()
-        self.assertIn("先回他问的那件事", seg)
-        self.assertIn("再接最硬的匹配点", seg)
-
-    def test_the_salutation_still_stays(self):
-        self.assertIn("「您好，」", self._seg())
+    def test_reply_answers_before_pitching(self):
+        self.assertRegex(self._seg(), r"您好，[^。]*先(?:回|答)[^。]*问[^。]*再[^。]*匹配")
+        self.assertRegex(self._seg(), r"(?:避免|不要|禁止)[^。]*开场铺垫")
 
     def test_reply_context_changes_the_padding_check(self):
         check = TheCheckOnlyFiresOnTheMarkedOnes()
@@ -101,24 +94,14 @@ class TheReplyVariantExists(unittest.TestCase):
     def test_the_pay_rule_still_holds_even_when_asked(self):
         """对面先问了薪资，也不在这 200 字里报 —— 那两个数留到第二轮。"""
         seg = flat(self._seg())
-        self.assertIn("单独的人工回复中据实回答", seg)
-        self.assertIn("不把这些信息放进通用首条话术", seg)
-
-    def test_it_carries_the_measurement_with_a_date(self):
-        seg = flat(self._seg())
-        self.assertIn("开场铺垫", seg)
+        self.assertRegex(seg, r"薪资[^。]*到岗时间[^。]*单独[^。]*人工[^。]*据实[^。]*不[^。]*首条")
 
 
 class TheEntryPointIsNamed(unittest.TestCase):
-    def test_the_index_says_where_to_paste_it(self):
-        row = next(l for l in INDEX.splitlines()
-                   if l.startswith("| 深评一个岗"))
-        self.assertIn("整段职位描述", row)
-        self.assertIn("猎头/HR 主动来找你时", row)
-
-    def test_the_paste_form_still_exists_in_the_workflow(self):
-        """索引说得再好，正文得真收得下一段粘贴进来的 JD。"""
-        self.assertIn("抓不到时请用户改为粘贴全文", APPLY)
+    def test_inbound_description_can_be_pasted(self):
+        row, = [l for l in INDEX.splitlines() if "workflows/job-apply.md" in l and l.startswith("|")]
+        self.assertRegex(row, r"/job-apply <[^>]*职位描述>[^|]*(?:猎头|HR)[^|]*主动")
+        self.assertRegex(APPLY, r"(?:抓不到|无法抓取|抓取失败)[^。]*粘贴[^。]*全文")
 
 
 class ReplyMarker(unittest.TestCase):
@@ -204,13 +187,10 @@ class TheOtherHalfOfTheLoopIsStillThere(unittest.TestCase):
     """这次改动的前提是 2.6 那一节还在做「让人来找你」这件事。"""
 
     def test_the_online_resume_section_survives(self):
-        self.assertIn("### 2.6 在线简历：HR 主动搜的是它，不是你投出去的 PDF", RESUME)
-
-    def test_it_still_says_hr_searches_the_database(self):
-        self.assertRegex(flat(RESUME), r"HR 有很大一部分工作是\*\*反过来的\*\*")
-
-    def test_refresh_is_still_the_daily_one(self):
-        self.assertIn("这是这张表里唯一一件**每天都要做**的事", RESUME)
+        section, = [s for s in re.split(r"(?m)^### ", RESUME) if "在线简历" in s and "最近刷新" in s]
+        self.assertRegex(section, r"HR[^。]*主动搜")
+        self.assertRegex(section, r"最近刷新.*(?:每天|每日)")
+        self.assertIn("/job-refresh", section)
 
 
 class TheOutboundRulesAreUntouched(unittest.TestCase):

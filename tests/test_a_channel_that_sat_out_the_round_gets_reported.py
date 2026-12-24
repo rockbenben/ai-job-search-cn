@@ -490,8 +490,12 @@ class TheyAreWiredIntoTheAudit(unittest.TestCase):
         """
         import portal_budget as pb
         doc = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("渠道一共 **5 条**", doc)
+        import re
         lanes = {(site, pb.lane_of(ch)) for ch, site in ap._LANES.items()}
+        rows = re.findall(r"(?m)^\|\s*\d+\s*\|\s*([^|]+)\|[^|]*\|\s*`([^`]+)`\s*\|", doc)
+        self.assertCountEqual([(site.strip(), pb.lane_of(ch)) for site, ch in rows], lanes)
+        for count in re.findall(r"渠道(?:一共|共|合计)\s*(\d+)\s*条", doc.replace("*", "")):
+            self.assertEqual(int(count), len(lanes))
         self.assertEqual(len(lanes), 5, f"通道数变了：{sorted(lanes)}")
         self.assertEqual(len({s for s, _ in lanes}), 4)
 

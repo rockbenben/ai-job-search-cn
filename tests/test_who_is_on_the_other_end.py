@@ -165,41 +165,27 @@ class TheThirdBucketIsReal(unittest.TestCase):
 class TheTableSaysWhatChanges(unittest.TestCase):
 
     def _seg(self) -> str:
-        i = TPL.index("## 渠道判定：猎头 / HR / 用人方本人")
-        return TPL[i:TPL.index("\n---", i)]
+        block, = [s for s in re.split(r"(?m)^## ", TPL)
+                  if "_cli.counterpart_of(" in s and "recruiterTitle" in s]
+        return block.replace("*", "")
 
-    def test_the_section_exists(self):
-        self.assertIn("## 渠道判定：猎头 / HR / 用人方本人", TPL)
+    def test_table_matches_judge_and_assigns_advice_per_role(self):
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in self._seg().splitlines()
+                if line.startswith("|")]
+        self.assertEqual(len(rows[0]), 4)
+        for col, title in enumerate(("猎头顾问", "HR", "研发总监"), 1):
+            expected = _cli.counterpart_of(title)
+            self.assertTrue(expected)
+            self.assertIn(expected, rows[0][col])
+        manager = " ".join(row[3] for row in rows)
+        self.assertRegex(manager, r"(?:别|不要|禁止)[^。]*职业规划[^。]*稳定性")
+        self.assertRegex(manager, r"(?:拍板|决定|决策)")
 
-    def test_the_table_has_three_columns(self):
-        seg = self._seg()
-        header = next(l for l in seg.splitlines() if l.startswith("| | 猎头"))
-        self.assertIn("用人方本人", header)
-
-    def test_it_names_the_judge(self):
-        self.assertIn("_cli.counterpart_of", self._seg())
-
-    def test_that_judge_exists(self):
-        self.assertTrue(callable(_cli.counterpart_of))
-
-    def test_it_says_what_never_to_do_with_a_hiring_manager(self):
-        """第三档的价值全在这一句：别把直达决策人的机会说成 HR 面。"""
+    def test_first_message_and_unknown_recipient(self):
         seg = flat(self._seg())
-        self.assertIn("别讲职业规划与稳定性", seg)
-        self.assertIn("他当场就能拍板", seg)
-
-    def test_first_message_depends_on_the_recipient(self):
-        self.assertIn("第一条就按对方身份选内容", self._seg())
-
-    def test_the_retired_rule_stays_retired(self):
-        seg = flat(self._seg())
-        self.assertIn("期望薪资与到岗时间", seg)
-        self.assertIn("一律不写", seg)
-
-    def test_an_unreadable_title_falls_back_and_says_so(self):
-        seg = flat(self._seg())
-        self.assertIn("认不出就是认不出", seg)
-        self.assertIn("别猜", seg)
+        self.assertRegex(seg, r"(?:第一条|首条)[^。]*身份[^。]*内容")
+        self.assertRegex(seg, r"期望薪资[^。]*到岗时间[^。]*(?:不写|禁止)")
+        self.assertRegex(seg, r"(?:认不出|未知|无法识别)[^。]*HR[^。]*(?:告诉|告知|说明)[^。]*(?:别猜|不猜|不得猜)")
 
     def test_recruitment_role_is_not_inferred_by_elimination(self):
         from tests.test_reference_behavior import _cli

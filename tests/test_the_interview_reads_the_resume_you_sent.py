@@ -66,7 +66,8 @@ class InterviewMaterials(unittest.TestCase):
         (self.resume / "detail.pdf").touch()
         self.assertIsNone(self.record()["resume"])
         self.assertEqual(self.record()["pdfs"], ["detail.pdf", "main.pdf"])
-        self.assertIn("这个岗你发的是哪一份", DOC)
+        self.assertRegex(DOC, r"pdfs[^。]*(?:多于一份|多份|> 1)[^。]*问[^。]*(?:哪一份|哪份|版本)")
+
 
     def test_both_pdf_and_source_dates_count(self):
         self.assertEqual(self.record()["resume"], "resume/main.pdf")
@@ -80,37 +81,22 @@ class InterviewMaterials(unittest.TestCase):
         self.main.unlink()
         self.assertIsNone(self.record()["resume"])
         self.assertIsNone(self.record()["changed_since_application"])
-        self.assertIn("求职信没有归档就直说", DOC)
+        self.assertRegex(DOC, r"求职信[^。]*(?:没有归档|未归档|缺失)[^。]*(?:直说|说明|告知)[^。]*不猜")
 
 
-class TheIronRuleAgreesWithStepOne(unittest.TestCase):
-    """铁律那一条是这条命令被引用最多的一句 —— 它不能还指着归档。"""
-
-    def _rule(self) -> str:
-        i = DOC.index("## 铁律")
-        return flat(DOC[i:i + 700])
-
-    def test_it_no_longer_says_only_the_archive(self):
-        self.assertNotIn("面试官读的是归档里那份简历和求职信", DOC,
-                         "铁律又回到只认归档了 —— 和 Step 1 打架")
-
-    def test_it_names_both_places(self):
-        rule = self._rule()
-        self.assertRegex(rule, r"归档里有定制版就是它，没有就是主简历")
-
-    def test_it_points_at_the_full_criterion(self):
-        self.assertIn("见 Step 1 第 1 条", self._rule())
-
-    def test_the_rule_itself_survives(self):
-        self.assertRegex(self._rule(),
-                         r"\*\*准备包既不许和它们矛盾，也不许教出超出它们的说法。\*\*")
-
-
-class TheDefaultItLeansOnIsReal(unittest.TestCase):
-    """「发主简历」这条默认要真的还在 —— 它变了，这一整条就要重写。"""
+class InterviewDocumentsAgree(unittest.TestCase):
+    def test_preparation_uses_the_same_resume_precedence_as_context(self):
+        blocks = [flat(s.replace("*", "").replace("`", "")) for s in re.split(r"(?m)^##\s", DOC)]
+        selection, = [s for s in blocks if "changed_since_application" in s and "pdfs" in s]
+        policy, = [s for s in blocks if "准备包" in s and "resume/main.pdf" in s and s != selection]
+        self.assertRegex(selection, r"优先[^。]*归档[^。]*resume\.pdf[^。]*(?:没有|否则)[^。]*resume/main\.pdf")
+        self.assertRegex(policy, r"归档[^。]*定制版[^。]*(?:没有|否则|无则)[^。]*主简历")
+        self.assertRegex(policy, r"准备包[^。]*(?:不许|不得|禁止)[^。]*矛盾[^。]*(?:不许|不得|禁止)[^。]*超出")
+        self.assertRegex(policy, r"resume/main\.pdf[^。]*(?:见|参照|按)[^。]*(?:Step|核实|确认|版本|材料)")
+        self.assertNotRegex(DOC, r"面试官[^。]*(?:只读|读的是|只看)[^。]{0,5}归档[^。]*简历和求职信")
 
     def test_apply_still_says_send_the_main_resume(self):
-        self.assertRegex(flat(APPLY), r"简历一律发主简历 `resume/main.pdf`")
+        self.assertRegex(flat(APPLY), r"(?:一律|默认|统一)[^。]{0,6}发[^。]{0,6}主简历[^。]*resume/main\.pdf")
         self.assertIn("resume/main.pdf", DOC)
 
     def test_the_archive_copy_is_still_produced_by_job_cv(self):

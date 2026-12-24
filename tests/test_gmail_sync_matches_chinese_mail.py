@@ -125,8 +125,8 @@ class TheLabelHelpsFindMailInsteadOfExcludingIt(unittest.TestCase):
 
     def setUp(self):
         self.text = DOC.read_text(encoding="utf-8")
-        i = self.text.index("## Step 3")
-        self.step3 = self.text[i:self.text.index("## Step 4", i)]
+        self.step3, = [s for s in re.split(r"(?m)^## ", self.text)
+                       if "list_labels" in s and "--label" in s and "gmail_sync.py" in s]
 
     def _body(self):
         """只看规则正文，不看讲经过的引用块 —— 我为这次修补写的说明里

@@ -41,7 +41,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import audit_pipeline as ap  # noqa: E402
 import verify_pdf as vp  # noqa: E402
 
-SRC = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 BS = chr(92)
 
 
@@ -66,19 +65,21 @@ def _titles(got):
 class TheInputIsWhatGetsPrinted(unittest.TestCase):
     """判据的全部价值在这一点上：读 PDF，不读 .typc。"""
 
-    def test_it_shells_out_to_pdftotext_with_the_encoding_flag(self):
-        i = SRC.index("def check_resume_body_keeps_the_style_rules(")
-        end = SRC.find("\ndef ", i + 10)
-        seg = SRC[i:end if end > 0 else len(SRC)]
-        self.assertIn("pdftotext", seg)
-        self.assertIn('"-enc", "UTF-8"', seg,
-                      "少了 -enc UTF-8：中文 Windows 上抽出来的会是一份「没有汉字」的文本")
-
-    def test_it_borrows_the_existing_reader(self):
-        """`verify_pdf.run_tool` 早就把编码那个坑处理过了 —— 别再起一个读法。"""
-        i = SRC.index("def check_resume_body_keeps_the_style_rules(")
-        end = SRC.find("\ndef ", i + 10)
-        self.assertIn("run_tool", SRC[i:end if end > 0 else len(SRC)])
+    def test_shared_reader_extracts_each_pdf_once_and_ignores_source_comments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = root / "users" / "u" / "resume"
+            d.mkdir(parents=True)
+            (d / "main.typ").write_text("// " + ItCountsSentencesNotFiles.LINE, encoding="utf-8")
+            pdfs = [d / name for name in ("main.pdf", "detail.pdf")]
+            for path in pdfs:
+                path.touch()
+            with (mock.patch.object(ap, "ROOT", root),
+                  mock.patch.object(ap, "_USER", ["u"]),
+                  mock.patch.object(vp, "run_tool", return_value="负责合同审核。") as reader):
+                self.assertEqual(ap.check_resume_body_keeps_the_style_rules({}, {}), [])
+            self.assertCountEqual([c.args[0] for c in reader.call_args_list], [
+                ["pdftotext", "-layout", "-enc", "UTF-8", str(path), "-"] for path in pdfs])
 
     def test_a_missing_tool_says_it_did_not_check(self):
         """抽不出来要说「没查」，**不是「没问题」**。"""
@@ -155,19 +156,8 @@ class AStrayBackslashIsCaught(unittest.TestCase):
 
 class ItIsRegistered(unittest.TestCase):
     def test_the_check_is_in_the_list(self):
-        uses = [ln for ln in SRC.splitlines()
-                if "check_resume_body_keeps_the_style_rules" in ln
-                and not ln.lstrip().startswith("def ")]
-        self.assertTrue(uses, "写了检查却没挂进清单")
-        self.assertTrue(any("(" in ln and "," in ln for ln in uses), uses)
-
-    def test_the_reason_it_waited_is_on_record(self):
-        i = SRC.index("def check_resume_body_keeps_the_style_rules(")
-        end = SRC.find("\ndef ", i + 10)
-        seg = SRC[i:end if end > 0 else len(SRC)]
-        self.assertIn("41", seg, "没记下照源文件扫是多少处")
-        self.assertIn("25", seg, "没记下其中多少处是排版注释")
-        self.assertIn("按不同的句子去重", seg)
+        checks = [f for _, f in ap.CHECKS]
+        self.assertEqual(checks.count(ap.check_resume_body_keeps_the_style_rules), 1)
 
 
 if __name__ == "__main__":

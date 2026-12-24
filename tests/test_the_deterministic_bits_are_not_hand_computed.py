@@ -21,7 +21,7 @@
 import json
 import pathlib
 import sys
-import inspect
+from tests._batch_rules import per_batch, checklist, section
 import tempfile
 import unittest
 
@@ -111,37 +111,22 @@ class ItRefusesTheOnesItMustNotTouch(unittest.TestCase):
 
 
 class TheWorkflowsCallIt(unittest.TestCase):
-    """拿走了就要在流程里点名 —— 不写进去，下一轮还是靠人记得。"""
-
-    def test_job_rank_runs_it_in_step_zero(self):
+    def test_job_rank_computes_both_modes_in_order(self):
         t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("tools/score.py --apply", t)
+        self.assertEqual([c for c in checklist(t) if "tools/score.py" in c],
+                         ["python tools/score.py --apply", "python tools/score.py --deep --apply"])
 
     def test_job_auto_points_at_the_per_batch_list(self):
-        """auto 只指路，不抄命令 —— 抄一份就等着它分叉。
-
-        2026-08-30 前这里断言 `score.py --apply` 出现在 auto 那一节里；
-        当天两处各加了两条新命令，而 auto 那句「Step 0 那几条」还停在旧的
-        四条上，同一个文件里「那几条」指四条、下面又「再加一条」加了两条。
-        清单收归 `job-rank.md` Step 0 之后，这里改成钉「指对了没有」——
-        「谁跑它」的守卫在 `test_perishable_evidence_is_checked_per_batch`。
-        """
-        t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        i = t.index("每批都要跑的机械步骤")
-        seg = t[i:i + 400]
-        self.assertIn("job-rank.md", seg)
-        self.assertIn("score.py", seg)
-        self.assertIn("每批都要跑", seg)
+        block = per_batch((ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8"))
+        self.assertIn("score.py --deep", block)
+        self.assertNotRegex(block, r"(?:跳过|不跑|禁用|无需)[^。\n]*score\.py")
 
     def test_the_framework_says_the_tool_owns_them(self):
-        t = (ROOT / "workflows" / "reference"
-             / "04-job-evaluation.md").read_text(encoding="utf-8")
-        i = t.index("#### 打分口径：比的是「够不够」")
-        seg = t[i:i + 1200]
-        self.assertIn("不用你手算", seg)
-        self.assertIn("score.py", seg)
-        self.assertIn("scoring.pay_dim", seg)
-        self.assertIn("pay_note", seg)
+        t = (ROOT / "workflows" / "reference" / "04-job-evaluation.md").read_text(encoding="utf-8")
+        rule = section(t, "score.py", "scoring.pay_dim", "pay_note")
+        self.assertRegex(rule, r"薪资[^。]*综合分[^。]*档次[^。]*(?:不用|无需|禁止|不必)[^。]*手算")
+        self.assertRegex(rule, r"score\.py[^。\n]*(?:复算|计算)")
+        self.assertRegex(rule, r"scoring\.pay_dim[^。]*下沿[^。]*pay_note[^。]*依据")
 
 
 class ItIsIdempotent(unittest.TestCase):
@@ -210,8 +195,13 @@ class EveryGateNameInTheVerdictIsChecked(unittest.TestCase):
                 self.assertEqual(_cli.gates_in_verdict(v), ([], []))
 
     def test_the_audit_uses_the_plural_one(self):
-        src = ap.check_gate_is_one_of_the_seven.__code__.co_names
-        self.assertIn("gates_in_verdict", src)
+        for second, invalid in [("学历", False), ("行业背景硬要求", True)]:
+            seen = {"k": {"rank_verdict": f"硬门 FAIL (工作年限 + {second})"}}
+            rows = ap.check_gate_is_one_of_the_seven(seen, {})
+            self.assertEqual(len(rows), int(invalid))
+            if invalid:
+                self.assertEqual(rows[0][0], "warn")
+                self.assertIn(second, rows[0][2])
 
 
 class DeepModeNeverWritesOneSideAlone(unittest.TestCase):
@@ -240,12 +230,6 @@ class DeepModeNeverWritesOneSideAlone(unittest.TestCase):
         naked = [(r["entry"].get("title") or "")[:24] for r in rows if not r.get("doc")]
         self.assertEqual(naked, [], "深评模式产出了没有评估文件的行 —— "
                                     "写下去就是只改库那一边")
-
-    def test_the_shallow_mode_still_refuses_documented_ones(self):
-        """粗筛那一侧的老规矩不变：有评估文件的一律不碰。"""
-        src = inspect.getsource(sc_cli.plan)
-        self.assertIn("有深评文件", src)
-        self.assertIn("深评但没找到评估文件", src)
 
 
 class ThePayNoteAgreesWithThePayDim(unittest.TestCase):
@@ -310,6 +294,30 @@ class TheSkipCounterNamesWhatItSkipped(unittest.TestCase):
             {"seen": {"a": entry("粗筛（读过 JD 正文）"), "b": entry("深评")}},
             ensure_ascii=False), encoding="utf-8")
         return root
+
+    def test_the_shallow_mode_still_refuses_documented_ones(self):
+        import build_dashboard
+        from unittest.mock import patch
+        root = self._root()
+        store = root / "users/u/job_scraper/seen_jobs.json"
+        data = json.loads(store.read_text(encoding="utf8"))
+        for entry in data["seen"].values():
+            entry["rank_score"] = 1
+        store.write_text(json.dumps(data), encoding="utf8")
+        doc = root / "users/u/documents/applications/example/evaluation.md"
+        doc.parent.mkdir(parents=True)
+        doc.touch()
+        with (patch.object(sc_cli, "ROOT", root),
+              patch.object(sc_cli, "_bounds", return_value=(45, (72, 96))),
+              patch.object(_cli, "sendable_state", return_value=lambda url: "还能发"),
+              patch.object(build_dashboard, "match_application", return_value={"dir": "example"})):
+            rows, skip = sc_cli.plan("u")
+            self.assertEqual(rows, [])
+            self.assertEqual(skip["有深评文件"], 1)
+            doc.unlink()
+            rows, skip = sc_cli.plan("u", deep=True)
+            self.assertEqual(rows, [])
+            self.assertEqual(skip["深评但没找到评估文件"], 1)
 
     def _plan(self, deep):
         # 只测跳过计数的命名，不牵扯 candidate.md：把底线/期望直接钉住。

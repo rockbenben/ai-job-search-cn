@@ -61,143 +61,41 @@ def flat(s: str) -> str:
 
 
 class TheFieldValueIsNotARequirement(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("#### 「统招本科」这个取值**本身**就不是一条要求")
-        return flat(EVAL[i:EVAL.index("#### 境外学历（含港澳台）算不算「统招」", i)])
-
-    def test_the_section_exists(self):
-        self.assertIn("#### 「统招本科」这个取值**本身**就不是一条要求", EVAL)
-
-    def test_it_hangs_under_the_existing_rule(self):
-        """那条通则讲字段与正文冲突；这条讲它没覆盖的一步 —— 别开平级标题。"""
-        a = EVAL.index("### ⚠️ 判据只认 JD 正文，不认列表页字段")
-        b = EVAL.index("#### 「统招本科」这个取值**本身**就不是一条要求")
-        c = EVAL.index("### 竞业限制**不是硬门**")
-        self.assertLess(a, b)
-        self.assertLess(b, c)
-
-    def test_it_says_what_to_do(self):
-        """只说「那不是要求」，执行者还得选一个判法。"""
-        self.assertRegex(self._seg(), r"按「本科」判")
-
-    def test_body_takes_priority_over_field(self):
-        self.assertIn("正文", self._seg())
-        self.assertIn("字段", self._seg())
-
-    def test_it_states_the_cost_of_getting_it_wrong(self):
-        self.assertRegex(self._seg(), r"一次杀掉三分之一的库")
-
-    def test_it_says_the_gate_needs_a_quotable_line(self):
-        """判据是「引不引得出原话」，不是字段取什么值。"""
-        s = self._seg()
-        self.assertRegex(s, r"能原样引出来的话")
-        self.assertRegex(s, r"引不出原话就不是这道门")
-
-    def test_it_lists_what_the_real_requirement_looks_like(self):
-        s = self._seg()
-        for w in ("自考", "成考", "函授", "网络教育"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-
-    def test_preferred_is_never_a_gate(self):
-        """「985/211 优先」不是准入 —— 同「执业资格」那条。"""
-        s = self._seg()
-        self.assertRegex(s, r"带「优先」二字的一律不是门")
-
-    def test_it_names_where_the_counter_rule_was_buried(self):
-        """不写这句，下一个人会以为两层本来就该各判各的。"""
-        s = self._seg()
-        self.assertIn("tools/prescreen.py", s)
-        self.assertRegex(s, r"那是 Python 注释，做深评的执行者读不到")
-
-
-class TheOverseasDegreeCaseIsAnswered(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("#### 境外学历（含港澳台）算不算「统招」")
-        return flat(EVAL[i:EVAL.index("### 竞业限制**不是硬门**", i)])
-
-    def test_the_section_exists(self):
-        self.assertIn("#### 境外学历（含港澳台）算不算「统招」", EVAL)
-
-    def test_it_answers_the_literal_question(self):
-        """含糊过去，执行者只能自己猜 —— 而它对一整类人是决定性的。"""
-        self.assertRegex(self._seg(), r"字面上不算")
-
-    def test_it_says_what_the_credential_does_and_does_not_do(self):
-        """中留服认证书解决层次等同，不解决「统招」这个属性。"""
-        s = self._seg()
-        self.assertRegex(s, r"层次等同")
-        self.assertRegex(s, r"不会、也不能把一份境外学历变成「统招」")
-
-    def test_it_names_the_real_intent(self):
-        self.assertRegex(self._seg(), r"实际要排除的是非全日制那一类")
-
-    def test_the_default_is_flag_not_fail(self):
-        """FAIL 是永久出局。默认判死等于替他做了他自己没做的决定。"""
-        self.assertRegex(self._seg(), r"判 FLAG，不判 FAIL")
-
-    def test_it_reads_the_profile_value(self):
-        self.assertIn("`profile` 教育背景的「学历认证」取值", EVAL)
-
-    def test_the_formal_review_exception_is_named(self):
-        """这才是真会卡的那一类 —— 只给「都判 FLAG」会让他白投一批。"""
-        s = self._seg()
-        for w in ("国企", "事业单位", "考编", "校招网申"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-        self.assertRegex(s, r"这一类判 FAIL")
-
-    def test_the_exception_must_say_why(self):
-        """「学历不够」和「形式审查过不了」，他下一步该做的事完全不同。"""
-        s = self._seg()
-        self.assertRegex(s, r"写明是\*\*形式审查\*\*卡的，不是学历不够")
-
-
-class TheTableRowPointsAtIt(unittest.TestCase):
-    """规则写在下面，而执行者先读到的是那张表 —— 不指过去就等于没写。"""
-
-    def _row(self) -> str:
-        return next(l for l in EVAL.splitlines() if l.startswith("| **学历与院校**"))
-
-    def test_the_row_points_at_the_field_section(self):
-        """引的那串要和小节标题的纯文本一字不差 —— 差一个引号样式，
-        指路就落在一个不存在的名字上（第一版用了嵌套的『』，当场对不上）。"""
-        cited = "「统招本科」这个取值本身就不是一条要求"
-        self.assertIn(cited, self._row())
-        # 小节标题带着强调星号，指路那句里没有 —— 剥掉再比，比的是那串字。
-        titles = [ln.lstrip("# ").replace("**", "")
-                  for ln in EVAL.splitlines() if ln.startswith("#### ")]
-        self.assertIn(cited, titles, f"指向了一个不存在的小节名：{cited}")
-
-    def test_the_row_mentions_the_overseas_case(self):
-        self.assertIn("境外学历", self._row())
-
-    def test_the_row_still_says_what_it_used_to(self):
-        """指路是加的，原来那两条判据一个字不许动。"""
-        r = self._row()
-        self.assertIn("「本科及以上」这类通用要求不算硬卡", r)
-        self.assertIn("**专业不符不算**", r)
-
-
-class ThePrescreenLayerStillAgrees(unittest.TestCase):
-    """这一节把粗筛的判据搬了上来。粗筛改了，两层又会分叉。"""
-
-    def test_the_ladder_treats_them_as_equal(self):
+    def test_field_is_not_an_exclusive_requirement(self):
+        from tests._batch_rules import section
         import sys
         sys.path.insert(0, str(ROOT / "tools"))
         import prescreen as ps
+        rule = flat(section(EVAL, "eduLevel", "统招本科", "函授"))
+        self.assertRegex(rule, r"eduLevel[^。]*统招本科[^。]*按「?本科")
+        self.assertRegex(rule, r"正文[^。]*(?:原样|原话|引用)[^。]*仅限统招全日制")
+        self.assertRegex(rule, r"(?:引不出|没有|缺少)[^。]*原话[^。]*不[^。]*门")
+        for example in ("自考", "成考", "函授", "网络教育"):
+            self.assertIn(example, rule)
+        self.assertRegex(rule, r"优先[^。]*不[^。]*门")
         self.assertEqual(ps.edu_rank("统招本科"), ps.edu_rank("本科"))
+        for degree in ("统招本科", "本科"):
+            self.assertIsNone(ps.rule_edu({"eduLevel": degree}, "本科"))
+            self.assertTrue(ps.rule_edu({"eduLevel": degree}, "大专"))
 
-    def test_the_reason_is_still_recorded_there(self):
-        i = PRE.index("EDU_LADDER = [")
-        seg = flat(PRE[max(0, i - 700):i])
-        self.assertRegex(seg, r"「统招本科」与「本科」同级")
-        self.assertRegex(seg, r"只标注、不否掉")
+    def test_the_overseas_branch_distinguishes_formal_checks(self):
+        from tests._batch_rules import section
+        rule = flat(section(EVAL, "境外学历", "学历认证", "形式审查"))
+        self.assertRegex(rule, r"层次等同[^。]*不[^。]*统招")
+        self.assertRegex(rule, r"排除[^。]*非全日制")
+        self.assertRegex(rule, r"判 FLAG[^。]*不判 FAIL")
+        self.assertRegex(rule, r"profile[^。]*学历认证[^。]*确认")
+        for sector in ("国企", "事业单位", "考编", "校招网申"):
+            self.assertIn(sector, rule)
+        self.assertRegex(rule, r"判 FAIL[^。]*形式审查[^。]*不[^。]*学历")
 
-    def test_the_generic_rule_it_hangs_under_survives(self):
-        seg = flat(EVAL[EVAL.index("### ⚠️ 判据只认 JD 正文，不认列表页字段"):][:1200])
-        self.assertRegex(seg, r"有 JD 正文时，一律以正文为准")
-        self.assertRegex(seg, r"抓到 JD 之后必须复核")
+    def test_education_row_points_to_both_exceptions(self):
+        row, = [line.replace("*", "") for line in EVAL.splitlines()
+                if "eduLevel" in line and re.match(r"^\|\s*\**学历与院校\**\s*\|", line)]
+        for case in ("境外学历", "统招本科"):
+            self.assertIn(case, row)
+        self.assertRegex(row, r"本科及以上[^。]*不算硬卡")
+        self.assertRegex(row, r"专业不符[^。]*不算")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

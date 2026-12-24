@@ -42,8 +42,10 @@ class TheRuleItLeansOnStillExists(unittest.TestCase):
     """这条检查的判据借自 job-auto.md。那句话没了，检查就成了无源之水。"""
 
     def test_the_loop_still_delegates_ranking_to_rank(self):
-        self.assertRegex(AUTO, r"跑 /job-rank（它自己会评到排空",
-                         "循环第 1 步不再说「rank 会评到排空」—— 这条检查的前提没了")
+        self.assertRegex(AUTO, r"/job-rank[^\n]*(?:排空|清空|评完)")
+        self.assertIn("/job-rank --auto --no-apply", AUTO)
+        self.assertRegex(AUTO, r"portal_budget\.py --round[^\n]*(?:逐渠道|分渠道)[^\n]*原因")
+
 
 class TheQueueCheckFires(unittest.TestCase):
 

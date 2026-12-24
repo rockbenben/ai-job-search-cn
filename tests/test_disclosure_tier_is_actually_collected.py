@@ -61,8 +61,8 @@ def tier_table_columns() -> list:
 
 def section9() -> str:
     t = SETUP.read_text(encoding="utf-8")
-    i = t.find("### Section 9：")
-    return t[i:t.index("### Section 10：", i)] if i >= 0 else ""
+    from tests._rule_sections import raw_section
+    return raw_section(t, "--section boundaries", "可披露口径", "profile/candidate.md", depth=3)
 
 
 class EveryColumnIsActuallyAsked(unittest.TestCase):

@@ -10,15 +10,11 @@ ROOT = Path(__file__).resolve().parent.parent
 class BrowserSelection(unittest.TestCase):
 
     def test_browser_priority(self):
-        guide = section(CDP.read_text(encoding="utf-8"), "### 执行时自动选择浏览器")
-        rows = re.findall(r"^ +[|] (\d+) [|] ([^|]+) [|] (.+)$", guide, re.M)
-        self.assertEqual([(n, name.split("（")[0]) for n, name, _ in rows], [
-            ("1", "Agent 官方浏览器扩展"),
-            ("2", "Ego Lite"),
-            ("3", "其他直控工具"),
-            ("4", "已连接的 CDP"),
-            ("5", "CDP 代理"),
-        ])
+        guide = selector(CDP.read_text(encoding="utf-8"))
+        rows = re.findall(r"^[ \t]*\|\s*(\d+)\s*\|\s*([^|]+)\|(.+)$", guide, re.M)
+        self.assertEqual([int(n) for n, _, _ in rows], list(range(1, 6)))
+        for (_, label, _), expected in zip(rows, ("官方.*扩展", "Ego Lite", "其他.*直控", "已连接.*CDP", "CDP.*代理")):
+            self.assertRegex(label, expected)
         for row, tool in zip(rows, ("扩展", "ego-browser", "agent-browser", "Chrome DevTools", "web-access")):
             self.assertIn(tool, " ".join(row))
 
@@ -39,14 +35,17 @@ class BrowserSelection(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertIn("浏览器扩展", text)
                     self.assertIn("Ego Lite", text)
-                    self.assertIn("执行时自动选择浏览器", text)
+                    if path == CDP:
+                        self.assertTrue(selector(text))
+                    else:
+                        self.assertTrue(points_to_selector(text))
 
     def test_browser_commands_send_agents_to_the_selector(self):
         for family in (".agents", ".claude", ".codebuddy", ".workbuddy"):
             for command in ("job-auto", "job-scrape", "job-apply", "job-refresh"):
                 with self.subTest(family=family, command=command):
                     entry = ROOT / family / "skills" / command / "SKILL.md"
-                    self.assertIn("执行时自动选择浏览器", entry.read_text(encoding="utf-8"))
+                    self.assertTrue(points_to_selector(entry.read_text(encoding="utf-8")))
 
     def test_entry_points_refer_to_the_shared_order(self):
         for path in ("AGENTS.md", "CLAUDE.md", "workflows/job-scrape.md", "workflows/job-add-portal.md",
@@ -54,7 +53,7 @@ class BrowserSelection(unittest.TestCase):
                      "docs/codex.md", "docs/tool-entries.md", "SETUP.md"):
             with self.subTest(path=path):
                 text = (ROOT / path).read_text(encoding="utf-8")
-                self.assertIn("执行时自动选择浏览器", text)
+                self.assertTrue(points_to_selector(text))
                 self.assertNotRegex(text, "两个浏览器顺位|两个顺位都|没有才装 CDP|已连接的浏览器工具优先")
 
 
@@ -79,12 +78,15 @@ def flat(s: str) -> str:
     return re.sub(r"(?<=[一-鿿，。；:：、（）「」]) +(?=[一-鿿，。；:：、（）「」])", "", s)
 
 
-def section(text: str, heading: str) -> str:
-    """从某个标题到下一个任意级别的标题。找不到标题就直接红——不去测一个
-    空字符串，那会把「节被删了」报成「句子不在里面」，读的人会去找错地方。"""
-    i = text.index(heading)
-    m = re.search(r"^#{1,4} ", text[i + len(heading):], flags=re.M)
-    return text[i: i + len(heading) + (m.start() if m else len(text) - i)]
+def selector(text):
+    body, = [s for s in re.split(r"(?m)^#{1,6}\s+", text)
+             if all(key in s for key in ("ego-browser", "agent-browser", "Chrome DevTools", "web-access"))]
+    return body
+
+
+def points_to_selector(text):
+    title = selector(CDP.read_text(encoding="utf-8")).splitlines()[0].strip()
+    return any("cdp-portals.md" in line and title in line for line in text.splitlines())
 
 
 class TheLadderStaysWhereItIsExecutable(unittest.TestCase):

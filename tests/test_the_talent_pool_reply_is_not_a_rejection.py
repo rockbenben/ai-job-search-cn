@@ -126,21 +126,29 @@ class TheMailTableRecognisesIt(unittest.TestCase):
         """
         self.assertIn("keep your resume on file", self._row())
 
-    def test_raising_that_ratchet_was_written_down(self):
-        """往上调一个「只许改小」的预算，理由必须留在被调的那一处。"""
-        t = (ROOT / "tests"
-             / "test_workflow_prose_is_chinese.py").read_text(encoding="utf-8")
-        i = t.index('"job-gmail-sync.md": 3,')
-        seg = flat(t[max(0, i - 1400):i])
-        self.assertRegex(seg, r"这是这份预算第一次往上调")
-        self.assertRegex(seg, r"只对「同一张表里同类的匹配串」成立")
-        self.assertRegex(seg, r"散文一个字都没多")
+    def test_english_examples_stay_in_the_mail_table(self):
+        from tests.test_workflow_prose_is_chinese import RUN_BUDGET, english_runs
+
+        runs = english_runs(GM)
+        self.assertLessEqual(len(runs), RUN_BUDGET["job-gmail-sync.md"])
+        self.assertLessEqual(RUN_BUDGET["job-gmail-sync.md"], 3)
+        for line, _ in runs:
+            self.assertRegex(GM.splitlines()[line - 1], r"^\| [*]*(?:软拒|拒信)")
+        self.assertTrue(any(GM.splitlines()[n - 1] == self._row() for n, _ in runs))
 
     def test_it_does_not_auto_change_the_status(self):
-        """铁律 4：拿不准就别提议 —— 摆出来。"""
-        r = self._row()
-        self.assertIn("不自动改", r)
-        self.assertIn("信号打架，要你自己判断", r)
+        import gmail_sync
+
+        record = dict(index=1, status="applied", version="v", ambiguous=False)
+        soft = dict(index=1, version="v", id="s", signal="soft", unique=True, certain=True)
+        reject = dict(soft, id="r", signal="reject")
+        result, = gmail_sync.review([soft], [record], [])
+        self.assertEqual((result["action"], result["target"]), ("confirm", None))
+        hard, = gmail_sync.review([reject], [record], [])
+        self.assertEqual((hard["action"], hard["target"]), ("direct", "rejected"))
+        for batch in ([soft, reject], [reject, soft]):
+            self.assertTrue(all(r["target"] is None for r in gmail_sync.review(batch, [record], [])))
+        self.assertRegex(self._row(), r"不自动改.*(?:打架|冲突).*不自动写.*rejected.*no response")
 
     def test_it_names_the_reason_to_record(self):
         r = self._row()
@@ -148,7 +156,7 @@ class TheMailTableRecognisesIt(unittest.TestCase):
 
     def test_the_bucket_it_points_at_exists(self):
         """指一个不存在的小节，这一行就落空了。"""
-        self.assertIn("### 信号打架，要你自己判断", GM)
+        self.assertRegex(GM, r"(?m)^### [^\n]*(?:打架|冲突)[^\n]*/job-outcome")
 
     def test_the_hard_rejection_row_is_untouched(self):
         """这一行是加的，明拒那一行一个字不许动。"""
@@ -160,32 +168,14 @@ class TheMailTableRecognisesIt(unittest.TestCase):
 
 
 class TheDifferenceIsSpelledOut(unittest.TestCase):
-    def _seg(self) -> str:
-        i = GM.index("> ⚠️ **软拒不是拒信的同义词")
-        return flat(GM[i:GM.index("**信号短语中文在前。**", i)])
-
-    def test_it_says_what_happens_if_called_a_rejection(self):
-        """这半句才是「为什么不能直接当拒信」的答案。"""
-        s = self._seg()
-        self.assertRegex(s, r"重写一份没问题的简历")
-        self.assertRegex(s, r"照着错的诊断动刀")
-
-    def test_it_contrasts_the_two_on_three_axes(self):
-        s = self._seg()
-        for w in ("说的是什么", "原因那一格", "下一步"):
-            with self.subTest(w=w):
-                self.assertIn(w, s)
-
-    def test_it_says_the_soft_one_is_worth_revisiting(self):
-        """这是它和明拒在**行动**上唯一的区别。"""
-        self.assertRegex(self._seg(), r"隔一阵值得回来看")
-
-    def test_it_defers_to_the_commands_own_rule(self):
-        """不新立规矩 —— 这一类本来就归铁律 4 管。"""
-        self.assertRegex(self._seg(), r"拿不准就别提议——摆出来")
-
-    def test_that_rule_still_exists(self):
-        self.assertRegex(flat(GM), r"\*\*拿不准就别提议——摆出来。\*\*")
+    def test_reason_and_next_action_differ_between_rejections(self):
+        rows = [s.replace("*", "").replace("`", "") for s in GM.splitlines() if s.startswith("> |")]
+        content = "\n".join(rows)
+        self.assertRegex(content, r"明拒.*软拒")
+        self.assertRegex(content, r"不合适.*(?:没了 HC|定了人)")
+        self.assertRegex(content, r"简历.*talent_pool.*不.*简历")
+        self.assertRegex(content, r"(?:到此为止|结束).*(?:回来看|回捞|再看)")
+        self.assertRegex(flat(GM).replace("*", ""), r"(?:拿不准|不确定)[^。]*别提议[^。]*摆出来[^。]*自己定")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -213,7 +203,8 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
              / "job_search_tracker.csv")
         if not f.is_file():
             self.skipTest("还没有投递记录")
-        rows = list(csv.DictReader(f.open(encoding="utf-8-sig")))
+        with f.open(encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
         n = sum(1 for r in rows if "talent_pool" in str(r.get("notes") or ""))
         if n:
             self.skipTest(f"已经记了 {n} 条 —— 那套判据开始生效了")

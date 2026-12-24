@@ -229,34 +229,14 @@ class VerdictSteersAwayFromTheWrongAnswer(unittest.TestCase):
 class WorkflowWiresIt(unittest.TestCase):
     """写了工具不接线等于没写——本仓库反复出现的那一类。"""
 
-    def test_upskill_has_the_gate_and_calls_the_tool(self):
-        t = (ROOT / "workflows" / "job-upskill.md").read_text(encoding="utf-8")
-        self.assertIn("Step 4.5", t, "/job-upskill 仍然无条件产出学习计划")
-        self.assertIn("gap_split.py", t, "没接上分格工具，还得手数")
-
-    def test_the_gate_is_a_prompt_not_a_block(self):
-        """用户说「还是要学习计划」就该照出——这是提示，不是拦截。"""
-        t = (ROOT / "workflows" / "job-upskill.md").read_text(encoding="utf-8")
-        seg = t[t.index("## Step 4.5"):t.index("## Step 5：")]
-        self.assertIn("提示，不是拦截", seg)
-
-    def test_applied_mode_can_narrow_the_corpus(self):
-        """`/job-upskill --applied` 下这一步**不能用错语料**。
-
-        2026-08-21 通读时抓到：`--applied` 换掉了报表其余部分的语料，
-        而 Step 4.5 的四格分布照旧拿**全部评过分的岗**算 ——
-        同一份报表里两个语料，而且没有任何地方提醒。
-
-        差别是实打实的（2026-08-21 拿真实数据实测）：全量 593 份里「两样都差」
-        占 372（宽泛抓取的噪音把信号淹了）；只算投过的 78 份，
-        「两样都差」掉到 7，「选岗问题」升到 49 —— **他自己已经把不对路的筛掉了。**
-        """
-        src = (ROOT / "tools" / "gap_split.py").read_text(encoding="utf-8")
-        self.assertIn("collect_applied_keys", src,
-                      "另写了一套「哪些算投过的」——这个仓库为多把钥匙付过五次学费")
-        t = (ROOT / "workflows" / "job-upskill.md").read_text(encoding="utf-8")
-        seg = t[t.index("## Step 4.5"):t.index("## Step 5：")]
-        self.assertIn("--applied", seg, "工作流里没说这一步也要跟着换语料")
+    def test_upskill_exposes_both_scopes_and_allows_the_user_to_continue(self):
+        from tests._rule_sections import section
+        text = (ROOT / "workflows/job-upskill.md").read_text(encoding="utf8")
+        rule = section(text, "gap_split.py", "--applied", "选岗问题")
+        self.assertRegex(rule, r"python tools/gap_split\.py\s+(?![-\s])")
+        self.assertRegex(rule, r"python tools/gap_split\.py\s+--applied\b")
+        self.assertRegex(rule, r"用户.{0,10}(?:继续|照常)")
+        self.assertRegex(rule, r"(?:不|非).{0,3}(?:拦截|阻止|阻断)")
 
     def test_applied_really_narrows_it(self):
         """**真跑一次**，别只 grep 有没有那个 flag。
@@ -290,8 +270,11 @@ class WorkflowWiresIt(unittest.TestCase):
             import contextlib
             import io as _io
             buf = _io.StringIO()
-            with contextlib.redirect_stdout(buf):
+            from unittest.mock import patch
+            with patch.object(archive, "collect_applied_keys", wraps=archive.collect_applied_keys) as keys, \
+                    contextlib.redirect_stdout(buf):
                 gap_split.main(["--applied", "--user", user])
+            keys.assert_called_once_with(user, seen["seen"])
             out = buf.getvalue()
             self.assertIn("1 份", out, f"没有只剩投过的那 1 个：{out}")
             self.assertIn("只算投过的", out, "没告诉用户这次换了语料")

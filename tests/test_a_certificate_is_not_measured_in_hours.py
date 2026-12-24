@@ -39,147 +39,73 @@ EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 
 
-def branch() -> str:
-    i = UP.index("### `[credential]` 那一类走另一套")
-    return UP[i:UP.index("### 按主题归组", i)]
+from tests._rule_sections import plain, raw_section, section
 
 
-class TheBranchExists(unittest.TestCase):
-    def test_it_is_there(self):
-        self.assertIn("### `[credential]` 那一类走另一套 —— 它不是按小时算的", UP,
-                      "学习计划仍然对资格证按小时估")
-
-    def test_it_sits_inside_step_six(self):
-        self.assertLess(UP.index("## Step 6：做学习计划"),
-                        UP.index("### `[credential]` 那一类走另一套"))
-        self.assertLess(UP.index("### `[credential]` 那一类走另一套"),
-                        UP.index("## Step 7"))
-
-    def test_it_comes_after_the_generic_four_steps(self):
-        """它是那四步的例外，摆在前面读不通。"""
-        self.assertLess(UP.index("### 每个缺口都做这几步："),
-                        UP.index("### `[credential]` 那一类走另一套"))
-
-    def test_it_names_why_each_of_the_four_steps_fails(self):
-        seg = " ".join(branch().split())
-        self.assertRegex(seg, r"搜「培训 课程」搜不到 报名简章|搜「培训 课程」搜不到报名简章")
-        self.assertRegex(seg, r"对固定考纲不适用")
-        self.assertRegex(seg, r"瓶颈从来不是学多久，是\*\*考试窗口\*\*")
-
-    def test_the_binding_constraint_is_stated(self):
-        """这一句是整支的支点：学得再快也不改那个日期。"""
-        self.assertRegex(" ".join(branch().split()),
-                         r"学得再快也不改那个日期")
+def branch():
+    return raw_section(UP, "报名条件", "考试", "领证", "有效期", depth=3)
 
 
-class TheFourFactsAreEnumerated(unittest.TestCase):
-    def test_there_are_four_rows(self):
-        rows = [ln for ln in branch().splitlines()
-                if ln.strip().startswith("|") and "---" not in ln
-                and "为什么要查" not in ln]
-        self.assertEqual(len(rows), 4, f"不是四行：{len(rows)}")
-
-    def test_each_row_says_what_happens_if_you_skip_it(self):
-        """只列「要查什么」，读的人不会真去查。"""
-        rows = [ln for ln in branch().splitlines()
-                if ln.strip().startswith("|") and "---" not in ln
-                and "为什么要查" not in ln]
-        for r in rows:
-            with self.subTest(row=r[:24]):
-                self.assertEqual(r.count("|"), 4, f"这一行没有三格：{r}")
-                self.assertTrue(r.split("|")[3].strip(), "「不查的后果」是空的")
-
-    def test_the_four_are_the_right_four(self):
-        seg = " ".join(branch().split())
-        for w in ("报名条件", "考试时间与报名截止", "出成绩与领证周期",
-                  "成绩有效期 / 滚动周期"):
-            with self.subTest(w=w):
-                self.assertIn(w, seg)
-
-    def test_the_registration_gate_comes_first(self):
-        """够不够格报名是第一道门 —— 排在后面读的人会先去背书。"""
-        seg = branch()
-        self.assertLess(seg.index("报名条件"), seg.index("考试时间与报名截止"))
-
-    def test_it_separates_this_from_course_hunting(self):
-        self.assertRegex(" ".join(branch().split()),
-                         r"都是公开可查的，和课程推荐是两回事")
+def fact_rows(text):
+    rows = [[plain(cell) for cell in row.strip().strip("|").split("|")]
+            for row in text.splitlines() if row.strip().startswith("|")]
+    return rows[2:]
 
 
-class TheEstimateIsADate(unittest.TestCase):
-    def test_it_says_a_date_not_hours(self):
-        seg = " ".join(branch().split())
-        self.assertRegex(seg, r"估的是「最早哪个月能拿到」，不是「约 N 小时」")
+class CredentialPlan(unittest.TestCase):
+    def test_calendar_limit_is_an_exception_to_skill_hour_estimates(self):
+        plan = raw_section(UP, "小时", "考试窗口|考期", "报名条件", depth=2)
+        self.assertIn(branch(), plan)
+        before = plain(plan.split(branch(), 1)[0])
+        self.assertRegex(before, r"上手.{0,20}小时")
+        self.assertRegex(before, r"资源.{0,40}链接")
+        text = plain(branch())
+        self.assertRegex(text, r"考纲.{0,8}不适用|不能.{0,10}跳过.{0,6}考纲")
+        self.assertRegex(text, r"报名简章|官方公告")
+        self.assertRegex(text, r"公开.{0,16}课程")
+        self.assertRegex(text, r"最早.{0,12}(?:月|日期).{0,12}不.{0,8}小时")
+        self.assertRegex(text, r"日期.{0,14}优先级")
 
-    def test_it_says_why_a_date(self):
-        self.assertRegex(" ".join(branch().split()), r"他才排得了优先级")
+    def test_eligibility_precedes_scheduling_and_each_fact_has_a_consequence(self):
+        rows = fact_rows(branch())
+        self.assertEqual(len(rows), 4)
+        self.assertRegex(rows[0][0], "报名条件|报考资格")
+        for row in rows:
+            self.assertEqual(len(row), 3)
+            self.assertTrue(all(row))
+        for patterns in (("考试", "报名截止"), ("成绩", "领证"), ("有效期", "滚动")):
+            self.assertEqual(sum(all(p in row[0] for p in patterns) for row in rows[1:]), 1)
 
-    def test_the_generic_hour_estimate_still_applies_to_the_others(self):
-        """这一支是例外，不是把小时估法废掉 —— 技能缺口照旧。"""
-        i = UP.index("### 每个缺口都做这几步：")
-        seg = UP[i:UP.index("### `[credential]`", i)]
-        self.assertIn("估一个「学到能上手」要多久", seg)
-        self.assertIn("约 20 小时", seg)
+    def test_out_of_reach_credentials_change_the_search_not_the_study_plan(self):
+        text = plain(branch())
+        self.assertRegex(text, r"超出.{0,12}求职周期.{0,24}(?:移出|排除|移除)学习计划")
+        self.assertRegex(text, r"要这个证.{0,16}(?:关着|不可投|不符合)")
+        self.assertRegex(text, r"选岗.{0,8}不.{0,4}学习")
+        rule = raw_section(UP, "gap_split.py", "--applied", "选岗问题")
+        self.assertLess(UP.index(rule), UP.index(branch()))
+        self.assertIn("/job-setup --section search", rule)
+        # A numbered citation, when present, must point to the actual decision.
+        for number in re.findall(r"Step\s+(\d+(?:\.\d+)?)", text):
+            title = UP[:UP.index(rule)].strip().splitlines()[-1]
+            self.assertRegex(title, rf"Step\s+{re.escape(number)}(?![\d.])")
 
+    def test_assessment_uses_the_same_time_to_qualification(self):
+        guide = section(EVAL, "取得周期", "等效资格", "准入")
+        self.assertRegex(guide, r"缺证.{0,10}(考|补)")
+        self.assertRegex(guide, r"准入条件.{0,12}淘汰")
+        text = plain(branch())
+        for block in (guide, text):
+            self.assertRegex(block, r"正在考.{0,10}等效资格.{0,12}FLAG.{0,14}差距.{0,6}取得周期")
+        self.assertIn("04-job-evaluation.md", text)
+        self.assertRegex(text, r"别各估|共用|同一|一致")
 
-class TheOutOfReachCaseLeavesThePlan(unittest.TestCase):
-    def test_it_says_to_drop_it(self):
-        seg = " ".join(branch().split())
-        self.assertRegex(seg, r"直接说出来，并把它移出学习计划")
-
-    def test_it_says_what_to_do_instead(self):
-        seg = " ".join(branch().split())
-        self.assertRegex(seg, r"该做的是选岗，不是学习")
-        self.assertRegex(seg, r"那批要这个证的岗\*\*现在就是关着的\*\*")
-
-    def test_it_cites_the_existing_gate(self):
-        """`job-upskill.md` Step 4.5 早就立过「不是学习问题就别答成学习任务」。引它，别另立。"""
-        self.assertIn("判据同 Step 4.5", branch())
-
-    def test_step_four_five_still_exists(self):
-        self.assertIn("## Step 4.5：先判断这到底是不是「学习问题」（汇总模式必做）",
-                      UP)
-
-    def test_it_calls_the_padding_out(self):
-        self.assertRegex(" ".join(branch().split()),
-                         r"让他为一道够不着的门做无用功")
-
-
-class TheTwoSidesAgree(unittest.TestCase):
-    """评估那一侧要「取得周期」，这一侧算它。两边不能各估各的。"""
-
-    def test_it_cites_the_evaluation_rule(self):
-        seg = " ".join(branch().split())
-        self.assertIn("04-job-evaluation.md", seg)
-        self.assertRegex(seg, r"差距与\*\*取得周期\*\*")
-
-    def test_the_evaluation_rule_really_says_that(self):
-        self.assertIn("**FLAG**，写清差距与取得周期", EVAL)
-
-    def test_it_forbids_two_estimates(self):
-        self.assertRegex(" ".join(branch().split()), r"别各估各的")
-
-    def test_the_certificate_gate_is_still_a_gate(self):
-        """整支建立在「缺证是硬门、而且是能去考的」上。"""
-        self.assertIn("### 执业资格 / 证照 / 职称：把「没有证」和「能力不足」分开",
-                      EVAL)
-        self.assertIn("缺证是能去考的", EVAL)
-
-
-class TheTagAndTheHeatMapKnowIt(unittest.TestCase):
-    def test_the_tag_exists(self):
-        self.assertIn("`[credential]`（资格证书）", UP)
-
-    def test_the_heat_map_shows_the_type(self):
-        """热力图的类型示例里原来没有它 —— 示例决定执行者会写什么。"""
-        step = UP.split("## Step 5：", 1)[1].split("\n## ", 1)[0]
-        rows = [[cell.strip() for cell in line.strip("|").split("|")]
-                for line in step.splitlines() if line.startswith("|")]
-        column = rows[0].index("类型")
-        self.assertIn("资格证书", [row[column] for row in rows[2:]])
-
-    def test_the_grouping_rule_survives(self):
-        self.assertIn("涉及资格证就单起「资质与证照」一组", UP)
+    def test_tag_and_heat_map_share_the_credential_type(self):
+        self.assertRegex(plain(UP), r"\[credential\].{0,6}资格证书")
+        heat = raw_section(UP, r"\| 类型 \|", r"\| 资格证书 \|", depth=2)
+        header = next(line for line in heat.splitlines() if line.startswith("|"))
+        column = [plain(c) for c in header.strip("|").split("|")].index("类型")
+        self.assertIn("资格证书", [row[column] for row in fact_rows(heat)])
+        self.assertRegex(plain(UP), r"资格证.{0,8}(?:单起|单独|独立).{0,10}组")
 
     def test_no_industry_preset_sneaks_in(self):
         """这一支绝不能点名任何一个具体证书 —— 那等于假定用户是哪一行的。"""

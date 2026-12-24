@@ -77,9 +77,13 @@ class TheOrderExists(unittest.TestCase):
 
     def test_search_precedes_the_identity_questionnaire(self):
         order = rounds()
-        self.assertIn("Section 10", order[1])
-        self.assertNotRegex(order[1], r"Section 1\b")
-        self.assertRegex(order[2], r"Section 1\b")
+        from tests._rule_sections import questionnaire_id
+        text = SETUP.read_text(encoding="utf8")
+        search = questionnaire_id(text, "query_yield.py", "YOUR_SALARY_FLOOR")
+        identity = questionnaire_id(text, "姓名", "现居地", "电话", "邮箱")
+        self.assertRegex(order[1], rf"Section\s+{search}\b")
+        self.assertNotRegex(order[1], rf"Section\s+{identity}\b|姓名|联系方式")
+        self.assertRegex(order[2], rf"Section\s+{identity}\b")
 
 
 class EachRoundCollectsWhatThatStepNeeds(unittest.TestCase):
@@ -108,8 +112,11 @@ class EachRoundCollectsWhatThatStepNeeds(unittest.TestCase):
         """能力边界是最费神的一节，放进前两轮就把这次改动的收益抵消掉了。"""
         rs = rounds()
         early = rs.get(1, "") + rs.get(2, "")
-        self.assertNotIn(
-            "Section 9", early,
+        from tests._rule_sections import questionnaire_id
+        key = questionnaire_id(SETUP.read_text(encoding="utf8"), "可披露口径", "--section boundaries")
+        self.assertRegex(rs[3], rf"Section\s+{key}\b")
+        self.assertNotRegex(
+            early, rf"Section\s+{key}\b|明确的能力边界",
             "能力边界那一节又被挪回搜岗/排序之前了 —— "
             "那用户还是得先做完自我剖析才能搜第一个岗")
 

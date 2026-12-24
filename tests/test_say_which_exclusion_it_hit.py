@@ -44,41 +44,16 @@ AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
 
 
 def section() -> str:
-    i = EVAL.index("### 「明确排除」：他自己说了不要的")
-    return EVAL[i:EVAL.index("### 执业资格 / 证照 / 职称", i)]
-
-
-#: 两侧都是汉字的那个空格。中文行内本来就不该有空格，它只可能来自折行。
-_CJK_GAP = re.compile(r"(?<=[一-鿿，。；：、（）「」])"
-                      r" +(?=[一-鿿，。；：、（）「」])")
-
-
-def flat() -> str:
-    """这一节拉平成一行，供 `assertIn` / `assertRegex` 用。
-
-    两道都要做，缺一条都会落空（三条断言第一版各栽了一次）：
-
-    1. **剥掉引用块的 `> `** —— 新加那一段整块是引用，跨行的句子里会夹一个
-       `>`（`他手里最大的一个 > 调节旋钮`）。
-    2. **把汉字之间那个空格也去掉** —— 剥完 `>` 之后，折行本身还会留下一个
-       空格（`户口、 应届身份`）。中文行内不该有空格，它只可能来自折行。
-       **英文词之间的空格要留着**（`不该判 FAIL`、`tools/audit_pipeline.py`），
-       所以只删两侧都是汉字/中文标点的那种。
-    """
-    s = " ".join(re.sub(r"^\s*>\s?", "", section(), flags=re.M).split())
-    return _CJK_GAP.sub("", s)
+    from tests._batch_rules import section as locate
+    return locate(EVAL, "tools/audit_pipeline.py", "候选人明确排除", "模板话", "沟通必问")
 
 
 class TheRuleExists(unittest.TestCase):
     def test_it_requires_naming_the_exclusion(self):
-        self.assertIn("命中时必须写清是哪一条排除，不能只写「明确排除」四个字",
-                      section(), "这一节仍然没要求写清是哪一条")
-
-    def test_it_says_where_to_write_it(self):
-        """「写清楚」落在哪一格 —— 不说的话各写各的地方，照样数不出来。"""
         seg = " ".join(section().split())
-        self.assertRegex(seg, r"依据格里要出现他资料里那条排除的原话")
-        self.assertRegex(seg, r"`候选人明确排除（跨城搬迁）`")
+        self.assertRegex(seg, r"依据[^。]*资料[^。]*排除[^。]*原话")
+        self.assertRegex(seg, r"候选人明确排除（跨城搬迁）")
+        self.assertRegex(seg, r"写不出[^。]*不判 FAIL")
 
     def test_nested_reasons_reach_statistics(self):
         from tests.test_reference_behavior import _cli
@@ -92,14 +67,19 @@ class TheRuleExists(unittest.TestCase):
 class TheCheckerItPairsWithIsIntact(unittest.TestCase):
     """规则是补给检查的 —— 检查没了，规则就没有兑现的地方。"""
 
-    def test_the_check_exists(self):
-        self.assertIn('("warn", "判了排除却没说是哪一条"', AUDIT)
-
-    def test_the_check_says_the_same_why(self):
-        i = AUDIT.index('"判了排除却没说是哪一条"')
-        seg = " ".join(AUDIT[i:i + 700].split())
-        self.assertRegex(seg, r"唯一你今天就能改的")
-        self.assertRegex(seg, r"该放宽哪一条")
+    def test_unnamed_exclusion_warns_and_reports_latest_batch(self):
+        from unittest.mock import patch
+        days = ["2030-03-01"] * 30 + ["2030-03-02"] * 30
+        entries = {str(i): {"rank_verdict": "硬门 FAIL (候选人明确排除)", "rank_date": day}
+                   for i, day in enumerate(days)}
+        with patch.object(A, "_exclusion_profile", return_value=""):
+            row, = A.check_an_exclusion_fail_must_name_the_rule(entries, {})
+        self.assertEqual(row[0], "warn")
+        self.assertRegex(row[2], r"(?:修改|改的|调整)[^。]*放宽")
+        self.assertIn("04-job-evaluation.md", row[2])
+        self.assertIn(A.batch_note([(d, True) for d in days]), row[2])
+        self.assertIn(days[-1], row[2])
+        self.assertNotIn(days[0], row[2])
 
     def test_only_one_place_reports_that_number(self):
         """**同一个数字只许有一处讲规则。**
@@ -122,17 +102,17 @@ class TheCheckerItPairsWithIsIntact(unittest.TestCase):
         self.assertLessEqual(len(said), 1,
                              f"不止一条消息在讲这条规则：{said}")
 
-    def test_the_stricter_sibling_check_survives(self):
-        """更狠的那条：按一条他根本没设过的排除杀了岗。它是 error 不是 warn。"""
-        self.assertIn('("error", "按一条他没设过的排除杀了岗"', AUDIT)
-
-    def test_the_unreadable_profile_case_still_says_so(self):
-        """读不出资料时要说「没查」，不是「查过没问题」。"""
-        self.assertIn("所以「判词写的理由在资料里有没有出处」这一档没查——不是没有",
-                      AUDIT)
-
-    def test_the_reason_extractor_exists(self):
-        self.assertTrue(hasattr(A, "_exclusion_reason"))
+    def test_unreadable_profile_and_unfounded_exclusion_differ(self):
+        from unittest.mock import patch
+        seen = {"a": {"rank_verdict": "硬门 FAIL (候选人明确排除（频繁出差）)"}}
+        with patch.object(A, "_exclusion_anchors", return_value=set()):
+            row, = A.check_exclusions_trace_to_the_profile(seen, {})
+            self.assertEqual(row[0], "warn")
+            self.assertRegex(row[2], "没查|无法核对")
+        with patch.object(A, "_exclusion_anchors", return_value={"异地搬迁"}):
+            row, = A.check_exclusions_trace_to_the_profile(seen, {})
+            self.assertEqual(row[0], "error")
+            self.assertIn("--requeue-unfounded --apply", row[2])
 
 
 class TheSurroundingRulesAreIntact(unittest.TestCase):
@@ -143,80 +123,15 @@ class TheSurroundingRulesAreIntact(unittest.TestCase):
         self.assertEqual(_cli.exclusion_tally(["跨城"], ["", ""])[1], 2)
 
     def test_the_evidence_standard_survives(self):
-        seg = section()
-        self.assertIn("JD 正文能确认命中才 FAIL", seg)
-        self.assertIn("一票否决仍然只许建立在确凿证据上", seg)
-
-    def test_the_boilerplate_carve_out_survives(self):
-        """纯中文岗末尾挂一句「英语六级」是最常见的误伤形状。"""
         seg = " ".join(section().split())
-        self.assertRegex(seg, r"「拿不准」那档赢")
-        self.assertRegex(seg, r"纯中文岗末尾挂一句「英语六级以上」")
-
-    def test_the_silent_pass_rule_survives(self):
-        self.assertRegex(" ".join(section().split()),
-                         r"静默 PASS 等于替他把这条排除项撤了")
-
-    def test_the_framework_does_not_second_guess_him(self):
-        """排除项是他自己下的结论，框架执行、不复核。"""
-        self.assertIn("框架的职责是执行，不是复核", section())
-
-    def test_the_gate_is_still_one_of_the_seven(self):
-        i = EVAL.index("| 门槛 | FAIL 的判据 | 注意 |")
-        self.assertIn("候选人自己划的排除项", EVAL[i:i + 1200])
-
-
-class TheCumulativeNumberNeedsABatchNumber(unittest.TestCase):
-    """全库累计数只会随产量涨 —— 要判断规则灵不灵，得看最近一批。
-
-    这是本仓库自己的判据（`batch_note` 上面那段）：
-
-    > 审计每一条报的都是全库累计数，而那个数只会随产量涨：改好了也降不下来，
-    > 因为分母里绝大多数是规则收紧之前产的。**改完一条规则之后，唯一能回答
-    > 「它生效了没有」的是「最近一批还犯不犯」。**
-
-    而这条检查只报累计数。实测 2026-08-30 接上之后：全库 89 个只写「明确排除」，
-    **而最近那个像样的批次（08-27，36 个）里就有 13 个（36%）** ——
-    不是存量遗留，是现在还在犯。两句话给读的人的动作完全不同。
-
-    分组用职位库自己的 `rank_date`（344 个判死的全都有），不是文件时间 ——
-    同一课 `test_a_trend_needs_something_to_trend_over` 记过：mtime 会被重新
-    归档、批量改权限、同步工具推到今天。
-    """
-
-    SRC = (pathlib.Path(__file__).resolve().parents[1]
-           / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-
-    def _seg(self) -> str:
-        i = self.SRC.index("def check_an_exclusion_fail_must_name_the_rule")
-        return self.SRC[i:self.SRC.index(chr(10) + "def ", i + 10)]
-
-    def test_it_reports_the_latest_batch(self):
-        """**要算，还要真印出去。**
-
-        第一版只断言 `batch_note(` 出现过 —— 变异实测当场证明它空转：
-        把拼报文那半句 `+ (f"{_bn}。" if _bn else "")` 删掉，赋值那行还在，
-        断言照样绿，而用户再也看不到那个数。
-        「算了却没有消费者」是本仓库反复记的形状。
-        """
-        seg = self._seg()
-        self.assertIn("batch_note(", seg,
-                      "只报累计数 —— 改好了也降不下来，看不出规则灵没灵")
-        # ⚠️ 取**最后**那个 return：函数开头还有一句 `if not bare: return []`，
-        # 用 `index` 会从那儿起切，把上面的赋值行也圈进来 —— 变异实测时
-        # 这条断言因此空转了一轮（删掉拼报文那半句，它照样绿）。
-        ret = seg[seg.rindex('return [("warn"'):]
-        self.assertIn("_bn", ret, "算了批次数却没拼进报文，用户看不到")
-
-    def test_it_groups_by_the_stored_date(self):
-        seg = self._seg()
-        self.assertIn("rank_date", seg)
-        self.assertNotIn("st_mtime", seg, "又按文件时间分组了")
-
-    def test_the_note_is_shared_not_hand_written(self):
-        """`batch_note` 是共用的那一份 —— 手写第三遍就会有第四遍写不出来。"""
-        self.assertNotIn("最近一批（", self._seg(),
-                         "把那句话手写进这条检查了，判据该走 batch_note")
+        self.assertRegex(seg, r"JD 正文[^。]*确认[^。]*才 FAIL")
+        self.assertRegex(seg, r"一票否决[^。]*确凿证据")
+        self.assertRegex(seg, r"模板话[^。]*英语六级以上[^。]*FLAG[^。]*必问[^。]*不 FAIL")
+        self.assertRegex(seg, r"确认不了[^。]*FLAG[^。]*必问[^。]*不[^。]*PASS")
+        self.assertRegex(seg, r"候选人[^。]*执行[^。]*不[^。]*复核")
+        table, = [b for b in re.findall(r"(?m)(?:^\|.*\|\n)+", EVAL)
+                  if "学历与院校" in b and "employmentType" in b]
+        self.assertRegex(table, r"\|[^|\n]*候选人[^|\n]*排除[^|\n]*\|[^|\n]*candidate\.md")
 
 
 if __name__ == "__main__":

@@ -227,8 +227,10 @@ class TheFourPortsAreWired(unittest.TestCase):
 
     def test_scrape_dedup_reads_the_archive(self):
         wf = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("查重还必须连存档一起查", wf)
-        self.assertIn("archive.json", wf)
+        from tests._rule_sections import section
+        rule = section(wf, "tools/ingest.py", "archive.json", "查重|去重")
+        self.assertRegex(rule, r"(?:查重|去重).{0,30}(?:连|同时|包含|包括|覆盖|也查).{0,12}(?:存档|归档)")
+        self.assertNotRegex(rule, r"(?:无需|不必|不再|跳过).{0,8}(?:存档|归档)")
 
     def test_query_yield_reads_the_archive(self):
         """**验行为，别验它自己有没有写 `archive.json` 这个字面量。**

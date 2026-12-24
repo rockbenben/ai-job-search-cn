@@ -68,39 +68,18 @@ class TheQuestionExists(unittest.TestCase):
 
 
 class TheRoundMappingDoesNotMisrouteIt(unittest.TestCase):
-    def _s35(self) -> str:
-        i = JI.index("### 3.5 你该问他们什么")
-        return JI[i:JI.index("### 3.6 时间地点这些", i)]
+    def _s35(self):
+        block, = [s for s in re.split(r"(?m)^### ", JI)
+                  if "投前必问" in s and "07-interview-prep.md" in s and "初筛" in s]
+        return " ".join(block.replace("*", "").split())
 
-    def test_the_default_is_marked_as_a_default(self):
-        self.assertRegex(" ".join(self._s35().split()),
-                         r"分类只是默认档")
-
-    def test_the_real_criterion_is_who_can_answer(self):
-        self.assertRegex(" ".join(self._s35().split()),
-                         r"这一关坐在对面的人答不答得了")
-
-    def test_the_exception_is_named(self):
-        seg = self._s35()
-        self.assertIn("这个岗是新增的还是有人走了补上来的", seg)
-        self.assertRegex(" ".join(seg.split()), r"这一条要留到用人部门那一轮")
-
-    def test_it_points_at_the_judgement(self):
-        self.assertIn("07-interview-prep.md", self._s35())
-
-    def test_the_default_mapping_itself_survives(self):
-        """默认档没被删掉 —— 它对其余几组仍然是对的。"""
-        self.assertIn("初筛问岗位与团队，", self._s35())
-        self.assertIn("专业面问技术与成长", self._s35())
-
-    def test_the_existing_wrong_recipient_rule_survives(self):
-        """下面那条本来就对，这次只是让它不被上面那句抢先排错。"""
-        self.assertIn("都是把问题递错了人", self._s35())
-
-    def test_the_must_ask_section_still_comes_first(self):
-        """反问的主体是 `evaluation.md` 的「投前必问」，分类只是补足。"""
-        seg = self._s35()
-        self.assertLess(seg.index("投前必问"), seg.index("分类只是默认档"))
+    def test_answerability_overrides_default_round(self):
+        s = self._s35()
+        self.assertRegex(s, r"分类[^。]*默认[^。]*答不答得了")
+        self.assertRegex(s, r"新增[^。]*(?:补上来|替补)[^。]*。?[^。]*留到用人部门")
+        self.assertRegex(s, r"初筛[^。]*岗位[^。]*团队[^。]*专业面[^。]*技术[^。]*成长")
+        self.assertRegex(s, r"HR[^。]*技术栈[^。]*技术面试官[^。]*薪资[^。]*错")
+        self.assertLess(s.index("投前必问"), s.index("默认"))
 
 
 class TheInterviewCommandStillReadsTheReference(unittest.TestCase):
@@ -110,7 +89,7 @@ class TheInterviewCommandStillReadsTheReference(unittest.TestCase):
         self.assertIn("workflows/reference/07-interview-prep.md", JI)
 
     def test_the_prep_pack_has_a_reverse_question_section(self):
-        self.assertIn("### 3.5 你该问他们什么", JI)
+        self.assertRegex(JI, r"(?ms)^### [^\n]*\n+(?:\*+)?先[^。]*evaluation\.md[^。]*投前必问")
 
     def test_the_stage_map_still_distinguishes_the_rounds(self):
         """「用人部门那一轮」要是分不出来，这条就落不了地。"""

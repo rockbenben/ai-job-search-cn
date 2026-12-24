@@ -51,21 +51,13 @@ def _seen():
 
 
 class TheRuleIsWrittenDown(unittest.TestCase):
-    def test_the_workflow_says_which_way_is_forbidden(self):
-        self.assertIn("判词就不许往上抬", RANK, "job-rank 里没有这条规则")
-
-    def test_it_does_not_ban_the_legitimate_half(self):
-        """**不是「没读 JD 就不许判」。** 一刀切会把 456 个合规判定一起废掉。"""
-        i = RANK.index("判词就不许往上抬")
-        seg = RANK[i:i + 1600]
-        self.assertIn("判得了", seg, "没说清哪半是可以判的")
-        self.assertRegex(seg, r"跳过 / 不建议 / 硬门 FAIL")
-
-    def test_it_says_what_to_do_instead(self):
-        i = RANK.index("判词就不许往上抬")
-        seg = RANK[i:i + 1600]
-        self.assertIn("保持 `status: new`", seg, "没说抓不到 JD 时该怎么办")
-        self.assertIn("--requeue-no-jd", seg, "没给已经长出来那批的修法")
+    def test_unread_jd_allows_only_negative_verdicts(self):
+        from tests._batch_rules import section
+        block = section(RANK, "--requeue-no-jd", "status: new", "prev_verdict")
+        self.assertRegex(block, r"跳过[^|\n]*不建议[^|\n]*硬门 FAIL\s*\|\s*(?:判得了|允许|可以)")
+        self.assertRegex(block, r"可以考虑[^|\n]*值得投[^|\n]*强匹配\s*\|\s*(?:不许|禁止|不可|不能)")
+        self.assertRegex(block, r"(?:抓不到|无法获取|缺少).*JD.*status: new")
+        self.assertIn("audit_pipeline.py --requeue-no-jd --apply", block)
 
 
 class TheAuditWatchesIt(unittest.TestCase):
@@ -137,18 +129,43 @@ class TheAuditWatchesIt(unittest.TestCase):
         self.assertTrue(hasattr(AP, "check_no_jd_but_sellable"))
         self.assertTrue(hasattr(AP, "requeue_no_jd_sellable"), "没有修法，只有报警")
 
-    def test_the_requeue_keeps_a_receipt(self):
-        """同 `requeue_unfounded_gate_fails`：判词留痕，不抹掉。"""
-        import inspect
-        src = inspect.getsource(AP.requeue_no_jd_sellable)
-        self.assertIn("prev_verdict", src, "判词被直接抹掉了，事后查不出当初判了什么")
-        self.assertIn("prev_score", src)
-        self.assertIn("expect=stamp", src, "整份写回没带版本戳，会盖掉面板上刚点的那一下")
+    def test_requeue_preserves_receipts_and_detects_competing_writes(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(AP, "_USER", []):
+            root = Path(tmp)
+            path = root / "users/u/job_scraper/seen_jobs.json"
+            path.parent.mkdir(parents=True)
+            items = {band: dict(url=f"https://example.org/{i}", status="ranked", rank_score=77,
+                                rank_verdict=band, rank_breakdown={"来源": "粗筛（未抓 JD）"})
+                     for i, band in enumerate(_cli.VERDICTS)}
+            path.write_text(json.dumps({"seen": items}), encoding="utf8")
+            original = path.read_bytes()
+            with (patch.object(AP, "ROOT", root), patch.object(_cli, "ROOT", root)):
+                self.assertEqual(AP.requeue_no_jd_sellable("u"), list(_cli.VERDICTS[:3]))
+                self.assertEqual(path.read_bytes(), original)
+                self.assertFalse(list(path.parent.glob("*.bak*")))
+                atomic_write = _cli.atomic_write
 
-    def test_the_requeue_defaults_to_dry_run(self):
-        import inspect
-        src = inspect.getsource(AP.requeue_no_jd_sellable)
-        self.assertIn("if not hit or not apply:", src, "不加 --apply 也会落盘")
+                def race(dest, text, **kw):
+                    if dest == path:
+                        path.write_text('{"seen": {}, "newer": true}', encoding="utf8")
+                    return atomic_write(dest, text, **kw)
+
+                with patch.object(_cli, "atomic_write", race), self.assertRaises(_cli.StaleWrite):
+                    AP.requeue_no_jd_sellable("u", apply=True)
+                self.assertTrue(json.loads(path.read_bytes())["newer"])
+                path.write_bytes(original)
+                AP.requeue_no_jd_sellable("u", apply=True)
+                saved = json.loads(path.read_bytes())["seen"]
+                for band, entry in saved.items():
+                    if band not in _cli.VERDICTS[:3]:
+                        self.assertEqual(entry, items[band])
+                        continue
+                    self.assertEqual(entry["status"], "new")
+                    self.assertEqual(entry["prev_score"], 77)
+                    self.assertEqual(entry["prev_verdict"]["判词"], band)
+                    self.assertFalse(any(k.startswith("rank_") for k in entry))
 
 
 class OnRealDataItIsClean(unittest.TestCase):

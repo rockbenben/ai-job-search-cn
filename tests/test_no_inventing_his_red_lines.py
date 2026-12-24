@@ -59,33 +59,20 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-class TheBanIsWritten(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("#### 引资料里没有的规则")
-        return flat(EVAL[i:EVAL.index("### 执业资格", i)])
+from tests._rule_sections import batch_prompt, section
 
-    def test_the_section_exists(self):
-        self.assertIn("#### 引资料里没有的规则 = 编造，和编造经历一样严重", EVAL)
 
-    def test_it_states_the_requirement(self):
-        self.assertRegex(self._seg(),
-                         r"必须在 `candidate\.md` 里.{0,3}真的找得到")
-
-    def test_it_says_what_the_failure_costs(self):
-        """「少几个岗」和「永久出局」不是一个量级。"""
-        self.assertRegex(self._seg(), r"硬门 FAIL 不是分数低，是不再出现在任何名单里")
-
-    def test_it_gives_the_fallback(self):
-        """只说「不许」，执行者拿不准时还是得选一个 —— 要给他那条路。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"拿不准就不判 FAIL")
-        self.assertRegex(seg, r"照常打分并 FLAG")
-
-    def test_it_forbids_widening_by_paraphrase(self):
-        """「英语口语沟通」转述成「外企」，宽度差一个量级 —— 这才是机制。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"引原话，不要转述成一条更宽的规则")
-        self.assertRegex(seg, r"宽度差了一整个量级")
+class ExclusionPolicy(unittest.TestCase):
+    def test_unsupported_exclusions_cannot_eliminate_jobs(self):
+        guide = section(EVAL, "candidate.md", "FLAG", "FAIL", "转述")
+        self.assertRegex(guide, r"(?:必须|只能).{0,20}candidate.md.{0,10}(?:找到|找得到|核实)")
+        self.assertRegex(guide, r"出局|淘汰|移出|不再出现")
+        self.assertRegex(guide, r"(?:拿不准|不确定|无把握).{0,10}不.{0,5}FAIL")
+        self.assertRegex(guide, r"打分.{0,6}FLAG|FLAG.{0,6}评分")
+        self.assertRegex(guide, r"原(?:话|文).{0,10}不.{0,8}转述")
+        prompt = batch_prompt(RANK)
+        self.assertRegex(prompt, r"明确排除.{0,28}原(?:样|文|话).{0,12}(?:别|不可|禁止|不得|不)转述")
+        self.assertRegex(prompt, r"(?:不要|不得|禁止|不让).{0,12}代理.{0,12}读.{0,8}资料")
 
 
 class ExclusionEvidence(unittest.TestCase):
@@ -103,28 +90,6 @@ class ExclusionEvidence(unittest.TestCase):
                        "排除依据": {"个人条件": condition, "职位原文": quote}}}
                 problems = ve.exclusion_errors(row, rule, {"description": jd})
                 self.assertEqual(not problems, valid)
-
-
-class TheBatchScorerIsToldToQuoteVerbatim(unittest.TestCase):
-    """代理手上没有资料文件 —— 转述宽一格就成了它自己新立的红线。"""
-
-    def test_the_enumeration_says_copy_not_paraphrase(self):
-        i = RANK.index("**候选人自己划的「明确排除」**")
-        seg = flat(RANK[i:i + 400])
-        self.assertRegex(seg, r"把那几条原样抄进提示里，别转述")
-
-    def test_it_carries_the_incident(self):
-        i = RANK.index("**候选人自己划的「明确排除」**")
-        seg = flat(RANK[i:i + 400])
-        self.assertRegex(seg, r"避免凭空捏造排除规则|原样抄进提示里")
-
-    def test_it_points_at_the_framework_section(self):
-        i = RANK.index("**候选人自己划的「明确排除」**")
-        self.assertIn("引资料里没有的规则 = 编造", RANK[i:i + 400])
-
-    def test_the_no_reread_rule_survives(self):
-        """这一句是插在它前面的，别把它挤掉。"""
-        self.assertIn("**不要**让代理再去读一遍资料文件。", RANK)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

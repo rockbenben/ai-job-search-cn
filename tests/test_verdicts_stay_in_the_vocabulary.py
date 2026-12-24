@@ -62,14 +62,20 @@ class VerdictsAreRoutingKeys(unittest.TestCase):
 
     def test_the_framework_lists_exactly_these(self):
         """词表得跟框架同步，否则这条守卫拦的是自己想象的规矩。"""
-        t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        for b in BANDS:
-            with self.subTest(band=b):
-                self.assertIn(b, t)
-        self.assertIn("中文的新档同样不许造", t,
-                      "job-rank 只禁了英文档——而实测被绕过的正是中文的")
-        ja = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-        self.assertIn("不造英文档", ja, "job-apply 里那条告诫没了")
+        for name in ("job-rank", "job-apply"):
+            with self.subTest(workflow=name):
+                t = (ROOT / "workflows" / (name + ".md")).read_text(encoding="utf-8")
+                rows = [line.replace("**", "") for line in t.splitlines()
+                        if all(b in line for b in BANDS) and "/" in line]
+                self.assertTrue(rows)
+                for row in rows:
+                    labels = re.search(r"[\w]+(?:\s*/\s*[\w]+){4,}", row)
+                    self.assertIsNotNone(labels)
+                    self.assertCountEqual(re.split(r"\s*/\s*", labels[0]), BANDS)
+                language = "中文" if name == "job-rank" else "英文"
+                self.assertTrue(any(re.search(r"仅限|只能|限用|仅用|不得新增|禁止新增", row)
+                                    or (language in row and re.search(r"不许.{0,3}造|不造|禁止.{0,3}造", row))
+                                    for row in rows))
 
     def test_the_panel_routes_by_exact_match(self):
         """折叠区靠判词**精确等于**「可以考虑」来分流——所以造新档必然错位。

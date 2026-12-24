@@ -36,36 +36,19 @@ def seen():
 
 class TheRuleIsWrittenDown(unittest.TestCase):
 
-    def test_workflow_says_to_read_both(self):
-        t = WF.read_text(encoding="utf-8")
-        self.assertIn("硬门要读**两处**", t)
-        self.assertIn("eduLevel", t, "没点名那个字段，下一个人不知道要读哪个")
+    def test_gates_distinguish_the_platform_from_the_posting(self):
+        from tests._batch_rules import section
+        rule = section(WF.read_text(encoding="utf-8"), "eduLevel", "workYears", "compScale", "硕士")
+        self.assertRegex(rule, r"eduLevel.*(?:必须|应当|需要).*硬门")
+        self.assertRegex(rule, r"正文[^|\n]*硕士[^|\n]*\|\s*FAIL")
+        self.assertRegex(rule, r"平台[^|\n]*正文[^|\n]*\|\s*FLAG")
+        self.assertRegex(rule, r"(?:没抓到|缺少|无)正文[^|\n]*\|\s*FLAG")
 
-    def test_it_distinguishes_fail_from_flag(self):
-        """混成一种判法同样是错：全判 FAIL 会误杀，全放行等于没查。"""
-        t = WF.read_text(encoding="utf-8")
-        self.assertIn("JD 正文明写", t)
-        self.assertIn("FLAG，不是 FAIL", t)
-
-    def test_it_names_the_field_to_write(self):
-        """判完要落到**哪个字段**，规则里必须写出来。
-
-        2026-08-13：规则把「怎么判」写了两张表，唯独没说产物放哪。执行者两个岗
-        都判对了、话也写在 `rank_breakdown.依据` 那段散文里，字段却一个没设——
-        下面 `test_every_masters_posting_was_looked_at` 当场报错。
-        判断正确却仍然算漏，因为**没有任何东西会去读那段散文**。
-
-        这条守的不是数据，是规则本身：一条只说「要做什么」、不说「产物放哪」的
-        规则，下一个人一定会放错地方。
-        """
-        t = WF.read_text(encoding="utf-8")
-        for field in ('rank_breakdown["学历待确认"]', 'rank_breakdown["专业待确认"]'):
-            with self.subTest(field=field):
-                self.assertIn(field, t,
-                              f"规则里没写出 {field}——执行者只能靠猜，"
-                              f"或者靠测试报错才知道")
-        self.assertIn("不能只写在散文依据里", t,
-                      "要明说散文不算数，否则「我在依据里写了」听起来像已经做了")
+    def test_gate_decisions_have_structured_destinations(self):
+        t = WF.read_text(encoding="utf8").replace("*", "")
+        for field in ("学历待确认", "专业待确认", "学历已核"):
+            self.assertRegex(t, rf'\|[^\n|]+\|[^\n|]*rank_breakdown\["{field}"\]\s*=')
+        self.assertRegex(t, r"FLAG[^。]*字段[^。]*(?:不能|禁止|不可|不得)[^。]*依据")
 
 
 class NoJobEscapesTheEducationGate(unittest.TestCase):
@@ -136,13 +119,9 @@ class TheMajorCountsToo(unittest.TestCase):
 
     def test_the_workflow_covers_the_major(self):
         t = WF.read_text(encoding="utf-8")
-        self.assertIn("学历门要看**两件事**", t)
-        self.assertIn("专业不限", t, "没写清「优先」和「不限」不算门槛，会误杀")
-
-    def test_it_is_a_flag_not_a_fail(self):
-        """判死会误杀（实测这批里有 82 分的），判 PASS 又等于骗人。"""
-        t = WF.read_text(encoding="utf-8")
-        self.assertIn("为什么大多数是 FLAG 而不是 FAIL", t)
+        for condition, result in (("本科及以上.*不提专业", "PASS"), ("相关专业.*专业不符", "FLAG"),
+                                  ("专业不限.*优先", "PASS"), ("仅限计算机相关专业", "FAIL")):
+            self.assertRegex(t.replace("*", ""), rf"\|[^|\n]*{condition}[^|\n]*\|\s*{result}")
 
     def test_flagged_jobs_say_why(self):
         s = seen()
@@ -194,12 +173,9 @@ class TheFlagValueIsASentenceNotABoolean(unittest.TestCase):
 
     def test_the_rule_still_demands_a_sentence(self):
         t = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        i = t.index("### FLAG 判完，结论落到哪个字段")
-        seg = t[i:t.index("\n## ", i)]
-        self.assertIn("值写成一句人话", seg,
-                      "「值写成一句人话」这条要求没了 —— 审计那条检查就失去了依据")
-        self.assertRegex(seg, r"投前要问什么|投前确认",
-                         "没说清那句人话要回答什么")
+        from tests._batch_rules import section
+        seg = section(t, "学历待确认", "专业待确认", "学历已核")
+        self.assertRegex(seg, r"(?:一句|句子|说明)[^。]*(?:凭什么|理由|原因)[^。]*投前")
 
     def test_the_audit_actually_checks_it(self):
         """写了规则没人查 = 没写。审计那条要真接在 CHECKS 上。"""

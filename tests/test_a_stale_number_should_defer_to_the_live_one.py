@@ -43,60 +43,22 @@ EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 
 
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
+from tests._rule_sections import section
 
 
-def seg() -> str:
-    i = RANK.index("这一档是七道门里**唯一他能改的**")
-    return flat(RANK[i:i + 1400])
-
-
-class TheStaleFractionIsGone(unittest.TestCase):
-    def test_it_no_longer_states_a_live_sounding_number(self):
-        """不再将过时的硬编码数字当作现状引用。"""
-        self.assertNotIn("实测 295/405", RANK)
-
-    def test_it_says_the_two_halves_came_from_different_days(self):
-        s = seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-
-    def test_it_gives_the_current_number_with_a_date(self):
-        s = seg()
-        self.assertRegex(s, r"它每次现算|要当前的数")
-
-    def test_it_points_at_the_live_recompute(self):
-        """光把数改新，下个月又是一次同样的事。"""
-        s = seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-        self.assertRegex(s, r"哪一条排除最贵")
-        self.assertRegex(s, r"它每次现算")
-
-    def test_the_command_is_runnable(self):
-        """`AGENTS.md`：每一处引导都要写出该敲的命令。"""
-        i = RANK.index("这一档是七道门里**唯一他能改的**")
-        self.assertIn("python tools/audit_pipeline.py", RANK[i:i + 1400])
-
-    def test_it_says_what_the_live_one_gives_that_a_total_cannot(self):
-        """只指过去不说它多给什么，读的人不会去跑。"""
-        self.assertRegex(seg(), r"每条各挡掉了多少个岗")
-
-    def test_the_rule_it_supports_survives(self):
-        """这条规则本身一个字不许动 —— 改的只是支撑它的那个数。"""
-        s = seg()
-        self.assertRegex(s, r"这一档是七道门里\*\*唯一他能改的\*\*")
-        self.assertRegex(s, r"每一条都要留下理由那一格")
-
-
-class TheDatedRecordsStayButDeferToo(unittest.TestCase):
-    def _seg(self) -> str:
-        i = EVAL.index("命中时必须写清是哪一条排除，不能只写「明确排除」四个字")
-        return flat(EVAL[i:i + 900])
-
-    def test_the_record_is_kept(self):
-        self.assertIn("命中时必须写清是哪一条排除", self._seg())
+class LiveExclusionRules(unittest.TestCase):
+    def test_exclusion_totals_are_computed_per_user_rule(self):
+        rule = section(RANK, "profile/candidate.md", "明确排除", "python tools/audit_pipeline.py", "理由", "排除条目|按条目|逐项")
+        self.assertNotRegex(rule, r"\d+\s*/\s*\d+")
+        self.assertRegex(rule, r"(?:每条|每一条|逐条).{0,14}(?:理由|原因)")
+        self.assertRegex(rule, r"(?:分组|按条目|逐项).{0,20}(?:多少|数量|个岗)")
+        self.assertRegex(rule, r"他能改|本人.{0,6}改|用户.{0,6}(?:决定|调整)")
+        self.assertRegex(rule, r"现算|实时|当前|重算")
+        name, = [n for n, fn in ap.CHECKS if fn is ap.check_which_exclusion_costs_the_most]
+        self.assertIn(name.split("：")[-1], rule)
+        guide = section(EVAL, "tools/audit_pipeline.py", "明确排除", "依据格")
+        self.assertRegex(guide, r"依据.{0,20}(?:原话|原文)")
+        self.assertRegex(guide, r"(?:写不出|缺少|无法).{0,12}不判\s*FAIL")
 
     def test_counts_follow_the_current_sample(self):
         from tests.test_reference_behavior import _cli
@@ -152,10 +114,6 @@ class TheRatchetStillHolds(unittest.TestCase):
         f = ROOT / "tests" / "test_measured_numbers_carry_their_date.py"
         self.assertTrue(f.is_file(), "那条棘轮没了，这一轮的收益守不住")
 
-    def test_the_new_paragraph_carries_dates(self):
-        s = seg()
-        self.assertIn("tools/audit_pipeline.py", s)
-
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
     """现算：那两个旧数真的都对不上现在。"""
@@ -173,12 +131,12 @@ class TheSignalItLeansOnIsReal(unittest.TestCase):
             e, candidate, ap.jd_store.detail_for(_d, e)))
         return len(fails), blank
 
-    def test_the_old_denominators_are_both_stale(self):
-        """405 和 396 都不是现在的分母 —— 那正是「别引写死的数」的依据。"""
-        tot, _b = self._live()
-        self.assertNotIn(tot, (396, 405),
-                         f"现在的分母又回到 {tot} 了 —— 巧合而已，"
-                         f"这一节的论点（写死的数会漂）不受影响，但把数更新掉")
+    def test_totals_track_appended_and_unlabelled_rows(self):
+        from tests.test_reference_behavior import _cli
+        for n in (1, 25, 400):
+            reasons = ["跨城搬迁"] * n + ["夜班", "", "陌生条款"]
+            counts, blank, orphan = _cli.exclusion_tally(["跨城搬迁", "夜班"], reasons)
+            self.assertEqual((counts["跨城搬迁"], counts["夜班"], blank, orphan), (n, 1, 1, 1))
 
     def test_the_live_pair_is_self_consistent(self):
         """**这是新数比旧数强的地方**：两半来自同一次读取，回得去核。"""

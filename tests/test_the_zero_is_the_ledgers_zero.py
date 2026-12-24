@@ -56,33 +56,19 @@ def step(**kw):
 
 
 class TheDocumentAlreadySaidSo(unittest.TestCase):
-    """**现拿原文来对。** 这次的错不是文档错了，是只读了一行。"""
-
-    def test_the_headline_says_email_is_not_the_main_channel(self):
-        """钉的是**渠道表之前**那句开场白，不是全文任意一处。
-
-        变异检验逮到：把开场那句改掉之后，底下那段教训里我自己
-        引的一遍照样喂饱了断言。同一个毛病这会话第六次：
-        **断言被窗口里别处的同一个词喂饱** —— 而这一次喂它的正是
-        我写下的「文档开头写着……」那句引用。
-        """
-        head = SYNC[:SYNC.index("| 渠道 |")]
-        self.assertIn("在国内，面试邀请多数不走邮件", head,
-                      "渠道表之前那句开场白没了")
-
-    def test_the_table_says_boss_is_invisible(self):
-        rows = [l for l in SYNC.splitlines()
-                if l.lstrip().startswith("|") and "BOSS" in l]
-        self.assertTrue(rows)
-        self.assertTrue(any("看不见" in r for r in rows), rows)
-
-    def test_it_says_it_is_not_the_main_entrance(self):
-        self.assertIn("不是「回音的总入口」", SYNC)
-
-    def test_the_misreading_is_on_record(self):
-        """把这次怎么读错的记下来 —— 那一行还在，下一个人照样会挑它。"""
-        self.assertIn("别拿这张表里某一行去推翻上面那句话", SYNC)
-        self.assertRegex(SYNC, r"基本不用")
+    def test_channel_limits_and_manual_reconciliation(self):
+        import re
+        first = re.search(r"(?m)^\|", SYNC)
+        self.assertIsNotNone(first)
+        head = SYNC[:first.start()]
+        self.assertRegex(head, r"(?:面试|邀约)[^。]*(?:多数不|大多不|主要不|通常不)[^。]*(?:邮件|邮箱)")
+        for channel, reach in (("BOSS", "看不见|不可见|无法读取"),
+                               ("企业直招", "看不见|不可见|无法读取"),
+                               ("猎头代招", "看得见|可见|可读取")):
+            row, = [s for s in SYNC.splitlines() if s.startswith("|") and channel in s]
+            self.assertRegex(row.split("|")[-2], reach)
+        self.assertRegex(SYNC, r"Gmail[^。]*(?:不是|不覆盖|不能)[^。]*(?:总入口|全部|所有)")
+        self.assertRegex(SYNC, r"channel[^。]*站内信[^。]*/job-outcome")
 
 
 class NoLeftoverMachinery(unittest.TestCase):
@@ -96,9 +82,8 @@ class NoLeftoverMachinery(unittest.TestCase):
                     self.assertNotIn(name, src)
 
     def test_the_workflow_no_longer_asks_for_a_marker(self):
-        i = SYNC.index("## Step 0")
-        seg = SYNC[i:SYNC.index("## Step 1", i)]
-        self.assertNotIn("unavailable", seg)
+        self.assertNotIn("unavailable", SYNC)
+        self.assertNotIn("inbox_path", SYNC)
 
 
 if __name__ == "__main__":

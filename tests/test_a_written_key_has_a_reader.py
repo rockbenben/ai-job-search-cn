@@ -126,10 +126,19 @@ class EveryWrittenKeyHasAReader(unittest.TestCase):
 class TheDeadOnesAreTheOnesTheRulingLeftBehind(unittest.TestCase):
     """点名那一批的来历 —— 免得下一个人以为它们本来就该在。"""
 
-    def test_the_tombstone_is_next_to_them(self):
-        dr = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
-        self.assertIn("跟进归用户，工具不催", dr,
-                      "doctor 里没留下那条裁定的出处")
+    def test_followup_is_available_but_never_pushed_by_silence(self):
+        from tools import doctor
+        policy = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("/job-outcome followup", policy)
+        self.assertRegex(policy, r"用户.{0,10}(?:决定|选择).{0,6}跟进|不主动催跟进")
+        state = dict(in_repo=True, user="sample", scraped=100, ranked=100,
+                     materials=50, applied=50, n_sellable=30, ready=0, decided=50)
+        for channel in ("direct_decided", "chat_decided"):
+            for replies in (0, 5):
+                with self.subTest(channel=channel, replies=replies):
+                    result = doctor.next_step({}, {**state, channel: 50, "replied": replies})
+                    self.assertIn("job-auto", " ".join(result))
+                    self.assertNotRegex(" ".join(result), r"followup|催|跟进|回音")
 
     def test_neither_next_step_reads_them(self):
         """两个 `next_step` 各自一份，一个都不读 —— 这是这条守卫的起点。"""

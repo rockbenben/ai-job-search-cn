@@ -43,17 +43,17 @@ class TailoredResumeLooksLikeYourBaseResume(unittest.TestCase):
 
     def setUp(self):
         text = APPLY.read_text(encoding="utf-8")
-        # 决议表那一段：从 5.0 标题到 5a 标题
-        self.table = text.split("### 5.0")[1].split("### 5a")[0]
+        self.table, = [s for s in re.split(r"(?m)^###\s", text) if "templates/active-cv.md" in s]
 
     def test_the_resolution_table_exists(self):
-        """控制用例：真抽到了决议表，否则下面两条是空跑。"""
-        self.assertIn("激活文件", self.table, "抽不到 5.0 决议表——判据可能失效了")
-        self.assertIn("不存在", self.table, "决议表里没有「不存在」那一支")
+        self.assertIn("templates/active-cover-letter.md", self.table)
+        self.assertRegex(self.table, r"激活文件|当前模板|已激活")
 
     def test_the_default_skeleton_is_the_users_own_main_typ(self):
         """没激活模板时，骨架取用户自己那份 main.typ 的前导。"""
-        row = [l for l in self.table.splitlines() if l.strip().startswith("| **不存在**")]
+        row = [l for l in self.table.splitlines()
+               if re.match(r"^\s*\|\s*(?:不存在|未激活|缺失|无激活)", l.replace("*", "").replace("`", ""))]
+        self.assertEqual(len(row), 1)
         self.assertTrue(row, "决议表里找不到「不存在 →」那一行")
         # ⚠️ 必须**按单元格**判，不能按整行。这一行有两列（简历 / 求职信），
         # 第一版对整行 assertIn("main.typ")——变异验证当场打脸：只把简历那半改回
@@ -98,14 +98,8 @@ class TailoredResumeLooksLikeYourBaseResume(unittest.TestCase):
         """
         cv = ROOT / "workflows" / "reference" / "05-cv-templates.md"
         t = cv.read_text(encoding="utf-8")
-        self.assertIn(
-            "5.0", t,
-            "05 没指向 `job-apply.md` 的 5.0 决议表 —— "
-            "读它的人会把 `template.typ` 当成运行时骨架")
-        self.assertIn(
-            "自包含", t,
-            "05 没说定制版必须自包含 —— 它的用法示例里有 `#import`，"
-            "照抄进 applications/ 目录会编译失败")
+        self.assertRegex(t, r"resume/main\.typ[^\n]*job-apply\.md")
+        self.assertRegex(t, r"定制版[^。]*自包含[^。]*(?:不写|禁止|不可).*#import")
 
     def test_it_says_to_copy_the_whole_preamble(self):
         """必须说清「整段照抄」，漏抄哪一样都会静默变样。
@@ -114,7 +108,8 @@ class TailoredResumeLooksLikeYourBaseResume(unittest.TestCase):
         只说「复制函数定义」会让人以为抄那三个函数就够了。
         """
         text = APPLY.read_text(encoding="utf-8")
-        step5b = text.split("### 5b.")[1].split("### 5c.")[0]
+        step5b, = [s for s in re.split(r"(?m)^###\s", text)
+                   if "/resume.<简历源扩展名>" in s and "resume/main.typ" in s]
         self.assertTrue(
             any(w in step5b for w in ("整段照抄", "全部内容", "包括字体链")),
             "5b 没说清要把前导整段照抄——"

@@ -109,31 +109,33 @@ class SeparatesLearnableFromNotLearnable(unittest.TestCase):
     def test_a_tool_name_alone_does_not_establish_proficiency(self):
         workflow = text()
         self.assertNotIn("以任何形式**出现过，就不要把它算成缺口", workflow)
-        comparison = workflow.split("### 与资料做差", 1)[1].split("## Step 4", 1)[0]
-        for case in ("做过同等任务", "做过其中一部分", "本人明确表示缺少", "自测题"):
-            self.assertIn(case, comparison)
+        table, = [s for s in workflow.split("\n\n") if "| 做过" in s and "自测" in s]
+        for rule in (r"同等任务.*跳过", r"其中一部分.*确认.*学习任务.*自测",
+                     r"明确.*缺少.*起点", r"未确认.*自测题.*不计入"):
+            self.assertRegex(table, rule)
 
     def test_the_final_report_explains_which_capabilities_to_prioritize(self):
-        report = text().split("### 组装报表", 1)[1].split("### 存盘", 1)[0]
+        report, = [s for s in text().split("```")[1::2] if "优先级" in s and "练习建议" in s]
+        row, = [line for line in report.splitlines() if line.startswith("|") and "能力" in line]
         for column in ("需要补的能力", "从哪一步开始", "为什么优先补", "怎样算达到岗位要求"):
-            self.assertIn(column, report)
+            self.assertIn(column, row)
 
     def test_the_referenced_function_actually_exists(self):
-        """引用别处的实现就得保证它在——否则是一条断掉的指路。"""
-        self.assertIn("def resume_insight(", EXPORT.read_text(encoding="utf-8"))
+        import sys
+        from tempfile import TemporaryDirectory
+        sys.path.insert(0, str(ROOT / "tools"))
+        import export_web_data
+        with TemporaryDirectory() as tmp:
+            self.assertIsNone(export_web_data.resume_insight("synthetic", {}, Path(tmp)))
 
 
 class OutcomesAreTheGroundTruth(unittest.TestCase):
-    def test_tracker_is_used_for_calibration_when_present(self):
-        t = text()
-        self.assertIn("地面真值", t, "投递结果是唯一能校准这份计划的东西")
-        self.assertRegex(t, r"样本\s*<\s*5|样本太小",
-                         "样本小的时候只能陈述不能下结论")
-
-    def test_absence_of_calibration_must_be_stated(self):
-        t = text()
-        self.assertIn("尚未被任何投递结果校准", t,
-                      "没有校准数据是这份计划最大的不确定性，不能默不作声")
+    def test_outcomes_calibrate_only_when_available(self):
+        section, = [s for s in re.split(r"(?m)^#{2,3} ", text())
+                    if "job_search_tracker.csv" in s and "样本" in s and "status" in s]
+        self.assertRegex(section, r"status[^。]*唯一[^。]*(?:依据|真值)")
+        self.assertRegex(section, r"样本\s*<\s*5[^。]*(?:不下结论|不做判断)")
+        self.assertRegex(section, r"(?:没有|无)\s*tracker[^。]*报表[^。]*(?:尚未|未经|未)[^。]*校准")
 
 
 if __name__ == "__main__":

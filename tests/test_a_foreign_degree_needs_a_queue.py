@@ -402,15 +402,12 @@ class TheAuditCatchesTheOnesFiledBefore(unittest.TestCase):
         finally:
             ap._USER[:] = old
 
-    def test_it_says_which_command_fixes_it(self):
-        """`AGENTS.md`「每一处引导都要写出该敲的命令」。"""
-        with _profile("- 学校层次：境外院校\n") as _:
+    def test_repair_command_targets_the_education_questions(self):
+        from tests._rule_sections import questionnaire_id
+        key = questionnaire_id(SETUP, "中留服", "学校", "专业", "境外")
+        with _profile("- 学校层次：境外院校\n"):
             msg = self._fn()({}, {})[0][2]
-        self.assertIn("/job-setup --section 2", msg)
-
-    def test_that_section_number_is_the_education_one(self):
-        """指错节号比不指还坏 —— 他会照着去重填别的东西。"""
-        self.assertRegex(SETUP, r"(?ms)^### Section 2\b(?:(?!^### ).)*中留服")
+        self.assertEqual(re.findall(r"/job-setup\s+--section\s+(\w+)", msg), [key])
 
     def test_the_section_flag_accepts_a_bare_number(self):
         """`--section 2` 这种敲法得真被支持，不是我编的。"""

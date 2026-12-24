@@ -48,41 +48,27 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
+def gap():
+    section, = [s for s in re.split(r"(?m)^## ", OFFER) if "入职日期" in s and "离职证明" in s and "自然月" in s]
+    rows = re.split(r"(?m)^- \[ \] ", section)
+    i, = [n for n, s in enumerate(rows) if "自然月" in s and "社保" in s]
+    if not i or "入职日期" not in rows[i-1] or "三方协议" not in rows[i+1]:
+        raise ValueError("断缴检查应紧邻入职日期，位于三方协议之前")
+    return flat(rows[i])
+
+
 class TheItemExists(unittest.TestCase):
-    def _seg(self) -> str:
-        i = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        return flat(OFFER[i:OFFER.index("- [ ] **三方协议**", i)])
-
-    def test_it_is_in_the_pre_accept_checklist(self):
-        i = OFFER.index("## Step 4: 接之前先确认这几件")
-        j = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        self.assertLess(i, j)
-
-    def test_it_sits_next_to_the_start_date_item(self):
-        """断缴是「入职日期」那条的隐藏成本。分开放，他会只当成日程问题。"""
-        a = OFFER.index("- [ ] **入职日期**")
-        b = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        self.assertLess(a, b)
-        self.assertLess(b - a, 400, "隔太远了，读的人不会把两条连起来")
-
-    def test_it_explains_the_mechanism(self):
-        """只说「会断缴」，他不知道断在哪、也不知道为什么会断。"""
-        s = self._seg()
-        self.assertRegex(s, r"社保按\*\*自然月\*\*缴")
-        self.assertRegex(s, r"新公司多数从入职\*\*次月\*\*起申报")
-
-    def test_it_says_why_nobody_notices(self):
-        s = self._seg()
-        self.assertRegex(s, r"工资单上看不出来，人事也不会主动提")
-        self.assertRegex(s, r"几年后才显形")
+    def test_missed_month_and_delayed_discovery(self):
+        s = gap().replace("*", "")
+        self.assertRegex(s, r"社保[^。]*自然月[^。]*离职当月[^。]*入职次月")
+        self.assertRegex(s, r"工资单[^。]*看不出[^。]*人事[^。]*不会[^。]*几年后")
 
 
 class ItGradesTheCostInsteadOfShouting(unittest.TestCase):
     """本地户口、不打算买房的人，这一条对他影响很小 —— 一刀切就是吓唬人。"""
 
     def _seg(self) -> str:
-        i = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        return flat(OFFER[i:OFFER.index("- [ ] **三方协议**", i)])
+        return gap()
 
     def test_the_heaviest_case_is_named(self):
         s = self._seg()
@@ -111,8 +97,7 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
     """各地口径差到没有通用答案。抄一个数进来，过期了比不写更糟。"""
 
     def _seg(self) -> str:
-        i = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        return flat(OFFER[i:OFFER.index("- [ ] **三方协议**", i)])
+        return gap()
 
     def test_it_defers_to_the_local_bureau(self):
         s = self._seg()
@@ -138,8 +123,7 @@ class ItRefusesToHardcodeAnyNumber(unittest.TestCase):
 
 class ItGivesHimSomethingToDo(unittest.TestCase):
     def _seg(self) -> str:
-        i = OFFER.index("- [ ] **离职日到入职日中间有没有空一个自然月")
-        return flat(OFFER[i:OFFER.index("- [ ] **三方协议**", i)])
+        return gap()
 
     def test_it_gives_two_concrete_moves(self):
         """「有风险」不是行动。而且这两件必须在谈入职日期时一起谈。"""
@@ -168,18 +152,11 @@ class TheNeighboursSurvive(unittest.TestCase):
     """这一条是插进清单中间的。上下两条一个字都不该动。"""
 
     def test_the_start_date_item_is_intact(self):
-        self.assertIn("- [ ] **入职日期**：和现单位的离职周期（通常 30 天）"
-                      "对得上吗？谈了吗？", OFFER)
-
-    def test_the_tripartite_item_is_intact(self):
-        self.assertRegex(flat(OFFER), r"\*\*三方协议\*\*（应届生）：签过别家吗？")
-
-    def test_the_ordering_rule_is_intact(self):
-        """「先拿纸再提离职」是这一节最贵的一条。"""
-        self.assertRegex(flat(OFFER), r"书面 offer 到手、背调过了，再提离职")
-
-    def test_the_noncompete_item_is_intact(self):
-        self.assertRegex(flat(OFFER), r"\*\*竞业限制\*\*：签过吗？范围涵盖新东家吗？")
+        s = OFFER.replace("*", "")
+        self.assertRegex(s, r"入职日期[^\n]*离职周期[^\n]*30\s*天[^\n]*谈")
+        self.assertRegex(s, r"三方协议[^\n]*应届生[^\n]*签过[^\n]*违约金")
+        self.assertRegex(s, r"书面\s*offer[^。]*背调[^。]*再[^。]*离职")
+        self.assertRegex(s, r"竞业限制[^\n]*签过[^\n]*范围[^\n]*新东家")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

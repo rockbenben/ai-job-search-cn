@@ -95,20 +95,14 @@ class RankDocumentsTheFieldItsConsumersRead(unittest.TestCase):
             "抽取逻辑大概失效了，而不是真的没人读 rank_breakdown 了")
 
     def test_the_write_step_is_where_it_is_documented(self):
-        """必须写在 **Step 4（落盘那一步）**里，不能只在别处顺带提一句。
-
-        第一版写的是「全文里有 `rank_breakdown` 就算」——变异验证当场证明它空转：
-        把 Step 4 的整段规范删掉，全文别处（预筛那行 `rank_breakdown.来源`）
-        仍然提着这个词，断言照样绿。**规范写在哪一步是有意义的**：
-        执行者做到 Step 4 才去写盘，写在 Step 1 的旁注里等于没写。
-        """
-        text = RANK.read_text(encoding="utf-8")
-        i = text.index("## Step 4：")
-        j = text.index("\n## ", i)
-        self.assertIn(
-            "rank_breakdown", text[i:j],
-            "Step 4（落盘）里没有 rank_breakdown，而五个消费方在读它——"
-            "\n照这份规范跑一轮，/job-upskill 没有数据、面板技能分整列空白，且全程不报错")
+        from tests._batch_rules import writeback
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from validate_evaluations import RANK_FIELDS
+        rule = writeback(RANK.read_text(encoding="utf-8"))
+        for name in RANK_FIELDS:
+            self.assertIn(name, rule)
+        self.assertRegex(rule, r'"status"\s*:\s*"ranked"')
 
     def test_every_key_read_is_documented(self):
         doc = RANK.read_text(encoding="utf-8")
@@ -122,13 +116,21 @@ class RankDocumentsTheFieldItsConsumersRead(unittest.TestCase):
             "\n没有报错，只是那一格永远空着。")
 
     def test_the_flattening_rule_is_stated(self):
-        """Step 2 回传字典、面板要整数——中间那句「拍平」不能少。"""
-        doc = RANK.read_text(encoding="utf-8")
-        self.assertRegex(
-            doc, r"总分那个整数|不是 Step 2 那个",
-            "rank.md 没说 `技能与经验` 落盘要写总分那个整数。"
-            "\nStep 2 回传的是 {\"总分\":…} 字典，而 export_web_data 按 isinstance(int) 取——"
-            "\n是字典就静默丢弃，面板上那一格空白且不报错。")
+        from tests._batch_rules import breakdown_example, writeback
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from validate_evaluations import prepare_rank
+        text = RANK.read_text(encoding="utf-8")
+        self.assertRegex(writeback(text), r"技能与经验[^。]*(?:整数|整型)")
+        job = dict(status="new", url="https://example.org/job", title="岗位")
+        for hits, expected in [(0, 72), (1, 74), (5, 80)]:
+            breakdown = dict(breakdown_example(text), 专业能力=80, 业务领域=60, 加分项命中数=hits)
+            record = dict(job, status="ranked", rank_score=None, rank_verdict="粗筛：待计算",
+                          rank_date="2030-01-01", rank_breakdown=breakdown)
+            saved = prepare_rank(job, record, 30, (40, 50))["rank_breakdown"]
+            self.assertIs(type(saved["技能与经验"]), int)
+            self.assertEqual(saved["技能与经验"], expected)
+            self.assertEqual((saved["专业能力"], saved["业务领域"]), (80, 60))
 
 
 if __name__ == "__main__":

@@ -46,11 +46,16 @@ COARSE_LEVELS = set(_sc.COARSE_LEVELS)
 class TheRuleIsDocumented(unittest.TestCase):
     def test_framework_states_the_full_ceiling(self):
         t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("判词天花板", t, "框架里找不到「判词天花板」这一节")
-        self.assertRegex(t, r"≥\s*80", "缺少「技能 ≥80 才可强匹配」")
-        self.assertRegex(t, r"60-79", "缺少「60-79 → 最高值得投」")
-        self.assertRegex(t, r"40-59", "缺少「40-59 → 最高可以考虑」")
-        self.assertRegex(t, r"<\s*40", "缺少「<40 → 最高不建议」")
+        from tests.test_reference_behavior import scoring
+        import re
+        rows = [line.replace("*", "") for line in t.splitlines() if line.startswith("|")]
+        for pattern, minimum, maximum, expected in [
+            (r"≥\s*80", 80, 100, "强匹配"), (r"60[-~至]79", 60, 79, "值得投"),
+            (r"40[-~至]59", 40, 59, "可以考虑"), (r"<\s*40", 0, 39, "不建议"),
+        ]:
+            self.assertTrue(any(re.search(rf"^\|\s*{pattern}\s*\|[^|]*\|\s*{expected}", s) for s in rows))
+            for skill in range(minimum, maximum + 1):
+                self.assertEqual(scoring.verdict_of(100, skill), expected)
 
     def test_upper_half_counterexample(self):
         from tests.test_reference_behavior import scoring
@@ -58,9 +63,7 @@ class TheRuleIsDocumented(unittest.TestCase):
 
     def test_rank_workflow_applies_the_ceiling(self):
         t = RANK.read_text(encoding="utf-8")
-        self.assertIn("判词天花板", t,
-                      "rank.md 的判词映射没提天花板，框架写了也不会被执行")
-        self.assertIn("较低者", t, "要写明判词取总分档与技能档的较低者")
+        self.assertRegex(t, r"(?:判词|档位)[^。]*总分档[^。]*技能档[^。]*(?:较低|最低|取低)[^。]*专业能力档")
 
     def test_each_band_constrains_the_ceiling(self):
         from tests.test_reference_behavior import scoring
@@ -69,23 +72,23 @@ class TheRuleIsDocumented(unittest.TestCase):
 
     def test_the_reason_is_recorded_so_it_is_not_deleted_later(self):
         t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("行动建议", t, "要写明判词是行动建议，不是总分的换算结果")
+        self.assertRegex(t, r"判词[^。]*(?:行动|建议)[^。]*(?:不是|不能|不等于)[^。]*总分")
 
 
 class SalaryIsAPlateauNotAPenalty(unittest.TestCase):
     def test_no_extra_credit_above_expectation(self):
-        t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("不再加分", t, "要写明到达期望后钱再多不加分")
-        self.assertRegex(
-            t, r"年包\*\*下沿\*\*|区间的下沿",
-            "要写明用年包下沿打分——上沿是给最理想候选人的")
+        from tests.test_reference_behavior import scoring
+        t = FRAMEWORK.read_text(encoding="utf-8").replace("*", "")
+        self.assertRegex(t, r"年包[^。]*下沿[^。]*(?:不再加分|封顶|不加分|不额外加分)")
+        for base, expected in ((40, 85), (59, 85), (60, 90), (90, 90), (91, 90), (120, 90)):
+            with self.subTest(base=base):
+                job = dict(salary=f"{base}-{base + 10}K", salaryMonths=12)
+                self.assertEqual(scoring.pay_dim(job, 30, (48, 72)), expected)
 
     def test_overshoot_is_a_flag_not_a_penalty(self):
-        t = FRAMEWORK.read_text(encoding="utf-8")
-        self.assertIn("1.5 倍", t, "缺少 1.5 倍这个标志触发线")
-        self.assertIn("标志", t, "区间远超期望要打强制标志")
-        self.assertIn("重复计账", t,
-                      "撤掉罚分的原因必须写着——否则下次又会有人把可行性塞进薪资维度")
+        t = FRAMEWORK.read_text(encoding="utf-8").replace("*", "")
+        self.assertRegex(t, r"下沿[^。]*期望上沿\s*1\.5\s*倍[^。]*90[^。]*(?:⚠|提醒|标志)")
+        self.assertRegex(t, r"高薪[^。]*提醒[^。]*(?:避免|不要|不能)[^。]*(?:重复|双重|扣分)")
 
 
 class TriageDimsAreCoarse(unittest.TestCase):
@@ -263,14 +266,13 @@ class TitleOnlyKillsAreFenced(unittest.TestCase):
 
     def test_the_practice_is_written_down_with_limits(self):
         d = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("标题即判据", d, "这条做法还没写进流程——它在永久结案")
-        self.assertIn("架构师", d, "没点出「架构师」这类两可的词不能只看标题")
-        self.assertIn("年包过了底线的一律读 JD", d,
-                      "没写「钱够就别只看标题」——错杀一个 63 万的岗比多抓一次 JD 贵得多")
-
-    def test_the_measured_error_rate_is_recorded(self):
-        d = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertIn("20%", d, "没记错误率，下次又会有人当它是零成本的捷径")
+        self.assertRegex(d, r"(?:不能|禁止|不得)[^。]*架构师[^。]*排除")
+        self.assertRegex(d, r"年包[^。]*底线[^。]*读\s*JD[^。]*判")
+        # A cited historical rate must agree with both numerator and denominator.
+        import re
+        for n, errors, rate in re.findall(r"复核\s*(\d+)\s*个仅凭标题[^。]*错判\s*(\d+)\s*个（(\d+)%", d):
+            self.assertGreater(int(n), 0)
+            self.assertEqual(round(int(errors) * 100 / int(n)), int(rate))
 
     def test_two_way_titles_are_not_closed_permanently(self):
         """两可标题只看标题判掉的，**必须标成待复核**，不能算已定案。

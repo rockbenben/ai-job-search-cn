@@ -36,75 +36,44 @@ import query_yield as Q  # noqa: E402
 SETUP = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
 
 
-def _rerun() -> str:
-    i = SETUP.index("#### 第 2 组：目标岗位与关键词")
-    j = SETUP.index("**问：主要岗位方向**", i)
-    return SETUP[i:j]
+from tests._rule_sections import raw_section, plain
 
 
-class TheRerunBlockAsksAllThree(unittest.TestCase):
-    def test_it_runs_gap_split_too(self):
-        self.assertIn("python tools/gap_split.py", _rerun(),
-                      "重跑那一节还是只看 query_yield 两列")
-
-    def test_the_table_has_a_row_for_it(self):
-        """**只看第一张表。** 这一块下面还有一张反例表，按「从表头往后数第 N 行」
-        取会数到那张的表头上去（第一版就是）。切到第一张表结束为止。"""
-        seg = _rerun()
-        i = seg.index("| 看哪儿 |")
-        first = seg[i:]
-        end = first.index("\n>\n")            # 表后面那一行只有 `>` 的空行
-        rows = [ln for ln in first[:end].splitlines()
-                if "|" in ln and "---" not in ln]
-        self.assertEqual(len(rows), 4, f"第一张表不是表头 + 三行：{rows}")
-        self.assertIn("在不在他这条赛道上", rows[3])
-        self.assertIn("gap_split", rows[3], "第三行没说清判据出自哪个工具")
-
-    def test_each_row_says_when_to_look_at_it(self):
-        """三列并排摆着而不说各自什么时候看，等于把判断推回给读者 ——
-        这一节原来就是靠第三列「什么时候看它」立住的。"""
-        seg = _rerun()
-        i = seg.index("| 看哪儿 |")
-        block = seg[i:i + 700]
-        for when in ("短名单不够长", "投出去没回音", "「两样都差」占了大头"):
-            with self.subTest(when=when):
-                self.assertIn(when, block)
-
-    def test_it_says_the_third_is_not_derivable(self):
-        """不写这一句，读者会以为看完两列就覆盖了。"""
-        self.assertIn("第三列不是前两列的推论", _rerun())
-
-    def test_different_causes_require_different_actions(self):
-        seg = _rerun()
-        self.assertIn("主场多仍可能多数跑偏", seg)
-        self.assertIn("专业够而行业不对（调投递方向）", seg)
-        self.assertIn("两样都差（换词）", seg)
-
-    def test_the_two_original_columns_survive(self):
-        """原来那两列答的是别的问题，不许被这次改动挤掉。"""
-        seg = _rerun()
-        self.assertIn("分够不够高", seg)
-        self.assertIn("行业经验对不对得上", seg)
-        self.assertIn("只看一列会推荐反方向的词", seg)
-        self.assertIn("query_yield.n_home", seg, "相关系数那条判据的出处没了")
-
-    def test_the_new_word_half_survives(self):
-        """「两张表只能给现有的词打分，给不出新词」那半答的是另一个问题。"""
-        seg = _rerun()
-        self.assertIn("sweetSpot.industries", seg)
-        self.assertIn("别直接拿行业名当查询词", seg)
+def _rerun():
+    return raw_section(SETUP, "--section search", "query_yield.py", "gap_split.py")
 
 
-class TheThreeToolsReallyAnswerThreeQuestions(unittest.TestCase):
-    """文档说它们不是一回事 —— 这几条盯着代码那边别哪天合成了一个。"""
+def direction_table(block):
+    rows = [[plain(c) for c in line.strip(" >|").split("|")]
+            for line in block.splitlines() if "|" in line and ("query_yield" in line or "gap_split" in line)]
+    rules = (("query_yield", "高匹配", "分|评分", "短名单|岗位不足|可投"),
+             ("query_yield", "主场", "行业|领域", "回音|回复|行业对不上"),
+             ("gap_split", "跑偏|偏离", "赛道|方向|偏离", "两样都差|双低|均低"))
+    return len(rows) == len(rules) and all(
+        sum(len(row) == 3 and tool in row[0] and bool(re.search(metric, row[0]))
+            and bool(re.search(question, row[1])) and bool(re.search(trigger, row[2]))
+            for row in rows) == 1 for tool, metric, question, trigger in rules)
 
-    def test_gap_split_exposes_the_words(self):
-        self.assertTrue(hasattr(G, "off_direction_words"))
 
-    def test_query_yield_still_reports_both_columns(self):
-        src = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
-        self.assertIn("其中高匹配", src)
-        self.assertIn("其中主场", src)
+class SearchDiagnostics(unittest.TestCase):
+    def test_every_decision_uses_the_correct_metric(self):
+        block = _rerun()
+        self.assertTrue(direction_table(block))
+        self.assertFalse(direction_table(block.replace("gap_split", "query_yield")))
+        self.assertFalse(direction_table(block.replace("其中主场", "其中高匹配")))
+        for tool in ("gap_split", "query_yield"):
+            self.assertIn(f"python tools/{tool}.py", block)
+        self.assertRegex(plain(block), r"专业.{0,8}行业.{0,10}(?:调|换).{0,4}方向")
+        self.assertRegex(plain(block), r"(?:两样都差|双低|均低).{0,6}(?:换|改)词")
+        self.assertRegex(plain(block), r"主场.{0,12}(?:仍|也|可能).{0,8}跑偏")
+        self.assertIn("sweetSpot.industries", block)
+        self.assertRegex(plain(block), r"(?:别|不|禁止).{0,8}行业名.{0,5}查询词")
+
+    def test_query_report_labels_the_actual_counts(self):
+        report, _ = Q.render({"甲词": {next(iter(Q.PORTALS)): [{"rank_verdict": "值得投", "fit": "low"}]}})
+        header, _, row = report.splitlines()[:3]
+        self.assertEqual([s.strip() for s in header.strip("|").split("|")][-2:], ["其中高匹配", "其中主场"])
+        self.assertEqual([s.strip() for s in row.strip("|").split("|")][-3:], ["1", "1", "0"])
 
     def test_a_word_can_be_home_heavy_and_off_heavy_at_once(self):
         """机理测试：主场高不代表跑偏少 —— 两者数的是不同的格。

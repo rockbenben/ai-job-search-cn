@@ -13,6 +13,7 @@
 > 压不满 2 页就写 1 页」）—— 知道有这类用户，却只在长度上照顾了，顺序上没有。
 > **一条规则只写在一个维度上，另一个维度照样会错。**
 """
+import re
 import unittest
 from pathlib import Path
 
@@ -21,49 +22,36 @@ CV = (ROOT / "workflows" / "reference"
       / "05-cv-templates.md").read_text(encoding="utf-8")
 
 
-def _order_section() -> str:
-    i = CV.index("### 章节顺序按行业定")
-    return CV[i:CV.index("\n## ", i)]
+def _order_section():
+    block, = [s for s in re.split(r"(?m)^#{2,3} ", CV)
+              if "应届生" in s and "执业资格" in s and "工作经历" in s]
+    return block.replace("*", "")
 
 
 class TheStageAxisExists(unittest.TestCase):
-    def test_fresh_graduates_get_education_early(self):
+    def test_campus_education_precedes_experience_and_is_expanded(self):
         seg = _order_section()
-        self.assertIn("应届生", seg, "顺序那一节没管应届生")
-        self.assertRegex(seg, r"「教育背景」要提到「工作经历」之前",
-                         "没说清应届生该怎么排")
+        self.assertRegex(seg, r"应届生[^。]*教育背景[^。]*工作经历[^。]*之前")
+        self.assertRegex(seg, r"行业[^。]*(?:阶段|职业的哪一段)")
+        self.assertRegex(seg, r"教育背景[^。]*(?:GPA|专业课)")
 
-    def test_it_is_marked_as_a_different_axis(self):
-        """前两处是行业轴，这一条是阶段轴 —— 不点明就会被当成第三个行业例子。"""
+    def test_number_of_adjustments_matches_examples(self):
         seg = _order_section()
-        self.assertRegex(seg, r"不是行业、是阶段|看他在职业的哪一段",
-                         "没说清这一条和前两条不是同一个轴")
-
-    def test_the_intro_counts_three_not_two(self):
-        """引导句说「典型是两处」而底下有三条，读的人会以为漏了一条。"""
-        seg = _order_section()
-        self.assertNotIn("典型是两处", seg, "引导句还写着两处")
-        self.assertIn("典型是三处", seg)
-
-    def test_the_content_depth_differs_too(self):
-        """应届那份教育要写得更厚 —— 只调顺序不调内容，等于把一行字挪了个位置。"""
-        seg = _order_section()
-        self.assertRegex(seg, r"GPA|专业课", "没说清应届的教育背景要写什么")
+        cases = re.findall(r"(?m)^- (.+)", seg)
+        for label in ("项目经历", "执业资格", "应届生"):
+            self.assertTrue(any(label in item for item in cases))
+        self.assertEqual(len(cases), 3)
+        total, = re.findall(r"(?<![前第])([一二两三四五六七八九十\d]+)处", seg.partition("- ")[0])
+        self.assertIn(total, ("三", str(len(cases))))
 
 
 class TheBaselineIsStillTheBaseline(unittest.TestCase):
-    """别把例外写成默认 —— 多数用户是社招。"""
-
-    def test_the_default_order_is_unchanged(self):
-        self.assertRegex(CV, r"6\. 教育背景", "基线顺序被改掉了")
-
-    def test_the_no_reorder_per_job_rule_survives(self):
-        """这一节的原意是「不许为每个岗重排」，加阶段轴时不能把它顺手放松。"""
-        self.assertIn("不许为每个岗重排", CV)
-
-    def test_it_still_refuses_to_ship_an_industry_list(self):
-        self.assertRegex(CV, r"框架不提供行业清单",
-                         "顺手塞了一张行业清单进来")
+    def test_default_order_and_individual_adjustments(self):
+        rows = re.findall(r"(?m)^\d+\.\s*(基本信息|求职意向|个人优势|工作经历|项目经历|教育背景|技能与证书)", CV)
+        self.assertEqual(rows, ["基本信息", "求职意向", "个人优势", "工作经历", "项目经历", "教育背景", "技能与证书"])
+        self.assertRegex(CV, r"(?m)^6\.\s*教育背景")
+        self.assertRegex(_order_section(), r"(?:不许|不得|禁止)[^。]*每个岗[^。]*重排")
+        self.assertRegex(CV, r"(?:不提供|不设|禁止)[^。]*行业清单")
 
 
 if __name__ == "__main__":

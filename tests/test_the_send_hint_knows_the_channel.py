@@ -148,9 +148,9 @@ class TheThreePlacesTellTheSameStory(unittest.TestCase):
 
     def test_the_template_no_longer_says_liepin_is_a_chat_box(self):
         """铁律 0 与渠道 1 的标题原来都写死「猎聘/BOSS 的聊天框」。"""
-        head = TPL[:TPL.index("### 主动联系时，先打招呼，再投简历")]
-        self.assertNotIn("粘进猎聘/BOSS 的聊天框", head, "铁律 0 还是旧说法")
-        self.assertNotIn("（猎聘 / BOSS 直聘聊天框）", head, "渠道 1 标题还是旧说法")
+        head, rest = re.split(r"(?m)^### [^\n]*(?:主动联系|先打招呼)", TPL, maxsplit=1)
+        self.assertNotRegex(head, r"猎聘\s*/\s*BOSS[^。\n]*聊天框")
+        self.assertTrue(rest.strip())
 
     def test_channel_switch_only_changes_the_delivery_hint(self):
         from tests.test_reference_behavior import _cli
@@ -163,15 +163,11 @@ class TheThreePlacesTellTheSameStory(unittest.TestCase):
         不是「有人但入口不同」。它那句理由不许再用「没有聊天框」——
         那会和上面这套读成互相矛盾。"""
         apply_md = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-        i = apply_md.index("**无对话方时**")
-        self.assertNotIn("没有聊天框", apply_md[i:i + 120])
-        # **锚在那张表上，不数字符。** 原来往前取 600 字找「网申表单」——
-        # 2026-08-24 在同一张表里加了一行「对方先来找你」（外加一段说明），
-        # 窗口就够不到那一行了，而它要守的规则一个字没动。
-        table = apply_md[apply_md.index("### 1.5a 有没有对话方"):i]
-        self.assertIn("网申表单", table,
-                      "1.5a 那张表里没有「网申表单」那一行了 —— "
-                      "「无对话方」就没了出处")
+        table, = [s for s in re.split(r"(?m)^### ", apply_md)
+                  if "网申表单" in s and "平台内直聊" in s and "回信" in s]
+        self.assertRegex(table, r"(?m)^\|[^\n]*网申表单[^\n]*无对话方")
+        self.assertNotRegex(table, r"(?:没有|无)聊天框")
+        self.assertRegex(table, r"无对话方[^。]*不生成[^。]*开场白")
 
 
 if __name__ == "__main__":

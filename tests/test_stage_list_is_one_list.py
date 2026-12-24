@@ -60,10 +60,8 @@ NOT_A_STAGE = ("拿到 offer", "背调")
 def outcome_stages() -> list:
     """归档模板里那组阶段勾选项的名字。"""
     text = OUTCOME.read_text(encoding="utf-8")
-    i = text.find("## 走到了哪几关")
-    if i < 0:
-        return []
-    blk = text[i:text.find("\n## ", i + 1)]
+    from tests._rule_sections import raw_section
+    blk = raw_section(text, "在线测评", "笔试", "交叉面", r"\[ \]", depth=2)
     out = []
     for m in re.finditer(r"^-\s*\[[ x]\]\s*(.+?)\s*(?:（.*）)?\s*$", blk, re.M):
         out.append(m.group(1).strip())
@@ -76,10 +74,8 @@ def framework_stages() -> list:
     `interview.md` 自己就写着「阶段与应对要点见 `07-interview-prep.md` 的阶段地图」。
     """
     t = PREP.read_text(encoding="utf-8")
-    i = t.find("## 一、国内面试阶段地图")
-    if i < 0:
-        return []
-    blk = t[i:t.index(chr(10) + "## 二、", i)]
+    from tests._rule_sections import raw_section
+    blk = raw_section(t, "在线测评", "笔试", "交叉面", "谈薪", depth=2)
     return [m.group(1).strip()
             for m in re.finditer(r"^\| \*\*(.+?)\*\* \|", blk, re.M)]
 
@@ -95,7 +91,9 @@ class OneStageListForPrepAndRecord(unittest.TestCase):
             "要么模板改了结构，要么阶段清单又被砍回去了")
 
     def test_written_exams_are_offered(self):
-        self.assertIn("笔试", INTERVIEW.read_text(encoding="utf-8").split("## Step 2")[0])
+        from tests._rule_sections import section
+        prompt = section(INTERVIEW.read_text(encoding="utf8"), "07-interview-prep.md", "在线测评", "交叉面")
+        self.assertIn("笔试", prompt)
 
 
     def test_every_archived_stage_exists_in_the_prep_map(self):

@@ -17,7 +17,7 @@ from build_dashboard import parse_outreach
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 TPL = (ROOT / "workflows" / "reference"
        / "06-outreach-templates.md").read_text(encoding="utf-8")
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
+
 
 
 def flat(s: str) -> str:
@@ -45,10 +45,10 @@ class BackfillPlan(unittest.TestCase):
         self.assertEqual(batch_plan([self.job], "strong"), [])
         self.assertEqual(batch_plan([dict(self.job, verdict="值得投")], "all")[0]["sections"],
                          ["内推请托", "建议"])
-        self.assertIn("没查过不能补「无」", APPLY)
-        self.assertIn("信息够了升「值得投」", APPLY)
-        self.assertIn("只补 `sections`", APPLY)
-        self.assertIn("另按节报告补写数", APPLY)
+        self.assertRegex(APPLY, r"真伪信号[^。]*重跑[^。]*没查[^。]*不[^。]*无")
+        self.assertRegex(APPLY, r"投前必问[^\n]*信息[^。\n]*升[^。\n]*值得投")
+        self.assertRegex(APPLY, r"supplement[^。]*只补[^。]*sections[^。]*缺")
+        self.assertRegex(APPLY, r"按节[^。]*报告[^。]*补写")
 
     def test_referral_only_for_named_direct_hires(self):
         for fields in (dict(company=""), dict(anonymousEmployer=True),
@@ -71,124 +71,52 @@ class BackfillPlan(unittest.TestCase):
             self.assertEqual(batch_plan([entry], mode)[0]["action"], "evaluate")
 
     def test_that_claim_is_in_the_template(self):
-        self.assertRegex(flat(TPL), r"渠道 5 的对面是\*\*一个在职员工\*\*")
-        self.assertIn("### 1.6c 要不要内推请托", APPLY)
-        i = APPLY.index("### 1.6c 要不要内推请托")
-        self.assertRegex(flat(APPLY[i:i + 900]), r"只对具名直招成立")
+        self.assertRegex(flat(TPL), r"渠道\s*5[^。]*在职员工")
+        from tests._batch_rules import section
+        policy = section(APPLY, "isHeadhunter", "具名直招", "内推")
+        self.assertRegex(policy, r"false[^|\n]*\|[^|\n]*隐[^|\n]*\|\s*否")
+        self.assertRegex(policy, r"true[^|\n]*\|[^|\n]*\|\s*否")
+        self.assertRegex(policy, r"(?:别|不|禁止)[^。]*默认[^。]*催用户")
+        self.assertRegex(policy, r"用户[^。]*(?:判断|决定)")
 
 
 class TheAuditCountsTheBacklog(unittest.TestCase):
-    def _body(self) -> str:
-        """这个函数**到下一个 def 为止**，不是到 `CHECKS = [` 为止。
-
-        切到 `CHECKS` 的话，下一个人在它后面加一条检查，这一段就把别人的函数
-        也圈进来了 —— 实测就这么发生：隔天加了一条，「终端里不许有 markdown」
-        当场被别人的 docstring 判红。
-        """
-        i = AUDIT.index("def check_referral_note_is_missing")
-        nxt = AUDIT.find("\n\n\ndef ", i)
-        end = AUDIT.index("\nCHECKS = [", i)
-        return AUDIT[i:min(nxt, end) if nxt > 0 else end]
-
-    def _msg(self) -> str:
-        """**渲染出来的那句话**，不是源码。
-
-        f-string 是一段段拼起来的，一个短语常被拆在两个片段里 ——
-        拿源码去比会撞在接缝上（写这条时当场撞了两次）。
-        """
-        p = ROOT / ".active_user"
-        if not p.is_file():
-            self.skipTest("没有活动用户")
-        seen, details = ap.load(user_or_skip())
-        got = ap.check_referral_note_is_missing(seen, details)
-        if not got:
-            self.skipTest("这条检查现在不触发 —— 已经补齐了")
-        return got[0][2]
-
     def test_the_check_is_registered(self):
-        self.assertIn(ap.check_referral_note_is_missing,
-                      [fn for _n, fn in ap.CHECKS])
+        self.assertIn(ap.check_referral_note_is_missing, [fn for _n, fn in ap.CHECKS])
 
-    def test_it_borrows_the_same_judge(self):
-        """具名直招的判法只许有一份 —— 这里读的是同两个字段。"""
-        b = self._body()
-        self.assertIn("_cli.via_headhunter(e) is not False", b)
-        self.assertIn('comp.startswith("某")', b)
-
-    def test_it_matches_by_url_not_by_directory_name(self):
-        """目录名是 `<公司>_<岗位>` 且清洗过，拿它去比对不上（本仓库栽过）。
-
-        **两边都要过 `norm_url`。** 只有一边过，`http://` 与 `https://` 就对不上
-        —— 而那条链路断掉时这条检查是**静默**的：它一个都匹配不上，于是什么都不报，
-        读起来和「已经补齐了」一模一样（变异实测：整条检查哑掉，实测断言只是 skip）。
-        """
-        b = self._body()
-        # 读的是话术里那行 `职位链接：<url>`。判据认**具名解析器**，不认字面量 ——
-        # 那条正则 2026-08-27 从 5 份内联合并成了一个 `LINK_LINE`
-        # （5 份里已经漂出两种写法，差在冒号前认不认空格）。
-        # 认字面量的话，收口成常量这种**正确的**改动会把这条测试弄红。
-        self.assertIn("LINK_LINE.search(", b, "没读话术里那行职位链接")
-        self.assertEqual(b.count("_cli.norm_url"), 2,
-                         "两边（库里那份、话术里那份）都要过归一")
-
-    def test_it_says_the_number_is_legacy(self):
-        """规则刚上线，拿存量去说规则灵不灵是错的（同「投前必问」那条）。"""
-        b = self._msg()
-        self.assertIn("这个数说的是存量", b)
-        self.assertIn("说明不了规则灵不灵，跑一批新的才有得比", b)
-
-    def test_it_reports_how_small_the_new_sample_is(self):
-        """「之后出的都有」在 n=1 时是句漂亮的空话 —— 要把 n 说出来。"""
-        self.assertRegex(flat(self._body()), r"比它晚的 \{have\} 份有 —— 样本这么小")
-
-    def test_it_names_the_backfill_command(self):
-        b = self._msg()
-        self.assertIn("/job-apply 全部", b)
-        self.assertIn("有材料的岗现在会只补这一节", b)
+    def test_named_direct_employers_are_matched_by_normalized_job_url(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(ap, "ROOT", pathlib.Path(tmp)):
+            apps = ap.ROOT / "users/u/documents/applications"
+            apps.mkdir(parents=True)
+            (ap.ROOT / ".active_user").write_text("u", encoding="utf8")
+            seen = {}
+            for i, (name, agency) in enumerate([("某厂", False), ("未公开", False), ("猎头公司", True),
+                                                 ("未知", None), ("甲厂", False), ("乙厂", False)]):
+                seen[str(i)] = dict(company=name, isHeadhunter=agency, url=f"http://example.org/{i}")
+                path = apps / str(i) / "outreach.md"
+                path.parent.mkdir()
+                label = "内推请托" if i == 4 else "其他材料"
+                path.write_text(f"职位链接：https://example.org/{i}\n## {label}", encoding="utf8")
+            with patch.object(_cli, "pick_user", return_value="u"):
+                row, = ap.check_referral_note_is_missing(seen, {})
+                level, kind, msg = row
+                self.assertEqual(level, "warn")
+                self.assertIn("内推", kind)
+                self.assertIn("1/2", msg)
+                self.assertRegex(msg, r"(?:存量|历史)[^。]*1\s*份[^。]*(?:样本|不足|不能)")
+                self.assertRegex(msg, r"(?:说明不了|不能|不足)[^。]*(?:规则|效果)")
+                self.assertIn("/job-apply 全部", msg)
+                self.assertRegex(msg, r"只补[^。]*不重跑[^。]*简历")
+                self.assertRegex(msg, r"(?:不是|不|无需)[^。]*催")
+                self.assertNotRegex(msg, r"\*\*|_JD_RATE")
+                path.write_text("职位链接：https://example.org/5\n## 内推请托", encoding="utf8")
+                self.assertEqual(ap.check_referral_note_is_missing(seen, {}), [])
 
     def test_that_command_really_does_that_now(self):
-        """指一条够不着的路是这个仓库刚付过学费的那一类。"""
         self.assertIn("materialPlans", APPLY)
-        self.assertIn("`/job-apply 全部`", APPLY)
-
-    def test_it_does_not_nudge_him_to_find_people(self):
-        """渠道 5 明写着别把这一节当默认动作催用户。"""
-        self.assertRegex(flat(self._body()),
-                         r"补的是稿子，不是催你去找人")
-
-    def test_that_ruling_still_stands(self):
-        self.assertRegex(flat(APPLY), r"\*\*别把这一节当成默认动作催用户。\*\*")
-
-    def test_it_is_a_warning_not_an_error(self):
-        b = self._body()
-        self.assertIn('return [("warn", "具名直招的材料里没有内推请托"', b)
-        self.assertNotIn('"error"', b)
-
-    def test_it_says_why_it_is_only_a_warning(self):
-        b = flat(self._body())
-        self.assertRegex(b, r"补不补是\s*用户的判断")
-
-    def test_no_markdown_reaches_the_terminal(self):
-        """这句话直接进终端 —— `**` 会连着星号一起显示。
-
-        **窗口要收到那条 `return` 本身，不能切到 `_body()` 的末尾。**
-        `_body()` 按「下一个 `def`」收边（它的说明里记着为什么），
-        可**模块级常量不是 `def`**：2026-08-25 在这个函数后面加了三个
-        `_JD_RATE_*` 常量，它们的 `#:` 注释里有 `**`，这一条当场判红 ——
-        而那是代码注释，不是给用户看的字。同一课的第二种漏法。
-        """
-        b = self._body()
-        i = b.index('return [("warn"')
-        j = b.index(')]', i) + 2
-        self.assertNotIn("**", b[i:j])
-
-    def test_that_window_really_ends_at_the_return(self):
-        """对照用例：切出来的那截不含它后面的模块级常量。"""
-        b = self._body()
-        i = b.index('return [("warn"')
-        j = b.index(')]', i) + 2
-        self.assertTrue(b[i:j].rstrip().endswith(')]'))
-        self.assertNotIn("_JD_RATE", b[i:j])
+        self.assertIn("/job-apply 全部", APPLY)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):
@@ -312,7 +240,7 @@ class TheTableDoesNotRestateTheRule(unittest.TestCase):
                          "又把 04 的规矩复述窄了 —— 按它量，44 份里只有 7 份补得了")
 
     def test_judgment_stays_with_the_reader(self):
-        self.assertIn("「没东西可写」要读结论后判断", self.APPLY)
+        self.assertRegex(self.APPLY, r"(?:没东西可写|无补充|没有补充)[^。]*结论[^。]*判断")
 
 
 if __name__ == "__main__":

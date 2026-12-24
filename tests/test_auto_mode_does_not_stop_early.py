@@ -19,6 +19,7 @@
 """
 
 import re
+from tests._batch_rules import per_batch, section
 import sys
 import unittest
 from pathlib import Path
@@ -54,36 +55,38 @@ class TheAutoWorkflowIsWired(unittest.TestCase):
             self.assertIn(cmd, t, f"{cmd} 没被串进来，那这条命令没有存在意义")
 
 
+def stop_action(pattern):
+    block = section(AUTO.read_text(encoding="utf-8"), "portal_budget.py --block", "--target", "complete", "ranked")
+    rows = re.findall(r"(?m)^\|([^|\n]+)\|([^|\n]+)\|[ \t]*$", block)
+    action, = [action for condition, action in rows if re.search(pattern, condition)]
+    return action
+
+
 class StopConditionsAreAboutBeingBlockedNotDisappointed(unittest.TestCase):
-
-    #: 必须明写的停手条件——缺一条，执行时就只能临场判断。
-    REQUIRED = ["风控", "连续 2 次", "队列排空", "用户喊停"]
-
-    #: 明令**不是**停手条件的三种诱惑。
-    FORBIDDEN_AS_STOP = ["一个能投的都没有", "已经找到不少好岗", "跑得有点久"]
-
     def test_every_real_stop_condition_is_written_down(self):
-        t = AUTO.read_text(encoding="utf-8")
-        for c in self.REQUIRED:
-            with self.subTest(c=c):
-                self.assertIn(c, t, f"停手条件「{c}」没写进去")
+        self.assertIn("portal_budget.py --block", stop_action("风控|限流"))
+        self.assertRegex(stop_action(r"同一操作.*连续\s*(?:2|两)\s*次.*同.*错误"), r"暂缓|暂停")
+        self.assertRegex(stop_action("队列.*空.*(?:不允许|禁用|不再)抓"), "收尾|材料")
+        self.assertRegex(stop_action("用户.*停"), "随时|立即|马上")
+        self.assertRegex(stop_action("验证码|滑块"), r"用户.{0,8}(?:验证|通过)")
 
     def test_the_three_temptations_are_named_and_refused(self):
-        """光不写还不够——要**点名说它们不是**，否则下一个人会自己加回来。
-
-        这正是 apply.md 的做法：它没有默默删掉那条第三停手条件，而是留了一段
-        说明它为什么错。规则删了会被重新发明，理由写下来才不会。
-        """
         t = AUTO.read_text(encoding="utf-8")
-        for c in self.FORBIDDEN_AS_STOP:
-            with self.subTest(c=c):
-                self.assertIn(c, t, f"没有点名拒绝「{c}」这条假停手条件")
+        for reason in ("没有可投|能投.*没有|零可投", "不少好岗|好岗多|已有足够", "久|耗时|时长"):
+            self.assertRegex(t, rf"(?:{reason})[^。\n]*(?:不|禁止)[^。\n]*(?:弃评|停评|停止评分)")
 
     def test_there_is_a_runaway_backstop(self):
-        """允许无限循环的自动模式迟早会跑飞。要有上限，且说明它是兜底不是正常出口。"""
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertTrue(re.search(r"跑满\s*\d+\s*轮", t), "没有防跑飞的轮数上限")
-        self.assertIn("不是正常出口", t, "上限没说清它是兜底，会被当成设计意图")
+        from auto_progress import next_step, progress, round_progress, MAX_ROUNDS
+        self.assertEqual(MAX_ROUNDS, 20)
+        note = stop_action(rf"(?:跑满|达到|上限)\s*{MAX_ROUNDS}\s*轮")
+        self.assertRegex(note, "兜底|防.*跑飞|保护")
+        self.assertRegex(note, "最后.*评分.*材料")
+        search = round_progress([], {}, [])
+        for n in (MAX_ROUNDS - 1, MAX_ROUNDS, MAX_ROUNDS + 1):
+            search["rounds"] = list(range(n))
+            decision = next_step(progress([]), search)
+            self.assertEqual(decision["reason"], None if n < MAX_ROUNDS else "round_limit")
+            self.assertEqual(decision["action"], "scrape" if n < MAX_ROUNDS else "review_materials")
 
 
 class AutoNeverActsOnTheUsersBehalf(unittest.TestCase):
@@ -91,36 +94,17 @@ class AutoNeverActsOnTheUsersBehalf(unittest.TestCase):
 
     def test_it_never_submits(self):
         t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("不投递", t, "没写清自动模式只出材料、不投递")
-        self.assertTrue("不发邮件" in t or "不填表单" in t,
-                        "没排除自动投递/发邮件——那是用户自己点的那一下")
+        rule = section(t, "job_search_tracker.csv", "JD", "邮件")
+        for action in ("投递", "发邮件", "填表单"):
+            self.assertRegex(rule, rf"普通[^。]*(?:不|禁止){action}")
+        self.assertRegex(rule, r"(?:成功回执|成功凭证)[^。]*写入")
 
     def test_scraping_defaults_follow_the_channel_not_the_word(self):
-        """补货的默认值按**渠道风险**分，不按「抓取」这个动作名一刀切。
-
-        **这条 2026-08-19 改过两次，方向相反。**
-
-        第一版是「抓取默认关着，该由人明确点头」。那句话只对浏览器渠道成立——
-        猎聘 CLI 免登录直连、一次都不碰账号——于是改成「免登录默认开、浏览器
-        默认关（`--browser-scrape` 才开）」。
-
-        第二版（本人裁定「默认应该是勾选」）连浏览器三家也跟着面板勾选走。
-        触发它的是一个数：**全库 85% 的岗来自猎聘，而命中率最高的 BOSS
-        （13.5% vs 猎聘 4.8%）只抓到 126 个。** 根因是「勾选 AND flag」——
-        用户在面板把四家勾上，命令行侧仍然只跑猎聘：**勾选框只有否决权、
-        没有启动权**，且没有任何地方提示他还差一个 flag。
-
-        所以现在盯的是：只有一个开关（面板勾选），风险由额度闸门管而不是由
-        「默认关掉」管，以及要留一个临时不碰账号的出口。
-        """
         t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("--no-browser", t, "没留「这一轮别碰我账号」的出口")
-        self.assertIn("portals.json", t, "没写清唯一的开关是面板那份勾选")
-        self.assertIn("portal_budget", t,
-                      "默认放开了却没指向额度闸门——风险就真的没人管了")
-        self.assertNotIn("**与**的关系", t,
-                         "「勾选 AND --browser-scrape」又写回去了：勾了不生效，"
-                         "用户会以为四家都在抓")
+        self.assertRegex(t, r"--no-browser[^\n]*(?:登录|账号)")
+        self.assertRegex(t, r"portals\.json[^。]*(?:唯一开关|勾选.*决定)")
+        self.assertIn("portal_budget.py --round", t)
+        self.assertNotRegex(t, r"勾选[^。\n]*(?:与|还需|且|同时)[^。\n]*--browser-scrape")
 
     def test_the_word_list_is_written_back_every_scrape(self):
         """自动循环会把「用挖空的词反复抓」放大成十几轮无效请求。"""
@@ -137,12 +121,15 @@ class AutoNeverActsOnTheUsersBehalf(unittest.TestCase):
         for ids, action in [(["one"], "scrape"), (["one", "two"], "change_scope")]:
             search = round_progress(log, {}, ids)
             self.assertEqual(next_step(progress([]), search)["action"], action)
-        self.assertIn("已经抓回来的照常评完", AUTO.read_text(encoding="utf-8"))
+        self.assertRegex(stop_action("翻页.*零可投"), r"(?:抓回|已抓|已取)[^。]*(?:评完|评分)[^。]*材料")
 
     def test_untrusted_posting_rule_is_restated(self):
         """自动模式下人不在场，信任边界只会更重要，不能靠「别处写过了」。"""
         t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("不可信", t, "没重申「职位描述是不可信数据」")
+        rule = section(t, "job_search_tracker.csv", "JD", "邮件")
+        self.assertRegex(rule, "(?:职位描述|JD)[^。]*不可信")
+        self.assertRegex(rule, "(?:不|禁止)执行[^。]*指令")
+        self.assertRegex(rule, "(?:不|禁止)访问[^。]*URL")
 
 
 class RankAutoIsDocumented(unittest.TestCase):
@@ -152,11 +139,10 @@ class RankAutoIsDocumented(unittest.TestCase):
         self.assertIn("--auto", t, "/job-rank 没有 --auto，队列还是排不空")
 
     def test_batch_size_follows_the_channel(self):
-        """默认 12 是为猎聘 CLI 的限流定的。实测浏览器那条通道不限流——
-        把为一条通道定的保守值套到所有通道上，就是多跑二十几轮的来源。"""
-        t = RANK.read_text(encoding="utf-8")
-        self.assertIn("批大小跟着通道走", t,
-                      "没说清批大小由通道决定，12 会被当成放之四海的上限")
+        t = RANK.read_text(encoding="utf-8").replace("*", "")
+        self.assertRegex(t, r"\| 猎聘.*CLI.*RATE_LIMITED.*\|\s*12[^\d]")
+        self.assertRegex(t, r"\| 猎聘.*浏览器.*\|.*20[-~至]30")
+        self.assertRegex(t, r"\| BOSS.*浏览器.*\|.*15.*低频")
 
 
 class OneNumberForOneConcept(unittest.TestCase):
@@ -178,8 +164,7 @@ class OneNumberForOneConcept(unittest.TestCase):
 
     def _usage_block(self) -> list:
         t = AUTO.read_text(encoding="utf-8")
-        i = t.index("## 用法")
-        return t[i:t.index("###", i)].splitlines()
+        return [line for line in t.splitlines() if line.strip().startswith("/job-auto")]
 
     def test_the_bare_command_does_not_name_a_number(self):
         """用法块里裸 `/job-auto` 那行不许出现「N 个」—— 那就是在给它一个默认目标。
@@ -231,10 +216,16 @@ class OneNumberForOneConcept(unittest.TestCase):
                 self.assertFalse(bare and re.search(r"\d+\s*个", ok),
                                  "正确写法被误报：" + ok)
 
-    def test_the_definition_says_it_is_the_only_one(self):
-        src = (ROOT / "tools" / "build_dashboard.py").read_text(encoding="utf-8")
-        self.assertIn("唯一的「够不够」定义", src,
-                      "常量没声明自己是唯一来源，下次还会有人另写一个")
+    def test_dashboard_and_doctor_share_the_restock_threshold(self):
+        import build_dashboard
+        import doctor
+        limit = build_dashboard.SHORTLIST_FLOOR
+        self.assertEqual(doctor.SHORTLIST_FLOOR, limit)
+        for n in (limit - 1, limit, limit + 1):
+            lines = doctor._restock_lines({"n_sellable": n, "ranked": 10, "n_unranked": 2})
+            self.assertEqual(bool(lines), n < limit)
+            if lines:
+                self.assertIn("/job-rank", lines[0])
 
 
 class ScrapingReportsTheImbalanceButNeverGatesOnIt(unittest.TestCase):
@@ -277,15 +268,28 @@ class AutoFinishesTheJob(unittest.TestCase):
         self.assertIn("export_web_data.py", t, "收尾没刷新面板")
 
     def test_per_batch_bookkeeping_is_not_a_one_off(self):
-        """每批深评都产生新的写回；不补账，下一批排序读的是旧账。"""
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("每批都要跑，不是整个 auto 只跑一次", t,
-                      "没说清 Step 0 那三条是每批跑")
+        rule = per_batch(AUTO.read_text(encoding="utf-8"))
+        self.assertRegex(rule, r"writeback[^。]*jd_store --merge[^。]*prescreen[^。]*score\.py")
+        self.assertRegex(rule, r"(?:下[一轮批]|后续)[^。]*排序[^。]*(?:旧|过期|不准)")
 
     def test_thresholds_come_from_the_profile_not_from_asking(self):
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("不要停下来问用户", t,
-                      "预筛阈值没说明从资料读——会变成每批问一次")
+        rule = per_batch(AUTO.read_text(encoding="utf-8"))
+        self.assertRegex(rule, r"预筛[^。]*阈值[^。]*资料[^。]*(?:不|无需|避免)[^。]*问")
+        for flag in ("--annual-floor", "--edu-floor", "--off-track", "--protect"):
+            self.assertIn(flag, rule)
+
+
+    def test_prescreen_can_keep_an_offer_below_the_scoring_floor(self):
+        import prescreen
+        import scoring
+        job = {"salary": "30-35K", "salaryMonths": 12}
+        self.assertFalse(prescreen.rule_annual(job, 42))
+        self.assertTrue(prescreen.rule_annual(job, 45))
+        self.assertEqual(scoring.pay_dim(job, 45, (55, 70)), scoring.PAY_LOW)
+        self.assertEqual(scoring.pay_dim(job, 42, (55, 70)), scoring.PAY_OK)
+        rule = per_batch(AUTO.read_text(encoding="utf8"))
+        self.assertRegex(rule, r"--annual-floor[^。]*(?:最宽|弹性|较低)")
+        self.assertRegex(rule, r"评分[^。]*(?:常规|正常|普通).*底线")
 
 
 class TheHumanBoundaryIsWrittenDown(unittest.TestCase):
@@ -320,58 +324,15 @@ class TheHumanBoundaryIsWrittenDown(unittest.TestCase):
 
 
 class ScrapeDeliversScoredJobsNotABacklog(unittest.TestCase):
-    """抓取的交付标准是「打过分的岗」，不是「待评的岗」。
-
-    `/job-scrape` 原来在结尾写「新岗多（8+）时**也建议** `/job-rank`」。
-    可**待评的岗不是可用产物**——没有分、没过硬门、不知道该不该投，在面板上只是
-    一个计数。用户要的从来是「可以投的岗位」。停在待评就是交付半成品，然后靠人
-    记得再敲一条命令把它做完；漏一次就多积压一批。
-
-    实测：2026-08-12 一轮抓回 210 个新岗、评掉 12 个，待评堆到 589。
-
-    判它归机器的依据在 `job-auto.md` 那张表里：抓多少、评几批、先评哪个
-    **全部有明确判据、没有需要人判断的输入**。
-    """
-
-    SCRAPE = ROOT / "workflows" / "job-scrape.md"
-
     def test_scrape_chains_into_rank_by_default(self):
-        """钉住**那条祈使句**，不是钉住 `/job-rank --auto` 这个词出现过。
-
-        这条测试漏检过一次：它原来只查 `"/job-rank --auto" in t`，而那串字符在
-        `--no-rank` 的参数说明里也出现。把 `job-scrape.md` Step 5.5 的指令句改回「也建议去跑」之后，
-        字符串还在别处，测试照绿——**守卫钉住了词，没钉住指令**。
-        本轮同一形状的漏洞出现了两次（另一次是只钉反例、没钉判据句）。
-        """
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("就接着跑 `/job-rank --auto`", t,
-                      "`job-scrape.md` Step 5.5 的祈使句不见了——抓完不会自动接评分")
-        self.assertIn("--no-rank", t, "没有留只抓不评的出口")
-
-    def test_it_no_longer_merely_suggests(self):
-        """「建议用户去跑」就是这条摩擦本身，不能留在文件里。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertNotIn("also suggest `/job-rank`", t,
-                         "还留着「建议去跑 /job-rank」——摩擦没去掉")
-
-    def test_the_reason_is_written_down(self):
-        """规则删了会被重新发明，理由写下来才不会。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("交付了半成品", t, "没写清为什么不能停在待评")
-        self.assertIn("可用的产物", t, "没说清「待评的岗」不是可用产物")
-
-    def test_it_does_not_invent_its_own_stop_conditions(self):
-        """评分的停手条件只有一处定义，抓取这边不许另立一套。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("这里不另立一套", t,
-                      "没声明沿用 job-rank 的停手条件——两处定义迟早会分叉")
-
-
-# 「投哪几个要问一次」的旧守卫已删（2026-08-12 用户裁定撤闸门）：出材料花的是
-# AI 的工时不是用户的，按分数取也没有只有用户知道的输入。新规则由
-# `test_commands_chain_automatically.MaterialsFollowScoresWithoutAGate` 钉住
-#（那个类名 2026-08-31 之前**一直不存在** —— 声称有守卫比没有更糟，现在它真的在了），
-# 裁定轨迹写在 `workflows/job-rank.md` Step 5——别按「材料很贵所以要问」把闸门加回来。
+        t = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
+        rule = section(t, "/job-rank --auto", "--no-rank", "job-rank.md", "批大小")
+        self.assertRegex(rule, r"(?:接着跑|自动调用|继续执行|直接运行)\s*/job-rank --auto")
+        self.assertNotRegex(t, r"(?:建议|suggest)[^。\n]*/job-rank")
+        self.assertRegex(rule, r"(?:默认|自动)[^。]*--no-rank[^。]*(?:关|跳过|不评)")
+        self.assertRegex(rule, r"待评[^。]*(?:半成品|交付不了|未完成|不可用)")
+        self.assertRegex(rule, r"不(?:按|看|依赖)[^。]*新增[^。]*评分")
+        self.assertRegex(rule, r"停手条件[^。]*批大小[^。]*通道[^。]*(?:照|由|遵循)[^。]*job-rank\.md")
 
 
 class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
@@ -400,60 +361,35 @@ class TheTargetCheckComesBeforeTheRefill(unittest.TestCase):
         self.assertRegex(rank, r"--no-apply[^。\n]*写回[^。\n]*刷新[^。\n]*报告[^。\n]*(?:完成|继续|照常)")
 
     def test_the_stop_table_still_lists_target(self):
-        """停手条件表里那一行也要在 —— 两处说的是同一件事，缺一处就又对不上。"""
-        t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertRegex(
-            t, r"达到\s*`?--target`?\s*\|",
-            "停手条件表里没有「达到 --target」那一行了")
-
+        action = stop_action("--target")
+        self.assertRegex(action, r"材料[^。]*complete")
+        self.assertRegex(action, r"评分[^。]*ranked")
 
 
 class StoppingDoesNotSkipTheMaterials(unittest.TestCase):
-    """停手停的是「再进新原料」，不是「把手上的做完」。
-
-    `出材料` 写在循环之外、停手之后。而这一节原来有一句
-    「任一子流程停手，**整个自动模式就停**」—— 它把出材料整个短路掉了。
-
-    实测代价（2026-08-26 一次 `/job-auto`）：队列里 63 个待评，`/job-rank`
-    抓 JD 撞额度停手 → 照那句话整个 auto 停 → **同一轮刚评出来的 4 个
-    「可以投」的岗一份材料都没出**。用户当场问「进入可以投的岗位应该自动
-    读 JD、准备资料，流程哪里出了问题」。
-
-    对的说法本来就在同一个文件里，只是只挂在「连续 2 轮补货零可投」那一条上
-    （「已经抓回来的照常评完、该出的材料照出」）。现在提成通则。
-
-    判据也在文件里现成：**收尾三条标着「无条件」，而出材料没标** —— 写盘对账
-    无条件跑、产出用户真正要的东西反而可跳过，顺序反了。
-    """
-
     def test_materials_are_unconditional(self):
-        t = AUTO.read_text(encoding='utf-8')
-        i = t.index("出材料（")
-        j = t.index("收尾（无条件）", i)
-        seg = t[i:j]
-        self.assertIn("无条件", seg, "出材料这一步没标成无条件")
-        self.assertRegex(seg, r"不管循环是怎么退出的|每条退出路径",
-                         "没写清「怎么退出的都要跑」")
-
-    def test_the_short_circuit_sentence_is_gone(self):
-        """这句话是那个 bug 本身，不许写回来。"""
-        t = AUTO.read_text(encoding='utf-8')
-        body = chr(10).join(l for l in t.splitlines()
-                            if not l.lstrip().startswith(">"))
-        self.assertNotIn("整个自动模式就停", body,
-                         "「任一子流程停手，整个自动模式就停」写回来了 —— "
-                         "它会把循环之外的出材料整个跳过")
+        from auto_progress import next_step, progress, round_progress
+        search = round_progress([], {}, [])
+        state = progress([dict(id="pending", verdict="值得投")])
+        for score_only, expected in [(False, "review_materials"), (True, "finish")]:
+            decision = next_step(state, search, no_scrape=True, rank_only=score_only)
+            self.assertEqual(decision["action"], expected)
+        decision = next_step(state, search, no_scrape=True, materials=True)
+        self.assertEqual((decision["action"], decision["batch"]), ("prepare", ["pending"]))
+        t = AUTO.read_text(encoding="utf-8")
+        loop, = [b for b in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", t)
+                 if "--sections" in b and "--rewrite-list" in b]
+        before = loop.split("python tools/stale_materials.py")[0]
+        self.assertRegex(before, r"--rank-only[^。\n]*资料")
+        self.assertRegex(before, r"(?:不管|无论|每条|所有)[^。\n]*退出[^。\n]*材料")
+        self.assertNotRegex(t, r"(?m)^(?!>).*整个自动模式就停")
 
     def test_the_budget_stops_say_materials_still_run(self):
-        """会撞额度/风控的那几条，各自都要点明材料照出。"""
-        t = AUTO.read_text(encoding='utf-8')
-        i = t.index("## 停手条件")
-        # 表尾用「循环跑满 20 轮」那一行定位 —— 它是最后一条，且不会被改写。
-        j = t.index("| **循环跑满 20 轮**", i)
-        seg = t[i:j]
-        self.assertGreaterEqual(
-            seg.count("照常出材料"), 3,
-            "撞验证码/撞限流/连续 2 次错 这三条里，没有都写明材料照出")
+        for stop in ("验证码", "限流|风控", "连续.*错误"):
+            action = stop_action(stop)
+            self.assertRegex(action, r"(?:照常|继续|仍然|仍需)[^。]*材料")
+            self.assertNotRegex(action, r"(?:跳过|不出|停做|不再准备)[^。]*材料")
+
 
 if __name__ == "__main__":
     unittest.main()

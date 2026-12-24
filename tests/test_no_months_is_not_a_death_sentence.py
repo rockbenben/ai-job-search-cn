@@ -57,16 +57,30 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-class TheRuleItGuardsIsStillWritten(unittest.TestCase):
-    def test_the_framework_section_exists(self):
-        self.assertIn("#### 有月薪、但没写「几薪」——按 12 薪算，并且必须说出来", EVAL)
+from tests._rule_sections import batch_prompt, section
 
-    def test_it_forbids_the_low_score(self):
-        i = EVAL.index('#### 有月薪、但没写「几薪」')
-        seg = flat(EVAL[i:EVAL.index("只有真的「薪资面议」", i)])
-        self.assertRegex(seg, r"这一维给\s*\*\*55\*\*")
-        self.assertRegex(seg, r"\*\*不给 25\*\*")
-        self.assertRegex(seg, r"⚠ 先问几薪")
+
+class TheRuleItGuardsIsStillWritten(unittest.TestCase):
+    def test_conservative_display_and_optimistic_screening_agree(self):
+        guide = section(EVAL, "12 薪", "16 薪", "底线", "55", "25")
+        self.assertRegex(guide, r"(?:显示|折算).{0,12}12\s*薪.{0,12}(?:写明|注明|标注)")
+        prompt = batch_prompt(RANK)
+        for text in (guide, prompt):
+            self.assertRegex(text, r"12\s*薪.{0,24}(?:不够|低于).{0,20}16\s*薪.{0,24}55")
+            self.assertRegex(text, r"55.{0,20}(?:问|确认|核实).{0,5}几薪")
+            self.assertRegex(text, r"16\s*薪.{0,16}(?:不够|低于).{0,10}才给\s*25")
+        self.assertRegex(prompt, r"相邻.{0,12}经验")
+        self.assertRegex(prompt, r"工作强度.{0,12}偏好")
+
+    def test_boundary_moves_with_the_applicants_floor(self):
+        import scoring
+        for high in (25, 30, 35):
+            row = {"salary": f"20-{high}K"}
+            limit = high * 16 / 10
+            self.assertEqual(prescreen.annual_high_wan(row)[0], limit)
+            for floor, expected in ((limit, 55), (limit + 0.1, 25)):
+                with self.subTest(high=high, floor=floor):
+                    self.assertEqual(scoring.pay_dim(row, floor, (80, 90)), expected)
 
     def test_the_two_scores_match_the_framework(self):
         """审计抄的那两个数要和框架一致 —— 抄错就成了另一条规则。"""
@@ -99,35 +113,6 @@ class TheRuleItGuardsIsStillWritten(unittest.TestCase):
                     with self.subTest(mod=mod):
                         self.assertIn("_cli.OPTIMISTIC_MONTHS", line,
                                       f"{mod} 又自己写了一个数：{line.strip()}")
-
-
-class TheBatchScorerIsToldAboutIt(unittest.TestCase):
-    """根因这一半：`04` 写了，而派活的枚举只带过去一条裸底线。"""
-
-    def test_the_enumeration_carries_the_rule(self):
-        i = RANK.index("期望薪资区间与底线（")
-        seg = flat(RANK[i:i + 600])
-        self.assertIn("55", seg)
-        self.assertIn("先问几薪", seg)
-        self.assertRegex(seg, r"不给 25|\*\*不给\*\*\s*25")
-
-    def test_it_says_why_the_agent_gets_it_wrong_otherwise(self):
-        """只贴一条规则不够 —— 不说清「代理为什么会判错」，下一个人会把它删掉。"""
-        i = RANK.index("期望薪资区间与底线（")
-        seg = flat(RANK[i:i + 600])
-        self.assertRegex(seg, r"一半的岗只写月薪不写几薪")
-        self.assertRegex(seg, r"给薪资维 25 分")
-
-    def test_it_points_at_the_framework_section(self):
-        i = RANK.index("期望薪资区间与底线（")
-        self.assertIn("有月薪、但没写「几薪」", RANK[i:i + 600])
-
-    def test_the_rest_of_the_enumeration_survived(self):
-        """这一格是插在一长串枚举中间的，别把邻居挤掉。"""
-        i = RANK.index("期望薪资区间与底线（")
-        seg = RANK[i:i + 900]
-        self.assertIn("工作强度与公司类型偏好", seg)
-        self.assertIn("直接相关与相邻的经验领域", RANK[max(0, i - 200):i])
 
 
 class TheFloorIsReadFromHisOwnProfile(unittest.TestCase):

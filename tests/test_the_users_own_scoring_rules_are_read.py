@@ -40,30 +40,20 @@ RANK = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
 TPL = (ROOT / "profile.example" / "candidate.md").read_text(encoding="utf-8")
 
 
-def dim12() -> str:
-    i = EVAL.index("#### 1.2 业务领域匹配")
-    return EVAL[i:EVAL.index("#### 1.3", i)]
-
-
-def bonus() -> str:
-    i = EVAL.index("- **加分项修正**")
-    return EVAL[i:i + 700]
+from tests._rule_sections import batch_prompt, section
 
 
 class TheKeywordRulebookIsNamed(unittest.TestCase):
-    def test_dimension_one_two_names_it(self):
-        self.assertIn("因此，岗位筛选时的判据", dim12(),
-                      "打分那一维仍然只点了「技能」「明确的能力边界」两节")
-
-    def test_it_says_what_that_section_contains(self):
-        """只给个节名，读的人不知道该拿它干什么。"""
-        seg = " ".join(dim12().split())
-        self.assertRegex(seg, r"按关键词写给打分器的规则")
-        self.assertIn("不得用相近表述充数", seg)
-
-    def test_it_says_why_that_section_outranks_the_other_two(self):
-        seg = " ".join(dim12().split())
-        self.assertRegex(seg, r"上面两节要你自己去推，这一节直接给结论")
+    def test_profile_rules_take_precedence_over_inferred_matches(self):
+        key = "因此，岗位筛选时的判据"
+        guide = section(EVAL, key, "关键词", "技能", "明确的能力边界")
+        self.assertRegex(guide, r"(?:不得|不能|禁止).{0,6}(?:相近|近似|相似)")
+        self.assertRegex(guide, r"直接.{0,5}结论|优先.{0,8}规则")
+        self.assertRegex(guide, r"空.{0,10}占位符.{0,10}跳过")
+        prompt = batch_prompt(RANK)
+        self.assertRegex(prompt, key + r".{0,15}原(?:样|文).{0,14}(?:别|不|禁止).{0,5}改写")
+        for field in ("强/中/弱", "薪资", "底线", "硬门", "明确排除"):
+            self.assertIn(field, prompt)
 
     def test_custom_weight_does_not_change_skill_ceiling(self):
         import sys
@@ -76,48 +66,10 @@ class TheKeywordRulebookIsNamed(unittest.TestCase):
         self.assertGreater(total, 75)
         self.assertEqual(scoring.verdict_of(total, 55), "可以考虑")
 
-    def test_it_handles_the_empty_case(self):
-        """多数人这一节是空的 —— 不写清会逼着执行者硬找规则。"""
-        self.assertRegex(" ".join(dim12().split()),
-                         r"这一节是空的、或只有占位符 → 跳过")
-
-    def test_the_two_original_sections_survive(self):
-        seg = dim12()
-        self.assertIn("「技能」「明确的能力边界」做差", seg)
-
-
-class TheBatchPromptCarriesIt(unittest.TestCase):
-    """分发给子代理时只有枚举里的东西进得了提示 —— 那份枚举必须点它的名。"""
-
-    def _spec(self) -> str:
-        i = RANK.index("每个代理要用的东西**全部写进提示里**")
-        return RANK[i:RANK.index("\n- 每个代理用网页抓取能力", i)]
-
-    def test_the_enumeration_names_it(self):
-        self.assertIn("因此，岗位筛选时的判据", self._spec())
-
-    def test_it_says_to_pass_it_verbatim(self):
-        """蒸馏成「强/中/弱三类领域」会把结论降级成素材。"""
-        seg = " ".join(self._spec().split())
-        self.assertRegex(seg, r"原样带过去，别改写成三类领域")
-        self.assertRegex(seg, r"它给的是结论，不是素材")
-
-    def test_the_rest_of_the_enumeration_survives(self):
-        seg = self._spec()
-        for w in ("技能匹配的强/中/弱三类领域", "期望薪资区间与底线",
-                  "硬门判据", "候选人自己划的「明确排除」"):
-            with self.subTest(w=w):
-                self.assertIn(w, seg)
-
-    def test_the_no_reread_rule_survives(self):
-        """整条论证建立在「代理只看提示」上。"""
-        self.assertIn("**不要**让代理再去读一遍资料文件", self._spec())
-
-
-class ThePublicationsSectionHasAConsumer(unittest.TestCase):
-    def test_the_bonus_rule_names_it(self):
-        self.assertIn("发表与获奖", bonus(),
-                      "「发表与获奖」仍然只有写它的人提到它")
+    def test_publications_need_matching_evidence(self):
+        bonus = section(EVAL, "发表与获奖", "专利", "加分")
+        self.assertRegex(bonus, r"有(?:依据|证据).{0,6}匹配")
+        self.assertRegex(bonus, r"未满足.{0,20}不.{0,4}扣分")
 
     def test_bonus_is_bounded_even_for_many_publications(self):
         from tests.test_reference_behavior import scoring

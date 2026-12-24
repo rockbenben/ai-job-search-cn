@@ -42,25 +42,24 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = OFF.index("### 「当前」这一格给不出数字时")
-    return OFF[i:OFF.index("### 应届生：", i)]
+def seg():
+    block, = [s for s in re.split(r"(?m)^#{2,3} ", OFF)
+              if "自有公司" in s and "涨幅" in s and "自由职业" in s]
+    return block
 
 
 class TheTriggerIsTheFieldNotTheIdentity(unittest.TestCase):
-    def test_the_section_exists(self):
-        self.assertIn("### 「当前」这一格给不出数字时", OFF)
-
-    def test_it_says_the_criterion_out_loud(self):
-        self.assertRegex(flat(seg()),
-                         r"\*\*判据是那一格填不出一个数，不是身份。\*\*")
-
-    def test_the_table_row_points_at_it(self):
-        """表是读者第一眼看到的东西 —— 分流写得再好，表里不提也走不到。"""
-        i = OFF.index("涨幅的分母")
-        row = OFF[i:i + 260]
-        self.assertIn("这一格常常给不出一个数", row)
-        self.assertIn("判据是填不出数，不是身份", row)
+    def test_salary_depends_on_a_number_not_status(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import workflow_math
+        for current, expected in ((None, None), (120000, 20)):
+            data = {"current": current, "offers": [{"id": "A", "pay": {"monthly": 12000}}]}
+            result = workflow_math.offers(data)
+            self.assertEqual(result["offers"][0]["raise_pct"], expected)
+            self.assertEqual(result["assumed_12"], ["offer:A"])
+        self.assertRegex(flat(seg()), r"填不出[^。]*数[^。]*不是身份")
+        self.assertRegex(OFF, r"涨幅的分母[^\n]*(?:给不出|填不出)[^\n]*不是身份")
 
     def test_it_enumerates_the_shapes(self):
         s = flat(seg())
@@ -68,60 +67,32 @@ class TheTriggerIsTheFieldNotTheIdentity(unittest.TestCase):
             with self.subTest(shape=shape):
                 self.assertIn(shape, s, f"「{shape}」这一种没列出来")
 
-    def test_it_records_the_case_that_exposed_it(self):
-        """不写这个例子，下一个人会觉得按身份判也够用。"""
-        s = flat(seg())
-        self.assertRegex(s, r"给不出当前月薪数字的远不止应届生")
-        self.assertRegex(s, r"拿非标准文本当分母去算涨幅")
-
-    def test_fresh_grads_still_go_to_their_own_section(self):
-        """校招那一节讲的是档位制，和这几种不是一回事，别合并。"""
-        self.assertRegex(flat(seg()), r"除了第一种（走校招那一节）")
-        self.assertIn("### 应届生：上面那三个数里有一个不存在", OFF)
+    def test_campus_uses_distinct_path(self):
+        self.assertRegex(flat(seg()), r"非标准[^。]*分母[^。]*涨幅")
+        self.assertIn("校招", seg())
 
 
-class TheThreeThingsToDoInstead(unittest.TestCase):
-    def test_no_growth_percentage_without_a_denominator(self):
-        s = flat(seg())
-        self.assertRegex(s, r"\*\*涨幅不算。\*\*")
-        self.assertRegex(s, r"编一个分母出来，等于把后面每一条建议\s*都建在一个假数上"
-                            r"|编一个分母出来，等于把后面每一条建议都建在一个假数上")
+class MissingSalaryRules(unittest.TestCase):
+    def test_no_raise_without_denominator(self):
+        s = flat(seg().replace("*", ""))
+        self.assertRegex(s, r"涨幅[^。]*不算|不算[^。]*涨幅")
+        self.assertRegex(s, r"没有分母[^。]*不给百分比")
+        self.assertRegex(s, r"自己抓[^。]*方向一致[^。]*明写[^。]*薪资[^。]*日期范围[^。]*样本数[^。]*区间")
+        self.assertRegex(s, r"没有[^。]*样本[^。]*不报行情")
+        self.assertRegex(s, r"缺薪数[^。]*12\s*薪[^。]*保守[^。]*报区间[^。]*(?:说|披露)")
 
-    def test_the_anchor_moves_to_his_own_library(self):
-        s = flat(seg())
-        self.assertIn("自己抓的库里方向一致", s)
-        self.assertIn("日期范围、样本数和区间", s)
-        self.assertIn("没有可核实样本就不报行情", s)
-
-    def test_the_library_numbers_are_there(self):
-        s = flat(seg())
-        self.assertRegex(s, r"流水线抓取的职位库绝大部分都明写了薪资区间|明写了薪资")
-
-    def test_it_warns_that_the_range_is_conservative(self):
-        """不说这句，报出来的区间被 12 薪折低了自己都不知道。"""
-        s = flat(seg())
-        self.assertRegex(s, r"按 12 薪保守折")
-        self.assertRegex(s, r"报区间的时候要说这一句")
-
-    def test_the_background_check_half_is_specific(self):
-        s = flat(seg())
-        self.assertRegex(s, r"核的是\*\*个税与社保记录\*\*")
-        self.assertRegex(s, r"查不到「工资薪金」不等于查出问题")
-
-    def test_making_up_a_number_is_named_as_the_real_risk(self):
-        """「说结构不给数字」听起来只是含糊 —— 要说清另一条路更危险。"""
-        s = flat(seg())
-        self.assertRegex(s, r"\*\*说结构、不给数字\*\*")
-        self.assertRegex(s, r"编的那个数在个税记录里对不上，那才是真的红线")
-
-    def test_it_defers_to_what_he_already_wrote(self):
-        self.assertRegex(flat(seg()), r"\*\*照他写的答\*\*，别另起一套")
+    def test_income_tax_evidence_and_user_answer(self):
+        s = flat(seg().replace("*", ""))
+        self.assertRegex(s, r"个税[^。]*社保记录")
+        self.assertRegex(s, r"查不到[^。]*工资薪金[^。]*不等于[^。]*问题")
+        self.assertRegex(s, r"说结构[^。]*不给数字[^。]*个税[^。]*对不上[^。]*红线")
+        self.assertRegex(s, r"candidate\.md[^。]*照他写的答[^。]*别另起")
 
 
 class TheCampusSectionIsIntact(unittest.TestCase):
     def _grad(self) -> str:
-        i = OFF.index("### 应届生：上面那三个数里有一个不存在")
-        return OFF[i:OFF.index("\n### ", i + 4)]
+        block, = [s for s in re.split(r"(?m)^#{2,3} ", OFF) if "三方协议" in s and "签字费" in s and "档位制" in s]
+        return block
 
     def test_it_still_reads_the_status_field(self):
         self.assertIn("求职状态", self._grad())

@@ -40,75 +40,42 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def row() -> str:
-    i = DOC.index("| **表单里那几个「个人信息」字段** |")
-    return flat(DOC[i:DOC.index("\n|", i + 5)])
+def online():
+    from tests.test_the_inbound_half_is_covered import online_section
+    return online_section(DOC)
+
+
+def row():
+    item, = [s for s in online().splitlines()
+             if s.startswith("|") and "身份证号" in s and "政治面貌" in s]
+    return flat(item)
 
 
 class TheRowExists(unittest.TestCase):
-    def test_it_is_in_the_online_resume_table(self):
-        i = DOC.index("### 2.6 在线简历")
-        seg = DOC[i:DOC.index("**报告里怎么写**", i)]
-        self.assertIn("| **表单里那几个「个人信息」字段** |", seg,
-                      "这一行没落在 2.6 那张核对表里")
+    def test_bulk_download_and_export_are_in_scope(self):
+        self.assertRegex(row(), r"付费企业[^。]*批量下载")
+        self.assertRegex(row(), r"同[^。]*导出[^。]*PDF[^。]*(?:成立|适用)")
 
-    def test_it_names_the_fields_the_platform_prefills(self):
-        seg = row()
-        for f in ("身份证号", "婚姻", "民族", "籍贯", "政治面貌"):
-            with self.subTest(f=f):
-                self.assertIn(f, seg)
-
-    def test_it_says_why_the_online_one_is_worse(self):
-        """在线简历和自己电脑上那份 PDF 的风险不是一回事。"""
-        self.assertRegex(row(), r"\*\*付费企业账号可以批量下载\*\*")
-
-    def test_it_covers_the_pdf_too(self):
-        self.assertRegex(row(), r"同一条规矩对导出的 PDF 也成立")
-
-
-class ItIsNotABlanketBan(unittest.TestCase):
-    """一刀切会错：体制内网申常把政治面貌列为必填，缺项直接不过。"""
-
-    def test_the_three_tiers_are_spelled_out(self):
-        seg = row()
-        self.assertIn("**① 永远别填：身份证号。**", seg)
-        self.assertIn("**② 别主动填：婚姻 / 生育状况。**", seg)
-        self.assertIn("**③ 看对方要不要：民族 / 籍贯 / 政治面貌。**", seg)
-
-    def test_the_third_tier_names_who_requires_it(self):
-        seg = row()
-        self.assertRegex(seg, r"体制内、国企、校招的网申表单常把政治面貌列为必填")
-        self.assertRegex(seg, r"\*\*按这次投的是哪一类决定，别一刀切。\*\*")
-
-    def test_each_tier_gives_the_cost_not_a_lecture(self):
-        """说代价，不说教 —— 「保护隐私」这种话对填表的人没有作用。"""
-        seg = row()
-        self.assertRegex(seg, r"录用之前\*\*没有任何用途\*\*")
-        self.assertRegex(seg, r"主动写等于替对方把这一步省了")
-
-    def test_it_does_not_claim_leaving_them_blank_is_illegal(self):
-        """留空不违规，但也别把它说成对方违法 —— 那不是这条能断的。"""
-        self.assertIn("留空不违规", row())
+    def test_three_distinct_field_policies(self):
+        s = row()
+        self.assertRegex(s, r"(?:永远别填|禁止填写|绝不填)[^。]*身份证号[^。]*。[^。]*录用之前[^。]*没有[^。]*用途")
+        self.assertRegex(s, r"(?:别|不)主动填[^。]*婚姻[^。]*生育")
+        self.assertRegex(s, r"主动写[^。]*对方[^。]*省[^。]*留空不违规")
+        self.assertRegex(s, r"(?:看对方|按要求)[^。]*民族[^。]*籍贯[^。]*政治面貌")
+        self.assertRegex(s, r"体制内[^。]*国企[^。]*校招[^。]*政治面貌[^。]*必填")
+        self.assertRegex(s, r"按[^。]*类[^。]*决定[^。]*(?:别|不)一刀切")
 
 
 class TheRestOfTheChecklistSurvives(unittest.TestCase):
-    def test_all_seven_original_rows_are_still_there(self):
-        i = DOC.index("| 要看什么 | 为什么它决定你会不会被搜到 |")
-        seg = DOC[i:DOC.index("**报告里怎么写**", i)]
-        for r in ("最近刷新/活跃时间", "简历公开范围", "求职状态",
-                  "期望岗位 / 期望城市", "期望薪资", "简历完整度",
-                  "屏蔽现任公司", "在线简历和 PDF 说的是不是一回事"):
-            with self.subTest(r=r):
-                self.assertIn(r, seg)
-
-    def test_the_read_only_rule_still_stands(self):
-        """这一节全部在平台上、在登录态后面 —— 工具只读不改。"""
-        self.assertIn("**不要动任何设置**", DOC)
-        self.assertIn("这一节里没有一项是这个工具能替你改的", DOC)
-
-    def test_the_not_checked_rule_still_stands(self):
-        """「没查」和「查过没有」是两件事。"""
-        self.assertIn("如实说明你没查", DOC)
+    def test_online_table_and_read_only_policy(self):
+        seg = online()
+        headers = [line.split("|")[1].strip() for line in seg.splitlines() if line.startswith("|")]
+        for key in ("最近刷新", "简历公开范围", "求职状态", "期望岗位", "期望城市",
+                    "期望薪资", "简历完整度", "屏蔽现任公司", "在线简历和 PDF"):
+            self.assertTrue(any(key in title for title in headers), key)
+        self.assertRegex(seg, r"(?:不要动|禁止修改)[^。]*设置")
+        self.assertRegex(seg, r"没有[^。]*工具[^。]*改")
+        self.assertRegex(seg, r"(?:如实|明确)[^。]*没查")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

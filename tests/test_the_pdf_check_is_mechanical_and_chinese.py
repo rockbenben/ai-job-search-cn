@@ -42,17 +42,16 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from _srcscan import strip_comments  # noqa: E402
 from tools.verify_pdf import (CJK_FLOOR, VerificationError,  # noqa: E402
                               cjk_ratio, verify_pdf)
 
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 
 
-def _step5e() -> str:
-    i = APPLY.index("### 5e.")
-    m = re.search(r"^### ", APPLY[i + 6:], re.M)
-    return APPLY[i:i + 6 + (m.start() if m else 2600)]
+def _step5e(doc=APPLY):
+    block, = [s for s in re.split(r"(?m)^#{2,3} ", doc)
+              if re.search(r"pdftotext\s+-", s) and "/resume.pdf" in s]
+    return re.sub(r"[`*]", "", block)
 
 
 def _check(text, path, **kw):
@@ -128,16 +127,16 @@ class TheChineseRatioIsOptedInto(unittest.TestCase):
         self.assertEqual(cjk_ratio(""), 0.0)
         self.assertEqual(cjk_ratio(None), 0.0)
 
-    def test_the_floor_has_a_stated_basis(self):
-        src = (ROOT / "tools" / "verify_pdf.py").read_text(encoding="utf-8")
-        i = src.index("CJK_FLOOR = ")
-        seg = " ".join(src[max(0, i - 900):i].split())
-        self.assertRegex(seg, r"不是拍的", "这个门槛没说出处")
-        # **实测数要能对上真跑一遍的结果。** 第一版这里写的是「0.42 和 0.39」——
-        # 那是我编的，真跑 `pdftotext` 抽出来两份都是 55%。
-        # 断言钉住真值，编一个数就红。
-        self.assertRegex(seg, r"两份都是 55%", "没留下实测的数，或者数不对")
-        self.assertRegex(seg, r"误报的代价是拦住一次投递", "没说清为什么要留余量")
+    def test_cjk_boundary_ignores_whitespace_and_is_inclusive(self):
+        self.assertEqual(CJK_FLOOR, 0.15)
+        for n in (14, 15, 16, 55):
+            sample = "汉 " * n + "\n" + "a" * (100 - n)
+            self.assertEqual(cjk_ratio(sample), n / 100)
+            if n < 15:
+                with self.assertRaises(VerificationError):
+                    _check(sample, self.pdf, expect_cjk=True)
+            else:
+                _check(sample, self.pdf, expect_cjk=True)
 
 
 class TheCommandLineSpeaksChinese(unittest.TestCase):
@@ -195,12 +194,11 @@ class TheMissingToolFallbackDoesNotDependOnWording(unittest.TestCase):
         self.assertIsNone(VerificationError("页数不对").missing_tool)
 
     def test_the_fallback_reads_the_field_not_the_text(self):
-        code = strip_comments((ROOT / "tools" / "verify_pdf.py")
-                              .read_text(encoding="utf-8"))
-        i = code.index("def count_pages(")
-        seg = code[i:code.index(chr(10) + "def ", i + 10)]
-        self.assertIn("missing_tool", seg, "兜底又改回按文案匹配了")
-        self.assertNotIn("was not found", seg)
+        from tools.verify_pdf import count_pages
+        with patch("tools.verify_pdf.run_tool", side_effect=VerificationError("pdfinfo was not found")) as run:
+            with self.assertRaises(VerificationError):
+                count_pages(Path("x.pdf"))
+        run.assert_called_once_with(["pdfinfo", "x.pdf"])
 
     def test_the_fallback_still_works_end_to_end(self):
         from tools.verify_pdf import count_pages
@@ -266,74 +264,55 @@ class Step5eGivesACommandNotAnEyeball(unittest.TestCase):
     脚本那条留给「手里有 Python」的人，登记在 `AGENTS.md` 的能力对照表里。
     """
 
-    def test_it_no_longer_asks_a_human_to_eyeball(self):
-        """**验它不再是清单项，不是「这几个字不许出现」。**
-        下面那段解释里引用了那句旧规则（说明为什么撤掉它）——
-        整段扫会撞上自己的解释，这个坑在本仓库有名字。"""
+    def test_machine_checks_cover_bad_glyphs_and_contact(self):
         seg = _step5e()
-        self.assertIn("用命令判，别肉眼比对", seg)
-        items = [ln for ln in seg.splitlines() if ln.strip().startswith("- [ ]")]
-        self.assertTrue(items, "清单整个没了")
-        for ln in items:
-            with self.subTest(item=ln.strip()[:24]):
-                self.assertNotIn("相称", ln, "还有清单项让人判「相称」")
+        self.assertRegex(seg, r"(?:命令|脚本)[^。\n]*(?:判|查|验)")
+        self.assertNotRegex(seg, r"(?m)^- \[ \].*相称")
+        path, = re.findall(r"resume\.pdf\S*\s+-\s*>\s*(\S+)", seg)
+        bad, contact = re.findall(r"(?m)^grep\s+-c\s+(.+)$", seg)
+        for cmd in (bad, contact):
+            self.assertIn(path, cmd)
+        for glyph in "�□￼":
+            self.assertIn(glyph, bad)
+        self.assertRegex(bad, r"(?:必须|应|要求|等于)[^\d]*0\b")
+        self.assertRegex(contact, r"(?:手机|电话).*?(?:≥|>=|至少)\s*1.*邮箱")
+        self.assertRegex(seg, r"联系方式[^。\n]*(?:可选中|可搜索|可复制|可提取)")
+        self.assertRegex(seg, r"手机[^。\n]*邮箱[^。\n]*(?:搜到|找到|检索)")
 
-    def test_it_gives_a_runnable_mojibake_check(self):
+    def test_ratio_and_language_match_the_verifier(self):
         seg = _step5e()
-        self.assertIn("grep -c", seg, "没给能直接跑的命令")
-        self.assertIn("必须是 0", seg, "没说这条命令该出什么数")
+        thresholds = re.findall(r"(\d+)%", seg)
+        self.assertTrue(thresholds)
+        self.assertEqual(set(map(int, thresholds)), {100 * CJK_FLOOR})
+        self.assertRegex(seg, r"中文[^\n]*非空白[^\n]*(?:以上|至少|不低于|≥)")
+        self.assertIn("CJK_FLOOR", seg)
+        self.assertRegex(seg, r"英文[^。]*(?:不适用|豁免|跳过|不查)")
+        self.assertRegex(seg, r"(?:网申|招聘|解析)系统[^。]*(?:方块|乱码|空白)[^。]*(?:不到|没有|无)[^。]*(?:提示|通知)")
 
-    def test_it_gives_a_number_for_the_ratio(self):
-        """「相称」不是判据，「15%」才是。"""
-        seg = _step5e()
-        self.assertIn("15% 以上", seg)
-        self.assertIn("CJK_FLOOR", seg, "没指向那个门槛的出处")
-
-    def test_the_number_matches_the_constant(self):
-        """文档里那个数和代码里的常量对不上，就是两处各说各的。"""
-        self.assertIn(f"{CJK_FLOOR:.0%} 以上", _step5e())
-
-    def test_it_exempts_english_resumes(self):
-        self.assertIn("英文简历不适用这一条", _step5e())
-
-    def test_it_says_why_this_failure_is_the_worst_kind(self):
-        seg = " ".join(_step5e().split())
-        self.assertRegex(seg, r"网申系统抽出来一片方块")
-        self.assertRegex(seg, r"而你收不到任何提示")
-
-    def test_it_does_not_reintroduce_a_python_dependency(self):
-        """**这条和 `test_materials_gap_nudge` 那条重复是有意的。**
-        那边扫整份文件，这里盯 5e —— 下一个人来改 5e 时，
-        红的这条就在他改的那一段旁边。"""
-        self.assertNotRegex(_step5e(), r"python\s+tools/",
-                            "5e 又要 Python 了 —— README 承诺过不用")
-
-    def test_the_tool_is_registered_where_python_is_allowed(self):
-        """脚本不能进 `job-apply.md`，但也不该继续当孤儿 ——
-        它此前从没有任何工作流提过。"""
+    def test_python_remains_optional_and_registered(self):
+        self.assertNotRegex(_step5e(), r"python\s+tools/")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("tools/verify_pdf.py", agents,
-                      "能力对照表里没登记它，它又成孤儿了")
-        i = agents.index("tools/verify_pdf.py")
-        self.assertIn("--cjk", agents[i:i + 200])
+        self.assertRegex(agents, r"tools/verify_pdf\.py[^`\n]*--cjk\b")
 
-    def test_the_contact_check_survives(self):
-        self.assertIn("**联系方式为可选中的文字**", _step5e())
-
-    def test_the_human_judgement_items_survive(self):
-        """阅读顺序、关键词覆盖、占位符外泄仍然要人判。"""
+    def test_human_review_uses_the_output_scan(self):
         seg = _step5e()
-        for item in ("**阅读顺序正确**", "**JD 关键词覆盖**", "**无占位符/假设值外泄**"):
-            with self.subTest(item=item):
-                self.assertIn(item, seg)
+        self.assertRegex(seg, r"阅读顺序[^。]*(?:正确|一致)")
+        self.assertRegex(seg, r"JD\s*关键词[^。]*(?:覆盖|检查|核对)")
+        self.assertRegex(seg, r"占位符[^。]*假设值[^。]*(?:判据|参见|沿用|复用)[^。]*扫描")
+        self.assertRegex(seg, r"(?:不要|禁止|不得|不再)[^。]{0,8}(?:另写|重复|重写)")
+        self.assertRegex(seg, r"(?:拒绝|禁止|不得)落盘")
 
-    def test_the_raw_extraction_is_still_there(self):
+    def test_raw_extraction_explicitly_requires_utf8(self):
         seg = _step5e()
-        self.assertIn("pdftotext -layout -enc UTF-8", seg)
-        self.assertIn("`-enc UTF-8` 不可省略", seg)
+        self.assertRegex(seg, r"pdftotext\s+-layout\s+-enc\s+UTF-8")
+        self.assertRegex(seg, r"-enc UTF-8\s*(?:不可省略|不能省|必需|必须)|(?:必须|务必)[^。]*-enc UTF-8")
 
-    def test_the_placeholder_rule_still_points_at_one_source(self):
-        self.assertIn("不要在这里另写一份", _step5e())
+    def test_locator_accepts_new_headings_but_not_other_artifacts(self):
+        sample = "### 任意标题\npdftotext -layout /resume.pdf\n"
+        self.assertIn("resume.pdf", _step5e(sample))
+        for changed in (sample * 2, sample.replace("resume.pdf", "cover-letter.pdf")):
+            with self.assertRaises(ValueError):
+                _step5e(changed)
 
 
 if __name__ == "__main__":

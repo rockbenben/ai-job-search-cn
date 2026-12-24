@@ -62,9 +62,8 @@ def flat(s: str) -> str:
 
 
 def row() -> str:
-    i = EVAL.index("| **蓄水池嫌疑**")
-    return EVAL[i:EVAL.index("\n", i)]
-
+    entry, = [s for s in EVAL.splitlines() if s.startswith("|") and "蓄水池" in s and "first_seen" in s]
+    return entry
 
 
 class TheSealIsGone(unittest.TestCase):
@@ -78,7 +77,8 @@ class TheSealIsGone(unittest.TestCase):
         self.assertNotRegex(r, r"算不出来|一律早于|不能计算")
 
     def test_duplicate_refresh_preserves_first_seen_and_decisions(self):
-        section, = [s for s in re.split(r"(?m)^### ", SCRAPE) if re.match(r"Step 4[：:]", s)]
+        section, = [s for s in re.split(r"(?m)^### ", SCRAPE)
+                    if "first_seen" in s and "04-job-evaluation.md" in s and "用户决定" in s]
         self.assertRegex(section, r"同一链接和标题[^。]*更新[^。]*date[^。]*保留[^。]*first_seen[^。]*评分[^。]*用户决定")
         self.assertIn("04-job-evaluation.md", section)
         self.assertIn("job-scrape.md", row())
@@ -105,7 +105,7 @@ class TheAuditRecomputesIt(unittest.TestCase):
         jobs[29]["date"] = "2030-01-02"
         frozen, = ap.check_pool_signal_is_computable(jobs, {})
         self.assertEqual(frozen[0], "warn")
-        self.assertIn("job-scrape.md Step 4", frozen[2])
+        self.assertIn("job-scrape.md", frozen[2])
         self.assertRegex(frozen[2], "没有.*晚于|未观测|没有依据")
         jobs[0]["date"] = "2030-01-09"
         active, = ap.check_pool_signal_is_computable(jobs, {})

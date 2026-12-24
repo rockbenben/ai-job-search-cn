@@ -130,28 +130,15 @@ class TheQuestionnaireAsksTheFollowUp(unittest.TestCase):
 class TheGateReadsWiderThanOneSection(unittest.TestCase):
     """存量资料是散的 —— 判据收紧到「那一节」会把 26% 判丢。"""
 
-    def _seg(self) -> str:
-        i = EVAL.index("### 「明确排除」：他自己说了不要的")
-        return flat(EVAL[i:i + 2200])
-
-    def test_the_table_row_no_longer_says_one_section_only(self):
-        row = next(l for l in EVAL.splitlines() if l.startswith("| **候选人自己划的排除项**"))
-        self.assertIn("任何", row)
-        self.assertNotIn("「明确排除」一节里列出的任何一条", row,
-                         "又收回「只读那一节」了 —— 写在语言/能力边界那几节的会判丢")
-
-    def test_the_section_says_do_not_read_only_that_section(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*但别只读那一节。\*\*")
-        self.assertRegex(seg, r"任何\*\*写着「按硬门处理」「这类岗不投」的条目")
-
-    def test_it_names_where_else_they_live(self):
-        self.assertRegex(self._seg(), r"语言、明确的能力边界、补充确认")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertIn("语言", seg)
-        self.assertRegex(seg, r"英语口语.*按硬门处理|按硬门处理")
+    def test_explicit_exclusions_apply_regardless_of_profile_section(self):
+        from tests._rule_sections import section
+        rule = section(EVAL, "profile/candidate.md", "明确的能力边界", "补充确认", "语言")
+        self.assertRegex(rule, r"(?:任何|所有|任一).{0,16}(?:按硬门|不投)")
+        self.assertRegex(rule, r"(?:别|不|禁止).{0,5}只读|哪一节.{0,6}都算")
+        self.assertRegex(rule, r"(?:原话|原文).{0,12}小节")
+        row, = [line for line in EVAL.splitlines() if line.startswith("|") and "候选人自己划的排除项" in line]
+        self.assertRegex(row, r"任何|所有|任一")
+        self.assertNotRegex(row, r"只(?:看|读|认).{0,5}明确排除|明确排除.{0,4}一节里列出")
 
     def test_cross_section_condition_still_needs_verbatim_evidence(self):
         from tests.test_reference_behavior import exclusion_errors
@@ -164,15 +151,12 @@ class TheGateReadsWiderThanOneSection(unittest.TestCase):
 class TheOlderRulesAreIntact(unittest.TestCase):
     """这道门原有的三条不能被这次改动挤掉。"""
 
-    def test_the_parenthesis_rule_survives(self):
-        self.assertIn("命中时必须写清是哪一条排除，不能只写「明确排除」四个字", EVAL)
-
-    def test_the_evidence_bar_survives(self):
-        self.assertRegex(flat(EVAL), r"JD 正文能确认命中才 FAIL；只是「看着像」→ FLAG")
-
-    def test_the_boilerplate_escape_survives(self):
-        """纯中文岗末尾挂一句「英语六级以上」—— 那是套话，不是要求。"""
-        self.assertRegex(flat(EVAL), r"命中处疑似模板话时，「拿不准」那档赢")
+    def test_confirmation_requires_evidence_and_uncertainty_stays_a_flag(self):
+        from tests._rule_sections import section
+        rule = section(EVAL, "补充确认", "模板话", "依据格")
+        self.assertRegex(rule, r"(?:不能|不得|不许).{0,4}只写.{0,4}明确排除")
+        self.assertRegex(rule, r"JD 正文.{0,10}确认.{0,6}才\s*FAIL.{0,22}FLAG")
+        self.assertRegex(rule, r"(?:模板话|套话).{0,10}(?:拿不准|不确定|FLAG)")
 
     def test_the_seven_gates_are_still_seven(self):
         import sys
@@ -199,8 +183,10 @@ class TheTemplateStaysTheOneSourceOfSectionNames(unittest.TestCase):
         for sec in ("## 明确排除", "## 求职偏好", "- **语言：**"):
             self.assertIn(sec, TPL, f"模板里没有 {sec} —— 引导会把数据写去无处")
 
-    def test_setup_still_maps_section_7_to_it(self):
-        self.assertRegex(SETUP, r"Section 7 .*`## 明确排除`")
+    def test_setup_maps_preferences_to_exclusions(self):
+        from tests._rule_sections import questionnaire_id
+        key = questionnaire_id(SETUP, "一票否决", "通勤", "想投|目标岗位")
+        self.assertRegex(SETUP, rf"(?m)^\| Section {re.escape(key)}\b[^|]*\|[^|]*`## 明确排除`")
 
 
 if __name__ == "__main__":
