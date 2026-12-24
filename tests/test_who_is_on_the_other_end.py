@@ -236,32 +236,23 @@ class TheApplyStepUsesIt(unittest.TestCase):
         self.assertIn("`isHeadhunter`、`recruiterTitle`、`description` 等字段", APPLY)
 
 
-class TheRetractedRuleIsGoneFromTheStep(unittest.TestCase):
-    """1.5b 教的写法必须和 `_cli.GREETING_BANS` 查的一致。"""
+class GreetingContent(unittest.TestCase):
+    def test_the_hunter_instructions_do_not_request_salary(self):
+        # 引用的旧反例不属于执行指令。
+        active = "\n".join(line for line in APPLY.splitlines() if not line.lstrip().startswith(">"))
+        self.assertNotRegex(active, r"主动(?:交代|说明|告知)期望薪资")
 
-    def _seg(self) -> str:
-        i = APPLY.index("### 1.5b 对话方是谁")
-        return APPLY[i:APPLY.index("### 1.5c", i)]
+    def test_only_salary_and_availability_are_rejected(self):
+        from check_outreach import problems_in
+        for body, rejected in (("我期望年包一百万。", True), ("我随时到岗。", True),
+                               ("我做过多仓订单调度，曾把退单率降低一半。", False)):
+            with self.subTest(body=body):
+                self.assertEqual(bool(problems_in("## 打招呼开场白\n" + body)), rejected)
 
-    def test_it_no_longer_tells_the_writer_to_state_salary(self):
-        seg = self._seg()
-        i = seg.index("这段话原来写的是")     # 退休说明里引了原话，那一处是唯一允许的
-        self.assertNotIn("主动交代期望薪资区间", seg[:i],
-                         "1.5b 还在教「开场白里主动交代期望薪资」—— "
-                         "那是 2026-08-17 作废的写法，写了会被审计当场抓")
-
-    def test_the_retraction_is_recorded(self):
-        seg = flat(self._seg())
-        self.assertIn("2026-08-17", seg)
-        self.assertIn("同一件事两个文件两条相反的规矩", seg)
-
-    def test_it_names_the_checker_that_would_catch_it(self):
-        self.assertIn("_cli.GREETING_BANS", self._seg())
-
-    def test_those_two_bans_really_exist(self):
-        for k in ("先谈钱", "抢答到岗时间"):
-            with self.subTest(k=k):
-                self.assertIn(k, _cli.GREETING_BANS)
+    def test_salary_and_availability_are_independent(self):
+        for body, category in (("我期望年包一百万。", "先谈钱"), ("我随时到岗。", "抢答到岗时间")):
+            with self.subTest(body=body):
+                self.assertEqual({c for c, _ in _cli.greeting_hits(body)}, {category})
 
     def test_the_banned_sentence_really_trips_them(self):
         """现算：照旧写法写一句，两条禁令都得命中。否则上面那句因果是空话。"""

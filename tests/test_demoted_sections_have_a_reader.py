@@ -6,29 +6,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 一个章节内的同一链接只需出现一次。两个独立入口仍须各自可达。
+# 用章节内实际消费的路径或命令识别读者。章节标题和链接显示名可以变。
 SECTIONS = {
-    "往 `candidate.md`": "docs/why/profile-guards.md",
-    "资料没填完": "docs/why/profile-guards.md",
-    "给用户看的措辞": "docs/why/wording.md",
-    "每一处引导": "docs/why/guidance.md",
-    "一次跑到头": "docs/why/spine.md",
-    "工作流索引": "workflows/INDEX.md",
-    "跟进归用户": "docs/why/followup.md",
-    "能力对照表": "workflows/reference/cdp-portals.md",
-    "取数渠道的顺位": "docs/why/link-check.md",
-    "并行分派": "docs/why/parallel-dispatch.md",
-    "浏览器不设": "docs/why/browser-gate.md",
-    "工具特化": "docs/tool-entries.md",
+    "profile.example/candidate.md": "docs/why/profile-guards.md",
+    "STAGE_NEEDS": "docs/why/profile-guards.md",
+    "plain()": "docs/why/wording.md",
+    "/job-setup --section": "docs/why/guidance.md",
+    "/job-interview": "docs/why/spine.md",
+    "workflows/INDEX.md": "workflows/INDEX.md",
+    "/job-outcome followup": "docs/why/followup.md",
+    "pdftotext": "workflows/reference/cdp-portals.md",
+    "check_links.py": "docs/why/link-check.md",
+    "seen_jobs.json": "docs/why/parallel-dispatch.md",
+    "portal_budget.py": "docs/why/browser-gate.md",
+    "gen_entries.py": "docs/tool-entries.md",
 }
 
 
 def _pointer_gaps(text: str) -> list[str]:
-    parts = re.split(r"(?m)^#{2,3} (.+)$", text)
-    sections = list(zip(parts[1::2], parts[2::2]))
-    return [heading for heading, dest in SECTIONS.items()
-            if not any(title.startswith(heading) and f"`{dest}`" in body
-                       for title, body in sections)]
+    sections = re.split(r"(?m)^#{2,3}\s+", text)[1:]
+    links = [set(re.findall(r"(?:`|\]\()((?:docs|workflows)/[^\s`)]*\.md)(?=`|\))", body))
+             for body in sections]
+    return [key for key, dest in SECTIONS.items()
+            if not any(key in body and dest in paths for body, paths in zip(sections, links))]
 
 
 def _ignored(rel: str) -> bool:
@@ -74,7 +74,7 @@ class DemotedSectionsHaveAReader(unittest.TestCase):
         # Moving the link elsewhere preserves its count but breaks local discovery.
         dest = "`docs/why/profile-guards.md`"
         moved = text.replace(dest, "", 1) + "\n" + dest
-        self.assertEqual(_pointer_gaps(moved), ["往 `candidate.md`"])
+        self.assertEqual(_pointer_gaps(moved), ["profile.example/candidate.md"])
         self.assertTrue(_pointer_gaps(text.replace(dest, "`docs/why/profile-guards.md.bak`")))
 
     def test_the_ignore_detector_can_fire(self):

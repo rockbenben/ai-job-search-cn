@@ -48,109 +48,59 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def seg() -> str:
-    i = APPLY.index("#### 期望年包那一行：按**这一份怎么送出去**决定写不写")
-    return flat(APPLY[i:APPLY.index("**联系方式缺失检测", i)])
+def salary_rows(text, column):
+    # 两份工作流的列顺序不同。按实际渠道和决策比对，避免只数“写”的次数。
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip().replace("*", "") for c in line.strip("|").split("|")]
+        if len(cells) == 3 and re.match(r"^(?:不写|写)(?:$|，)", cells[column]):
+            rows.append(cells)
+    return rows
 
 
-class TheStepNowReadsTheChannel(unittest.TestCase):
-    def test_the_section_exists(self):
-        self.assertIn("#### 期望年包那一行：按**这一份怎么送出去**决定写不写", APPLY)
+class SalaryDelivery(unittest.TestCase):
+    def test_each_route_agrees_with_the_shared_policy(self):
+        local, shared = salary_rows(APPLY, 2), salary_rows(CV, 1)
+        self.assertEqual(len(local), 4)
+        self.assertEqual(len(shared), 4)
+        for channel, label, write in (("网申表单", "网申表单", True), ("平台内直聊", "BOSS", False),
+                                      ("猎头", "猎头", False), ("内推", "内推", False)):
+            with self.subTest(channel=channel):
+                row, = [r for r in local if channel in r[0]]
+                rule, = [r for r in shared if label in r[0]]
+                self.assertIn(label, row[1])
+                self.assertEqual(row[2].startswith("写"), write)
+                self.assertEqual(rule[1].startswith("写"), write)
+                if write:
+                    for unit in (row[2], rule[2]):
+                        self.assertRegex(unit, r"\d+[kK万]\s*[×x*]\s*\d+|年包.{0,8}万")
 
-    def test_it_sits_inside_the_resume_step(self):
-        """放在别处等于没放 —— 出简历的人读的是 5b。"""
-        a = APPLY.index("### 5b. 生成定制简历")
-        b = APPLY.index("#### 期望年包那一行")
-        self.assertLess(a, b)
-        self.assertLess(b, APPLY.index("### 5c"))
+    def test_delivery_uses_the_header_before_compilation(self):
+        section, = [s for s in re.split(r"(?m)^###\s", APPLY) if salary_rows(s, 2)]
+        self.assertIn("05-cv-templates.md", section)
+        self.assertIn("简历源扩展名", section)
+        self.assertRegex(section, r"(?:读|使用|取)[^。]*头部")
+        self.assertRegex(APPLY[:APPLY.index(section)], r"判定结果[^。]*写入[^。]*头部")
+        self.assertRegex(section, r"(?:判不出|未知|不确定|无法判)[^。]{0,20}(?:不写|省略)")
+        self.assertIn("job-resume.md", section)
+        self.assertRegex(section, r"(?:静默|谈判|可谈|协商)")
+        self.assertRegex(RESUME, r"可谈[^。]{0,8}下限")
 
-    def test_it_points_at_the_existing_judgement(self):
-        """**不新造判断。** 1.5 已经判过，重判就是第二份，两份迟早分叉。"""
-        s = seg()
-        self.assertRegex(s, r"第 1\.5a / 1\.5b 步已经判过")
-        self.assertRegex(s, r"读那个头部，别重判")
-
-    def test_the_judgement_it_cites_really_writes_a_header(self):
-        """引一句不存在的话，这条就落空了。"""
-        self.assertIn("判定结果（有无对话方 + 猎头/HR/用人方）写入产出物的头部", APPLY)
-
-    def test_it_maps_all_four_buckets(self):
-        s = seg()
-        for k in ("网申表单", "平台内直聊", "猎头", "内推"):
-            with self.subTest(k=k):
-                self.assertIn(k, s)
-
-    def test_only_the_form_bucket_writes_it(self):
-        """写错方向就是这条规则的全部内容 —— 四档里只有一档写。"""
-        i = APPLY.index("| 1.5 判的是 | 05 表里对应哪一档 | 这一行 |")
-        rows = [r for r in APPLY[i:APPLY.index("\n\n", i)].splitlines()
-                if r.startswith("| ") and "---" not in r][1:]
-        self.assertEqual(len(rows), 4)
-        self.assertEqual(sum(1 for r in rows if "**写**" in r), 1)
-        self.assertEqual(sum(1 for r in rows if "**不写**" in r), 3)
-
-    def test_the_form_bucket_demands_the_unit(self):
-        """`50k` 是月薪还是年包？国内薪资是月薪 × 薪数，不写口径就要多一轮来回。"""
-        self.assertRegex(seg(), r"45-50k×12")
-
-    def test_unknown_means_do_not_write(self):
-        """**判不出来是常态。** 不给默认值，这条又回到凭记忆。"""
-        s = seg()
-        self.assertRegex(s, r"判不出来时不写")
-
-    def test_the_asymmetry_is_spelled_out(self):
-        """只说「不写」，下一个人会觉得两边都差不多，然后改回去。"""
-        s = seg()
-        self.assertRegex(s, r"写了是\*\*静默\*\*少掉一批本来可谈的岗")
-        self.assertRegex(s, r"你永远不知道少了谁")
-
-    def test_the_asymmetry_matches_the_online_resume_rule(self):
-        """同一件事的在线简历版早就这么判了 —— 两处不许各说各的。"""
-        self.assertIn("job-resume.md", seg())
-        self.assertRegex(flat(RESUME), r"按可谈的下限填，不按理想值填")
-        self.assertRegex(flat(RESUME), r"填高了是\*\*静默\*\*少掉一批")
-
-    def test_the_measurement_is_recorded(self):
-        s = seg()
-        self.assertIn("平台内直聊", s)
-        self.assertIn("判不出来时不写", s)
-
-    def test_it_names_the_root_cause(self):
-        """写成「执行者不小心」的话，下一轮只会再喊一次「注意」。"""
-        s = seg()
-        self.assertRegex(s, r"不是执行者不懂规则|凭记忆")
-
-    def test_it_carries_the_cost(self):
-        s = seg()
-        self.assertIn("期望年包", s)
-
-
-class TheRuleItServesIsStillWritten(unittest.TestCase):
-    def test_the_table_still_exists(self):
-        self.assertIn("| 送出方式 | 期望年包 | 为什么 |", CV)
-
-    def test_the_table_still_has_four_rows(self):
-        i = CV.index("| 送出方式 | 期望年包 | 为什么 |")
-        rows = [r for r in CV[i:CV.index("\n\n", i)].splitlines()
-                if r.startswith("| ") and "---" not in r][1:]
-        self.assertEqual(len(rows), 4, "05 那张表的档数变了 —— 5b 那张对照要跟着改")
-
-    def test_only_one_row_says_write(self):
-        i = CV.index("| 送出方式 | 期望年包 | 为什么 |")
-        rows = [r for r in CV[i:CV.index("\n\n", i)].splitlines()
-                if r.startswith("| ") and "---" not in r][1:]
-        self.assertEqual(sum(1 for r in rows if "**写**" in r), 1)
-
-    def test_the_reason_still_traces_to_the_greeting_rule(self):
-        """这条建立在「先谈钱＝递给对方一把尺子」上。它没了，这条就没依据了。"""
-        seg_ = flat(CV[CV.index("### 期望年包写不写"):][:1400])
-        self.assertRegex(seg_, r"递上一把尺子")
-
-    def test_it_is_not_restated_in_the_apply_step(self):
-        """5b 那张是**对照**（1.5 的判定 → 05 的档），不是把 05 抄一遍。"""
-        s = seg()
-        self.assertNotIn("递上一把尺子", s)
-        self.assertIn("05-cv-templates.md", s)
+class DeliveryEvidence(unittest.TestCase):
+    def test_channel_is_recorded_before_salary_is_decided(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from outreach_header import fix_header
+        header = "- 渠道判定：**有对话方 · 聊天框**"
+        for is_hunter, side in ((True, "猎头代招"), (False, "企业直招")):
+            with self.subTest(is_hunter=is_hunter):
+                entry = {"isHeadhunter": is_hunter}
+                fixed, _ = fix_header(header, entry)
+                self.assertIn(side, fixed)
+                self.assertEqual(fix_header(fixed, entry)[0], fixed)
+        self.assertEqual(fix_header(header, {})[0], header)
 
 
 class TheTailoringDisciplineStillHolds(unittest.TestCase):

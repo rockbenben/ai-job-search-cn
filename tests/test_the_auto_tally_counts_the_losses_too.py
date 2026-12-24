@@ -1,22 +1,4 @@
-# -*- coding: utf-8 -*-
-"""`/job-auto` 的总账**只报流入** —— 而它正是造出那个队列的命令。
-
-总账要四个数：评了多少、可投多少、出了多少份材料、队列还剩多少。四个都是流入。
-而每跑一趟，「备好没发」那一队就更长一点，队头在烂：岗位下线，材料跟着白做。
-
-实测活动用户 2026-08-25：
-
-    有材料没投   67 个
-    其中已下线   12 个   ← 这 12 份材料全是白做的
-    还活着       55 个   （放了中位 14 天、14 份排了两周以上）
-
-**同一个病，这是第三次只治一半。** 面板早就在说
-（`build_dashboard.season_note`），自检 2026-08-24 才补上
-（`doctor.ready_age` 的说明记着那次），而造出这个队列的命令自己一个字没有。
-
-一份材料是一次公司调研加起草审稿两轮，比一次待评贵得多 —— 而总账同一时刻
-会说「出材料 N 份」，读起来像又前进了一步。
-"""
+"""总账区分可投存量、积压时间和未投先下线的材料。"""
 from __future__ import annotations
 
 import importlib
@@ -32,61 +14,71 @@ doctor = importlib.import_module("doctor")
 AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
 
 
-def section() -> str:
-    i = AUTO.index("### 总账还要有一行")
-    j = AUTO.find("\n## ", i)
-    return AUTO[i:j if j > 0 else len(AUTO)]
+class BacklogReport(unittest.TestCase):
+    def setUp(self):
+        from datetime import date
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.user = Path(tmp.name)
+        self.snap = self.user / "job_scraper/dashboard/data.json"
+        self.snap.parent.mkdir(parents=True)
+        self.today = date(2030, 1, 31)
 
+    def save(self, *jobs, owner=None):
+        import json
+        self.snap.write_text(json.dumps({"activeUser": owner or self.user.name, "jobs": jobs}),
+                             encoding="utf-8")
 
-class TheTallyMustNameTheBacklog(unittest.TestCase):
+    def test_wrap_up_gets_backlog_from_doctor(self):
+        import re
+        commands = re.findall(r"(?m)^\s*python\s+tools/(\w+)\.py", AUTO)
+        self.assertLess(commands.index("serve"), commands.index("doctor"))
+        section, = [s for s in re.split(r"(?m)^#{1,3}\s+", AUTO)
+                    if re.search(r"(?m)^python\s+tools/doctor\.py\s*$", s)]
+        demand = "\n".join(line for line in section.splitlines()[1:] if not line.lstrip().startswith(">"))
+        for field in ("备好|待投|就绪", "最久|时长|多久|天数", "下线|失效|过期"):
+            self.assertRegex(demand, field)
 
-    def test_the_section_exists(self):
-        self.assertIn("### 总账还要有一行", AUTO)
+    def test_lost_is_separate_from_ready_and_already_sent(self):
+        row = dict(materials={"chat": "材料"})
+        self.save(row, dict(row, expired=True), dict(row, applied=True, expired=True),
+                  dict(row, dupOf="a", expired=True), dict(row, skipped=True), dict(row, verdict="跳过"))
+        age = doctor.ready_age(self.user, self.today)
+        self.assertEqual((age["n"], age["lost"]), (1, 1))
 
-    def test_it_says_the_four_numbers_are_all_inflow(self):
-        """不说这句，读的人看不出为什么还要加一行。"""
-        self.assertIn("全是流入", section())
+    def test_age_is_from_materials_not_listing(self):
+        self.save(dict(materials={"generatedOn": "2030-01-20"}, queuedLong=True),
+                  dict(materials={"generatedOn": "2030-01-30"}),
+                  dict(materials={"chat": "没有日期"}), dict(materials={"generatedOn": "2031-01-01"}))
+        self.assertEqual(doctor.ready_age(self.user, self.today),
+                         dict(n=4, old=1, lost=0, dated=2, median=6))
 
-    def test_all_three_numbers_are_required(self):
-        """**钉在「缺一不可」那一句里**，不是整节里有没有那两个字。
+    def test_foreign_snapshot_cannot_supply_counts(self):
+        self.save(dict(materials={"chat": "x"}, queuedLong=True), owner="other")
+        self.assertEqual(doctor.ready_age(self.user, self.today), {})
+        self.assertEqual(doctor.ready_note(self.user, self.today), "")
 
-        变异检验逮到：把「有几个岗在你发出去之前就下线了」从要求里删掉，
-        底下那段实测说明里还有「12 个已经下线」——整节找关键词照样绿。
-        这个仓库同一个毛病已经第五次：**断言被窗口里别处的同一个词喂饱。**
-        """
-        seg = section()
-        i = seg.index("缺一不可")
-        # 要求那一句到句号为止：三个数都得在这一句里点名。
-        demand = seg[i:seg.index("。", i) + 1]
-        for k in ("备好没发", "最久", "下线"):
-            with self.subTest(k=k):
-                self.assertIn(k, demand,
-                              f"「缺一不可」那一句里没点名「{k}」：{demand}")
+    def test_loss_is_reported_even_without_old_jobs(self):
+        row = dict(materials={"chat": "x"})
+        self.save(row, row, dict(row, expired=True))
+        note = doctor.ready_note(self.user, self.today)
+        self.assertRegex(note, r"2\s*个")
+        self.assertRegex(note, r"1\s*个[^。]*下线")
 
-    def test_it_names_the_command_that_prints_them(self):
-        """**每一处引导都要写出该敲的命令**（`AGENTS.md`）。"""
-        self.assertIn("python tools/doctor.py", section())
+    def test_no_warning_until_a_job_gets_old_or_expires(self):
+        row = dict(materials={"chat": "x"})
+        self.save(row)
+        self.assertEqual(doctor.ready_note(self.user, self.today), "")
+        self.save(dict(row, queuedLong=True))
+        self.assertTrue(doctor.ready_note(self.user, self.today))
 
-    def test_it_points_at_the_judge_not_a_second_copy(self):
-        """措辞与「有没有话说」的判据只有一份 —— 在 `ready_note`。"""
-        self.assertIn("doctor.ready_note()", section())
-
-    def test_it_does_not_turn_into_a_gate_on_making_materials(self):
-        """**这一行不是让 auto 少出材料。**
-
-        出材料花的是 AI 的工时不是他的（2026-08-12 裁定，那道点头闸门已撤）。
-        把「积压多」写成「少出点」会直接推翻那条裁定。
-        """
-        seg = section()
-        self.assertIn("不是让 auto 少出材料", seg)
-        self.assertIn("2026-08-12", seg)
-
-    def test_it_records_that_this_is_the_third_half_treated(self):
-        seg = section()
-        self.assertIn("第三次只治一半", seg)
-        self.assertIn("build_dashboard.season_note", seg)
-        self.assertIn("doctor.ready_age", seg)
-
+    def test_backlog_does_not_stop_materials(self):
+        import auto_progress as auto
+        state = auto.progress([dict(id="old", verdict="值得投", queuedLong=True,
+                                    materials={"chat": "x"}, outreachFields=["chat"], evaluationSaved=True),
+                               dict(id="new", verdict="强匹配")])
+        plan = auto.next_step(state, auto.round_progress([], {}, []), materials=True)
+        self.assertEqual((plan["action"], plan["batch"]), ("prepare", ["new"]))
 
 class TheNumbersItAsksForReallyExist(unittest.TestCase):
     """**现拿代码来对。** 要求报三个数，而那三个数得真的算得出来。"""

@@ -489,37 +489,28 @@ class TheCliLaneIsPacedAndAccounted(unittest.TestCase):
 
 
 class UnblockingIsAlwaysManual(unittest.TestCase):
-    """封 > 勾：被封的家勾着也不抓；**只有人能放行，工具永远不自动解**。
+    def test_elapsed_time_does_not_clear_a_new_cli_block(self):
+        import datetime as dt
+        import portal_budget as pb
+        data = {}
+        now = dt.datetime(2030, 1, 1)
+        later = now + dt.timedelta(days=2)
+        pb.block(data, "liepin-search", "接口限流", now)
+        self.assertFalse(pb.check(data, "liepin-search", later)[0])
+        self.assertTrue(pb.check(data, "liepin-browser", later)[0])
+        pb.clear(data, "liepin-search", later)
+        self.assertTrue(pb.check(data, "liepin-search", later)[0])
 
-    **这个类的名字来回翻过三次，三次都值得记。**
-
-    1. 最早叫 `UnblockingIsAlwaysManual`，钉的是 `job-scrape.md` 里
-       「工具永远不自动解」。
-    2. 2026-08-25 发现代码相反（`_one_lane` 一直是 `if now >= t:
-       return NOT_BLOCKED`，到点自动放行），于是改名成
-       `UnblockingIsManualOrAfterTheCooldown`，**判据倒过去迁就代码**。
-    3. 2026-08-26 本人裁定：「cli 被封后……只有用户手动点继续 cli 后，
-       才能继续 cli」。自动到期那一行删了，名字翻回第 1 版。
-
-    第 2 次是最贵的一次：那天核的是「文档和代码对不对得上」，
-    **没核哪一边才是对的** —— 于是把一条正确的规则改成了错的，
-    还顺手给错的那条配了判据。矛盾两边各有一条测试，所以它
-    两边全绿地活了一周：不是没人查，是两个查的人各查各的一半。
-    """
-
-    def test_the_rule_is_written_down(self):
-        d = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertIn("勾着也不抓", d, "没写清「封了就是封了，勾选不算数」")
-        self.assertIn("工具永远不自动解", d, "没写死放行归人")
-        self.assertIn("不会到点自己解开", d, "没写清它不会自己解")
-
-    def test_the_wrong_sentence_only_lives_as_a_quote(self):
-        """**换成 08-25 那句错的了。** 「24 小时满了自动放行」只许以被更正的
-        形式出现，不许再作为一句生效的说明 —— 否则下一轮又会照它改代码。"""
-        d = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
-        self.assertEqual(d.count("24 小时满了自动放行"), 1, "它又活成一条规则了")
-        i = d.index("24 小时满了自动放行")
-        self.assertIn("第三次翻面", d[max(0, i - 600):i])
+    def test_clearing_the_cli_does_not_clear_a_browser_challenge(self):
+        import datetime as dt
+        import portal_budget as pb
+        data = {}
+        now = dt.datetime(2030, 1, 1)
+        for channel in ("liepin-search", "liepin-browser"):
+            pb.block(data, channel, "受限", now)
+        pb.clear(data, "liepin-search", now)
+        self.assertFalse(pb.check(data, "liepin-browser", now)[0])
+        self.assertTrue(pb.check(data, "liepin-search", now)[0])
 
     def test_the_code_really_never_auto_clears(self):
         """文档说的那件事，拿代码现验一遍 —— 光改文字会再飘一次。

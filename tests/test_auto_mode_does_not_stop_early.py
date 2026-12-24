@@ -238,66 +238,35 @@ class OneNumberForOneConcept(unittest.TestCase):
 
 
 class ScrapingReportsTheImbalanceButNeverGatesOnIt(unittest.TestCase):
-    """**这条 2026-08-27 被用户裁定翻掉了一半，翻掉的正是「拦」那一半。**
+    def test_backlog_does_not_disable_browser_sites(self):
+        import datetime
+        import json
+        import tempfile
+        from unittest.mock import patch
+        import doctor
+        import portal_budget as pb
+        with tempfile.TemporaryDirectory() as td, patch.object(pb, "ROOT", Path(td)):
+            path = Path(td) / "users/demo/job_scraper/seen_jobs.json"
+            path.parent.mkdir(parents=True)
+            for count in (0, 10, 11, 500):
+                with self.subTest(waiting=count):
+                    seen = {str(i): {"status": "new"} for i in range(count)}
+                    seen["ready"] = {"status": "ranked", "rank_score": 85, "rank_verdict": "强匹配"}
+                    path.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+                    self.assertEqual(doctor.n_waiting(seen), count)
+                    plan = pb.round_plan({}, "demo", datetime.datetime(2030, 1, 1))
+                    enabled = {name for ok, name, _ in plan if ok}
+                    self.assertLessEqual({"boss-browser", "zhaopin-browser", "51job-browser"}, enabled)
 
-    原来 Step 0.5 是一道判据：按「可投的岗够不够 5 个」「待评队列空不空」分三种
-    情况，其中一种是**先别抓**（队列还堆着时说「缺的不是岗，是评」）。
-    它的立论是 2026-08-12 那次实测：一轮抓回 210 个新岗、同日只评掉 12 个，
-    待评堆到 589。
-
-    用户原话（2026-08-27）：「job-scrape.md Step 0.5 的判据是假的，去除。
-    **你不该因为任何原因限制浏览器的使用**。」
-
-    立论确实已经不成立：它的前提是「评比抓慢得多」，而那来自「抓完停在待评」的
-    旧流程；现在抓完自动评（`job-scrape.md` Step 5.5）、`/job-auto` 把三段接成了循环。
-    同日实测：一轮抓回 140 个，当天全部评完、出了 7 份材料。
-
-    而它的实际损害是可见的：同一天执行者照那张表判定「队列还有一堆 → 先别抓」，
-    于是 BOSS、智联、前程三家整轮一个新岗都没抓 —— **而那三家只有浏览器这一条路**。
-    一道为「防积压」写的判据，实际效果是关掉了三家渠道。
-
-    所以这条守卫现在验两件事：**那道门真的没了**，以及**报数那一半还在**
-    （它不拦人，只让用户看见比例失衡）。
-    """
-
-    SCRAPE = ROOT / "workflows" / "job-scrape.md"
-
-    def test_the_gate_is_gone(self):
-        """**验的是那张表没了，不是那几个字不许出现。**
-
-        文里现在仍然会引到「先别抓」「缺的不是岗，是评」—— 那是在解释为什么撤掉它，
-        引用不等于生效。所以判据取那张表的结构：三行判据表里的那一行。
-        （同一形状 `test_a_deleted_quota_is_not_still_quoted` 里记过：
-        「删掉的东西还被当规则引用」和「作为历史被引用」要分开。）
-        """
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertNotIn("| 可投的岗 < 5 **但**待评队列还有一堆 |", t,
-                         "那道「先别抓」的判据表又回来了 —— 2026-08-27 用户裁定去除")
-        self.assertNotIn("| 现在的状态 | 该做什么 |", t)
-        # 剩下的那几处必须都在裁定说明的引号里，不能是祈使句
-        for line in t.splitlines():
-            if "先别抓" in line:
-                self.assertTrue(line.lstrip().startswith(">"),
-                                f"这一行不在裁定说明的引用块里：{line.strip()[:40]}")
-
-    def test_the_ruling_is_recorded_where_the_gate_used_to_be(self):
-        """裁定要留在原地，否则下一个人会照旧把它加回来。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("2026-08-27 用户裁定去掉", t)
-        self.assertIn("你不该因为任何原因限制浏览器的使用", t)
-
-    def test_it_records_what_the_gate_actually_cost(self):
-        """撤一条规则要写清它当时的代价，不然看起来像随手删的。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("BOSS、智联、前程三家整轮一个新岗都没抓", t)
-        self.assertIn("只有浏览器这一条路", t, "没写清那三家为什么被这道门关掉")
-
-    def test_it_reports_the_imbalance_instead_of_silently_piling_up(self):
-        """**报数那一半保留** —— 它不拦人，只是把失衡说出来。"""
-        t = self.SCRAPE.read_text(encoding="utf-8")
-        self.assertIn("评的速度跟不上抓的速度", t,
-                      "比例失衡不说出来，用户看不见积压是怎么形成的")
-        self.assertIn("说出来比拦住更重要", t)
+    def test_imbalance_requires_reporting_without_stopping(self):
+        text = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf-8")
+        active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+        policy, = [s for s in re.split(r"(?m)^###\s+", active)
+                   if re.search(r"可投[^。\n]*[×*]\s*10\b", s)]
+        self.assertRegex(policy, r"抓[^。]*(?:不设门槛|不限|不拦|不停止)")
+        self.assertRegex(policy, r"每组[^。]*待评[^。]*报告")
+        self.assertRegex(policy, r"(?:加了|新增).*待评.*队列.*(?:跟不上|失衡|积压)")
+        self.assertNotRegex(active, r"先别抓|(?:待评|队列)[^。\n|]*\|[^\n|]*(?:停抓|不抓|暂停抓取)")
 
 
 class AutoFinishesTheJob(unittest.TestCase):
@@ -322,32 +291,32 @@ class AutoFinishesTheJob(unittest.TestCase):
 class TheHumanBoundaryIsWrittenDown(unittest.TestCase):
     """「哪些环节归人」必须是一张明确的表，不能靠临场判断。"""
 
-    #: 这几件事碰到就得停下来问，一条都不能少。
-    HUMAN = ["投出去那一下", "待问清单", "撞风控", "预筛结案的复核"]
-
-    def test_the_table_exists_and_states_its_criterion(self):
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("什么归机器，什么永远归人", t)
-        self.assertIn("只有用户知道、或后果是不是只有用户承担", t,
-                      "没写判据，这张表就只是一份会过期的清单")
+    def test_responsibility_depends_on_knowledge_or_consequences(self):
+        text = AUTO.read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?:输入|事实)[^。]*用户[^。]*(?:知道|掌握)[^。]*后果[^。]*用户[^。]*承担")
 
     def test_every_human_only_step_is_listed(self):
-        t = AUTO.read_text(encoding="utf-8")
-        for h in self.HUMAN:
-            with self.subTest(h=h):
-                self.assertIn(h, t, f"「{h}」没列进「永远归人」")
+        tables = re.findall(r"(?m)(?:^\|.*\|[ \t]*\n)+", AUTO.read_text(encoding="utf-8"))
+        human, = [t for t in tables if "验证码" in t and "candidate.md" in t]
+        actions = [r.split("|")[1] for r in human.splitlines()[2:]]
+        for action in ("投递|投出去|发送", "待问|事实", "验证码", "预筛.*复核"):
+            with self.subTest(action=action):
+                self.assertTrue(any(re.search(action, cell) for cell in actions))
+        self.assertRegex(human, "风控|限流")
 
-    def test_the_criterion_is_not_importance(self):
-        """判据句与反例**两样都要在**。
-
-        这条测试自己漏检过一次：它原来只查反例那句在不在，于是把判据句
-        「不是「重要不重要」」改成「按重要程度分」之后，反例还留着，测试照绿。
-        **守卫只钉住论据、没钉住论点**——而会被改坏的恰恰是论点。
-        """
-        t = AUTO.read_text(encoding="utf-8")
-        self.assertIn("不是「重要不重要」", t,
-                      "判据句被改掉了——这张表会退化成「重要的都问一下」")
-        self.assertIn("不是按「重不重要」分的", t, "缺少那条反例")
+    def test_salary_threshold_needs_a_real_answer(self):
+        import tempfile
+        import salary_profile
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            profile = root / "users" / "demo" / "profile"
+            profile.mkdir(parents=True)
+            candidate = profile / "candidate.md"
+            self.assertIsNone(salary_profile.annual_floor("demo", root))
+            candidate.write_text("期望区间：年包 50 万", encoding="utf-8")
+            self.assertIsNone(salary_profile.annual_floor("demo", root))
+            candidate.write_text("可接受底线：年包 42 万", encoding="utf-8")
+            self.assertEqual(salary_profile.annual_floor("demo", root), 42)
 
 
 class ScrapeDeliversScoredJobsNotABacklog(unittest.TestCase):

@@ -75,13 +75,11 @@ class TheOrderExists(unittest.TestCase):
         self.assertEqual(sorted(r), [1, 2, 3, 4],
                          f"setup.md 里的提问顺序不是四轮：{sorted(r)}")
 
-    def test_it_says_not_to_follow_the_numbering(self):
-        """这是整张表的要害：编号是给 `--section` 定位用的，不是提问顺序。"""
-        text = SETUP.read_text(encoding="utf-8")
-        head = text[text.index("## 路线 C"):]
-        head = head[: head.index("### Section 1")]
-        self.assertIn("不要照编号", head,
-                      "路线 C 没说清「别按编号问」——那默认就会照编号问下来")
+    def test_search_precedes_the_identity_questionnaire(self):
+        order = rounds()
+        self.assertIn("Section 10", order[1])
+        self.assertNotRegex(order[1], r"Section 1\b")
+        self.assertRegex(order[2], r"Section 1\b")
 
 
 class EachRoundCollectsWhatThatStepNeeds(unittest.TestCase):
@@ -186,13 +184,32 @@ class TheCommandsGateByStageToo(unittest.TestCase):
                     self._stage_in(name), st,
                     f"{name} 的资料守卫没按 {st} 那一档判")
 
-    def test_the_rule_has_one_home(self):
-        """规则写在 `AGENTS.md`，六份工作流指过去 ——不是各写一遍。"""
-        ag = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("资料没填完是分档的，不是一个整体判断", ag)
-        for st in doctor.STAGE_NEEDS:
-            with self.subTest(stage=st):
-                self.assertIn(st, ag, f"那一节没列 {st} 这一档")
+    def test_each_round_unlocks_only_its_stage(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            user = Path(td)
+            profile = user / "profile"
+            profile.mkdir()
+            for source in (REPO_ROOT / "profile.example").glob("*.md"):
+                (profile / source.name).write_bytes(source.read_bytes())
+            for stage, n in STAGE_ROUND.items():
+                with self.subTest(stage=stage):
+                    self.assertTrue(doctor.profile_gaps(user, stage)["block"])
+                    for name, title in doctor.STAGE_NEEDS[stage]["block"]:
+                        path = profile / name
+                        text = path.read_text(encoding="utf-8")
+                        if title:
+                            section = doctor.section_of(text, title)
+                            self.assertIsNotNone(section)
+                            self.assertTrue(doctor.still_template(user, name, title))
+                            text = text.replace(section, "\n已核实\n", 1)
+                        else:
+                            text = "已核实"
+                        path.write_text(text, encoding="utf-8")
+                    for other, required in STAGE_ROUND.items():
+                        self.assertEqual(bool(doctor.profile_gaps(user, other)["block"]), required > n)
+                    if stage == "apply":
+                        self.assertTrue(doctor.profile_gaps(user, stage)["warn"])
 
     def test_the_invitation_and_the_gate_agree(self):
         """第 N 轮请他去跑的那条命令，门不能比第 N 档更严。

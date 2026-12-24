@@ -1,24 +1,7 @@
-"""命令之间的接缝要么焊死（自动），要么是真选择（问一次）——不许有第三种。
-
-## 第三种是什么
-
-「建议用户去跑 X」。它既不自动（漏跑一次就积压一批），也不是选择（答案永远是
-「跑」，问了等于把已有的答案再要一次）。本仓库在 scrape→rank 上实测过代价：
-一轮抓 210 个、评 12 个、待评堆到 589——每轮都靠人记得接下一棒。
-
-判据一条（`job-auto.md`「什么归机器，什么永远归人」）：**这一步的输入是不是只有
-用户知道、或后果是不是只有用户承担。** 是 → 问；不是 → 焊死。
-
-全链路**只有一处**主动问人：投出去那一下（任何命令都不代投，材料备好等他）。
-另有两类**被动**例外 —— 资料里没有的事实只能问他、验证码只能他亲手过。
-本文件按接缝逐条钉。
-
-「投哪几个要问一次」曾经是第二处，2026-08-12 用户裁定撤掉：出材料花的是
-AI 的 token 成本，不是他的时间成本，按分数取也没有只有他知道的输入。
-**这句话里原来还留着它** —— 两份正本（`AGENTS.md`「只有一处要人」、
-`job-rank.md` Step 5「真正归人的只剩投出去那一下」）早就改了，这份抄件
-没跟上，而本模块恰恰是有人**新加一道闸门时会来读的那一份**。
-"""
+"""自动衔接抓取、评分和材料准备。站内投递有独立授权。"""
+import sys
+import io
+from contextlib import redirect_stderr
 
 import re
 import unittest
@@ -26,6 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WF = ROOT / "workflows"
+sys.path.insert(0, str(ROOT / "tools"))
+import auto_progress as auto
+import submission
 
 
 def wf(name: str) -> str:
@@ -410,21 +396,24 @@ class EveryStateWriterRefreshesThePanel(unittest.TestCase):
         self.assertIn("上一个人", t, "没写清为什么必须重导——下次会被当成可省略的收尾")
 
 
-class TheChainIsDocumentedInOnePlace(unittest.TestCase):
-    """接线图归 AGENTS.md（权威来源）。散在各文件里，改一处漏一处。"""
+class WorkflowHandoff(unittest.TestCase):
+    def test_automatic_route_and_separate_submission(self):
+        text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertRegex(text, r"/job-scrape[^\n]*/job-rank[^\n]*/job-apply")
+        self.assertRegex(text, r"/job-auto\s+--submit\s+\S+\s+--limit\s+\S+")
+        self.assertRegex(text, r"验证码[^。\n]*(?:本人|亲手|用户)")
+        self.assertRegex(text, r"默认[^。\n]*(?:自己|手动|本人|用户|要人)[^。\n]*(?:发|投)")
 
-    def test_agents_has_the_chain_map(self):
-        t = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("命令怎么自动衔接", t)
-
-    def test_it_names_exactly_one_human_point(self):
-        """2026-08-12 裁定后全链路只剩一处主动要人：投出去。被动例外（事实问询、
-        验证码）也要列出，否则执行时会被当成「顺手也自动了」。"""
-        t = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("只有一处要人：投出去那一下", t)
-        self.assertIn("验证码只能你亲手过", t)
-        self.assertNotIn("只有两处要人", t,
-                         "旧的两处版本还在——两份说法并存必有一份在撒谎")
+    def test_submission_requires_a_specific_batch(self):
+        valid = ["--begin", "--site", "猎聘", "--user", "demo", "--limit", "2"]
+        for args in ([], valid[:3] + valid[5:], valid[:1] + valid[3:], valid[:-2],
+                     valid[:-1] + ["0"], valid[:-1] + ["-1"], valid + ["--preview"]):
+            with self.subTest(args=args):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
+                    submission.parse_args(args)
+                self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(submission.parse_args(valid).limit, 2)
+        self.assertFalse(submission.parse_args(["--preview", "--site", "猎聘"]).begin)
 
     def test_the_panel_no_longer_teaches_the_manual_handoff(self):
         """scrape 已自动接评分，面板的下一步还教「抓完接着 /job-rank 打分」，
@@ -441,82 +430,27 @@ class TheChainIsDocumentedInOnePlace(unittest.TestCase):
 
 
 
-def _section(path, title: str) -> str:
-    """按标题切一节。**先屏蔽围栏代码块** —— 否则模板里的 `## 职位排序` 会被
-    当成下一节的开头，`job-rank.md` 的 Step 5 会从 8213 字缩成 25 字。
-
-    写这条守卫时按不屏蔽的切法量了两次，两次都得出「理由不在 Step 5」这个
-    假结论 —— 一次是没找到边界退回了固定窗口，一次是切在了围栏里的标题上。
-    """
-    import re as _re
-
-    raw = path.read_text(encoding="utf-8")
-    fence, keep = False, []
-    for ln in raw.split(chr(10)):
-        if ln.lstrip().startswith("```"):
-            fence = not fence
-            keep.append(" " * len(ln))
-            continue
-        keep.append(" " * len(ln) if fence else ln)
-    masked = chr(10).join(keep)
-    heads = [m.start() for m in _re.finditer(r"^## .*$", masked, _re.M)]
-    for i, pos in enumerate(heads):
-        if masked.startswith("## " + title, pos):
-            end = heads[i + 1] if i + 1 < len(heads) else len(raw)
-            return raw[pos:end]
-    return ""
-
-
 class MaterialsFollowScoresWithoutAGate(unittest.TestCase):
-    """「有几处要人」这件事有三个住址，2026-08-31 实测其中一个已经分叉。
+    def test_rank_hands_off_to_apply_and_allows_opt_out(self):
+        rank = wf("job-rank")
+        self.assertRegex(rank, r"(?s)(?:自动|直接)[^。]*出材料[^。]*/job-apply")
+        self.assertIn("--no-apply", rank)
+        self.assertRegex(wf("job-auto"), r"/job-rank\s+--auto\s+--no-apply")
 
-    两份正本都说**一处**：`AGENTS.md`「只有一处要人：投出去那一下」、
-    `job-rank.md` Step 5「全链路真正归人的只剩投出去那一下」。而本模块开头
-    原来写着「只允许两处问人：投哪几个、投出去那一下」—— 把 2026-08-12 撤掉
-    的那道点头闸门仍然列为允许。
+    def test_default_plan_prepares_all_eligible_jobs_without_a_selection(self):
+        jobs = [dict(id="A", verdict="值得投"), dict(id="B", verdict="强匹配"),
+                dict(id="C", verdict="值得投", applied=True), dict(id="D", verdict="跳过")]
+        state = auto.progress(jobs)
+        search = auto.round_progress([], {}, [])
+        self.assertEqual(auto.next_step(state, search, no_scrape=True)["action"], "review_materials")
+        plan = auto.next_step(state, search, no_scrape=True, materials=True)
+        self.assertEqual(plan["action"], "prepare")
+        self.assertEqual(plan["batch"], ["A", "B"])
 
-    **本模块正是有人新加一道闸门时会来读的那一份。**
-    `test_auto_mode_does_not_stop_early` 里那句「别按『材料很贵所以要问』把
-    闸门加回来」防的就是这件事 —— 而它当时引的正是这个类名，**类却不存在**。
-    声称有守卫比没有守卫更糟：读的人以为验过了，就不再去看。
-
-    三条断言分别对应三个住址，不比对措辞（抄件本来就该用自己的话）。
-
-    ⚠️ **只读模块 docstring，不扫全文。** 讲这条规则的文字自己要引用那几个词，
-    扫全文就会撞上自己的反例 —— 这个仓库的常客。
-    """
-
-    @staticmethod
-    def _module_doc() -> str:
-        import ast as _ast
-        return _ast.get_docstring(
-            _ast.parse(Path(__file__).read_text(encoding="utf-8"))) or ""
-
-    def test_the_authority_still_says_one(self):
-        t = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("只有一处要人", t,
-                      "正本不再说「只有一处要人」——那这条守卫钉的就不是现行规则了")
-
-    def test_this_module_does_not_say_two(self):
-        doc = self._module_doc()
-        self.assertIn("只有一处", doc, "本模块说明没跟上正本的「只有一处」")
-        self.assertNotIn("两处问人", doc,
-                         "本模块说明又写回「两处问人」——那道闸门 2026-08-12 撤了")
-
-    def test_the_cited_section_actually_carries_the_reason(self):
-        """`AGENTS.md` 写「理由见 `workflows/job-rank.md` Step 5」——那一节得真载着它。
-
-        现有的 `test_cross_references_resolve` 只验**小节存不存在**，不验它
-        是否真说了引用方声称的那件事。这里补上这一格：撤闸门的理由与日期
-        都得在那一节里，不然照着引用去读的人会扑空。
-        """
-        seg = _section(WF / "job-rank.md", "Step 5")
-        self.assertTrue(seg, "job-rank.md 里切不出 Step 5")
-        for token in ("2026-08-12", "不再问", "投出去那一下"):
-            with self.subTest(token):
-                self.assertIn(token, seg,
-                              "AGENTS.md 说理由在 Step 5，那一节里却没有 " + token)
-
+    def test_rank_only_skips_preparation(self):
+        state = auto.progress([dict(id="A", verdict="值得投")])
+        plan = auto.next_step(state, auto.round_progress([], {}, []), no_scrape=True, rank_only=True)
+        self.assertEqual((plan["action"], plan["batch"]), ("finish", []))
 
 if __name__ == "__main__":
     unittest.main()

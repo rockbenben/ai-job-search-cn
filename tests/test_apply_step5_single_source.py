@@ -47,22 +47,38 @@ def page_literals(body: str) -> list[str]:
 class ApplyStep5SingleSourceTests(unittest.TestCase):
     def setUp(self):
         self.text = APPLY.read_text(encoding="utf-8")
-        # 边界必须真的找到：切分标记一旦改名，`split` 会静默返回整篇剩余内容，
-        # self.table 吞掉全文、self.rest 只剩引言，下面的不变式测试全部空转通过。
-        self.assertIn("### 5.0 决议表", self.text, "5.0 决议表整节不见了")
-        self.assertIn("### 5a.", self.text,
-                      "找不到 `### 5a.` 边界——切分会失效并让本模块空转，先修标题")
-        self.table = self.text.split("### 5.0 决议表")[1].split("### 5a.")[0]
+        sections = re.split(r"(?m)(?=^###\s)", self.text)
+        self.table, = [s for s in sections if "templates/active-cv.md" in s]
         self.rest = self.text.replace(self.table, "")
-        # 决议表应该是一小节，不该是全文：这条挡住「边界存在但顺序被调换」的情形
-        self.assertLess(len(self.table), len(self.text) // 3,
-                        "5.0 小节异常地大——切分边界可能已失效")
-        # 第 5 步正文与核对清单是页数口径的作用域
-        self.step5 = self.text.split("## 第 5 步")[1].split("## 第 6 步")[0]
-        self.checklist = self.text.split("### 核对清单")[-1]
+        self.step5, = [s for s in re.split(r"(?m)(?=^##\s)", self.text)
+                       if self.table in s]
+        self.checklist, = [s for s in sections if "- [ ]" in s and "开场白" in s]
 
-    def test_criterion_is_stated_in_the_table(self):
-        self.assertIn("判据一律是**已激活**", self.table)
+    def test_template_selection_precedes_compilation_in_the_same_step(self):
+        after = self.step5.partition(self.table)[2]
+        self.assertIn("resume.<简历源扩展名>", after)
+        self.assertRegex(after, r"typst\s+compile\s+[^\n]*resume\.typ")
+
+    def test_registration_alone_does_not_activate_a_template(self):
+        import sys
+        import tempfile
+        from unittest.mock import patch
+        sys.path.insert(0, str(REPO_ROOT / "tools"))
+        import template_usage as usage
+        with tempfile.TemporaryDirectory() as td, patch.object(usage, "ROOT", Path(td)):
+            root = Path(td)
+            for kind, pointer in (("cv", "active-cv.md"), ("cover_letters", "active-cover-letter.md")):
+                folder = root / "templates" / kind / "demo"
+                folder.mkdir(parents=True)
+                (folder / "TEMPLATE.md").write_text("demo", encoding="utf-8")
+                self.assertIn((kind, "demo"), usage.registered())
+                self.assertNotIn((kind, "demo"), usage.usage())
+                path = root / "users" / "alice" / "templates" / pointer
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("- **模板：** demo", encoding="utf-8")
+                self.assertEqual(usage.usage()[(kind, "demo")], ["alice"])
+                path.unlink()
+                self.assertNotIn((kind, "demo"), usage.usage())
 
     def test_activation_files_resolved_only_inside_the_table(self):
         """两个激活文件名只许出现在 5.0 里。
@@ -116,14 +132,15 @@ class ApplyStep5SingleSourceTests(unittest.TestCase):
         """落盘前的占位符闸门按决议表的产物清单枚举，不许按 typst 扩展名写死——
         写死会让 LaTeX 分支产出的 cover-letter.tex 整个绕过这道闸门，而模板骨架
         按设计就带着 [YOUR_NAME] 这类占位符。"""
-        scan = self.text.split("### 落盘前成品扫描")[1].split("### 落盘")[0]
+        scan, = [s for s in re.split(r"(?m)^###\s", self.text)
+                 if "本次产物" in s and "outreach.md" in s and "占位符" in s and "posting.md" not in s]
         self.assertIn("本次产物", scan)
         self.assertNotIn("cover-letter.typ", scan)
 
     def test_delivery_checklist_does_not_hardcode_typst_products(self):
         """核对清单是打印给用户看的自检项：写死 `resume.typ` 会让 LaTeX 分支对着一个
         本次根本不存在的文件报「已扫描通过」。"""
-        checklist = self.text.split("### 核对清单")[-1]
+        checklist = self.checklist
         for literal in ("resume.typ", "cover-letter.typ"):
             with self.subTest(literal=literal):
                 self.assertNotIn(literal, checklist)
@@ -150,12 +167,33 @@ class TheOverrideBlockDoesNotResurrectExactPageCount(unittest.TestCase):
     ADD_TEMPLATE = REPO_ROOT / "workflows" / "job-add-template.md"
     CV = REPO_ROOT / "workflows" / "reference" / "05-cv-templates.md"
 
-    def test_the_framework_still_says_at_most(self):
-        """控制用例：框架那条规则还在，否则本测试失去依据。"""
-        self.assertIn(
-            "不是「恰好」", self.CV.read_text(encoding="utf-8"),
-            "05-cv-templates.md 里那句「校验按『不超过』上限判，不是『恰好』」"
-            "不见了")
+    def test_page_limit_and_engine_are_checked_on_real_manifests(self):
+        import tempfile
+        import sys
+        from unittest.mock import patch
+        sys.path.insert(0, str(REPO_ROOT / "tools"))
+        import template_registry as registry
+        for engine, suffix in (("typst", "typ"), ("xelatex", "tex"), ("lualatex", "tex")):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as td, patch.object(
+                    registry.shutil, "which", return_value=engine):
+                root = Path(td).resolve()
+                folder = root / "templates/cv/demo"
+                folder.mkdir(parents=True)
+                data = dict(engine=engine, pages=2, fonts="test", rules="test")
+                (folder / "TEMPLATE.md").write_text(registry.manifest("cv", "demo", data), encoding="utf-8")
+                wrong = "typ" if suffix == "tex" else "tex"
+                (folder / f"template.{wrong}").write_text("x", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    registry.validate(root, "cv", "demo")
+                (folder / f"template.{suffix}").write_text("x", encoding="utf-8")
+                for pages in (0, 1, 2, 3):
+                    with self.subTest(pages=pages), patch.object(registry.verify_pdf, "count_pages", return_value=pages):
+                        if pages in (1, 2):
+                            result = registry.validate(root, "cv", "demo", root / "demo.pdf")
+                            self.assertEqual(result["source"], f"templates/cv/demo/template.{suffix}")
+                        else:
+                            with self.assertRaises(ValueError):
+                                registry.validate(root, "cv", "demo", root / "demo.pdf")
 
     def test_the_activation_block_is_found(self):
         """控制用例：真抽到了那个块。"""

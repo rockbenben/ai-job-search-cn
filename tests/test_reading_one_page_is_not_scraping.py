@@ -49,46 +49,37 @@ def flat(s: str) -> str:
                   r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
-def machine_table() -> str:
-    i = AUTO.index("### 归机器（自动跑完，不要停下来问）")
-    return AUTO[i:AUTO.index("### 永远归人", i)]
+def responsibility_table(marker):
+    tables = re.findall(r"(?m)(?:^\|.*\|[ \t]*\n)+", AUTO)
+    table, = [t for t in tables if marker in t and "勾" in t]
+    return table
 
 
-def human_table() -> str:
-    i = AUTO.index("### 永远归人（碰到就停下来问，不许替他决定）")
-    return AUTO[i:AUTO.index("## 停手条件", i)]
+def machine_table():
+    return responsibility_table("writeback --apply")
+
+
+def human_table():
+    return responsibility_table("验证码")
 
 
 class TheTwoTablesDoNotContradict(unittest.TestCase):
     def test_browser_scraping_is_no_longer_always_the_humans(self):
-        """**这一行就是那次问错的依据。** 它和开头那句「勾选框是唯一开关」打架。"""
-        self.assertNotIn("| **用登录态浏览器抓取** |", human_table())
+        self.assertNotRegex(human_table(), r"\|[^|\n]*浏览器[^|\n]*(?:抓取|采集)")
 
     def test_reading_one_page_is_on_the_machine_side(self):
-        seg = machine_table()
-        self.assertIn("**用浏览器读一页**", seg)
-        self.assertRegex(flat(seg), r"取某个岗的 JD、确认它还在不在")
+        self.assertRegex(machine_table(), r"浏览器[^|\n]*(?:一页|单页)[^|\n]*JD[^|\n]*(?:还在|在招|有效)")
 
     def test_scraping_the_ticked_ones_is_on_the_machine_side(self):
-        """勾选框就是那个点头 —— 已经点过的头不要再问第二遍。"""
-        seg = flat(machine_table())
-        self.assertRegex(seg, r"勾着的那几家的抓取")
-        self.assertRegex(seg, r"已经点过的头不要再问第二遍")
+        self.assertRegex(machine_table(), r"勾[^|\n]*(?:抓取|采集).*?(?:不要再问|无需再问|免确认)")
 
     def test_the_humans_half_is_the_checkbox_decision(self):
-        """归人的不是「用不用浏览器」，是「要不要用我的账号」这个决定本身。"""
-        seg = flat(human_table())
-        self.assertRegex(seg, r"取消勾选 / 把某一家勾回来")
-        self.assertRegex(seg, r"做完这个决定之后\*\*怎么执行不再归他\*\*")
+        self.assertRegex(human_table(), r"(?:取消勾选|关闭)[^|\n]*(?:勾回|开启|恢复).*?(?:不再归他|自动执行)")
 
-    def test_the_single_switch_sentence_survives(self):
-        """归机器那两行建立在它上面 —— 它没了，这两行就没有出处。
-
-        2026-08-25 抓取规则收口到 `job-scrape.md`（Step 0.4 是唯一正本）之后，
-        整句留在那边；`job-auto.md` 只保留「勾选框是唯一开关」这半句和指针 ——
-        两个文件各留一份整句，正是收口要消掉的形状。"""
-        self.assertIn("勾选框是唯一开关", AUTO)
-        self.assertIn("勾着的就抓，取消勾选的整家跳过", SCRAPE)
+    def test_site_switch_applies_to_both_workflows(self):
+        self.assertRegex(AUTO, r"portals\.json[^。]*勾选[^。]*(?:唯一开关|决定)")
+        self.assertRegex(SCRAPE, r"勾[^。]*抓[^。]*取消勾选[^。]*跳过")
+        self.assertIn("--no-browser", SCRAPE)
 
     def test_no_row_says_browser_use_needs_asking(self):
         """兜底：归人那张表里不许再出现「用浏览器」这类执行动作。
@@ -123,29 +114,50 @@ class TheApplySideAlreadySaidIt(unittest.TestCase):
         self.assertRegex(seg, r"需要登录而浏览器未登录|撞上反爬或验证码")
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = AUTO.index("这张表原来有一行「用登录态浏览器抓取")
-        return flat(AUTO[i:i + 1400])
+class BrowserPlan(unittest.TestCase):
+    def setUp(self):
+        import datetime as dt
+        import sys
+        import tempfile
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "tools"))
+        import portal_budget as pb
+        self.pb = pb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        self.enterContext(patch.object(pb, "ROOT", root))
+        self.switch = root / "users" / "demo" / "job_scraper" / "portals.json"
+        self.switch.parent.mkdir(parents=True)
+        self.now = dt.datetime(2030, 1, 1)
+        self.data = {}
 
-    def test_it_names_the_two_rules_that_collided(self):
-        seg = self._seg()
-        self.assertIn("勾选框是唯一开关", seg)
-        self.assertRegex(seg, r"一条说「勾着就抓」、一条说「每次都要问」")
+    def plan(self):
+        return {name: ok for ok, name, _ in self.pb.round_plan(self.data, "demo", self.now)}
 
-    def test_it_carries_the_measured_incident(self):
-        seg = self._seg()
-        self.assertIn("除了免登录接口", seg)
+    def test_default_includes_browser_and_public_api(self):
+        self.assertTrue(self.plan()["liepin-search"])
+        self.assertTrue(self.plan()["liepin-browser"])
 
-    def test_it_quotes_the_correction(self):
-        """强调不该反复询问。"""
-        self.assertRegex(self._seg(),
-                         r"除了免登录接口.*通过浏览器|除了猎聘 cli")
+    def test_disable_removes_both_lanes_only_for_that_site(self):
+        self.switch.write_text('{"猎聘":false}', encoding="utf-8")
+        plan = self.plan()
+        self.assertNotIn("liepin-browser", plan)
+        self.assertNotIn("liepin-search", plan)
+        self.assertTrue(plan["boss-browser"])
 
-    def test_it_names_what_it_cost(self):
-        self.assertRegex(self._seg(), r"不该反复停下来询问|用户被问了一个他早就答过的问题")
+    def test_enabled_choice_survives_multiple_rounds(self):
+        self.switch.write_text('{"猎聘":true}', encoding="utf-8")
+        for _ in range(2):
+            self.assertTrue(self.plan()["liepin-browser"])
 
-
+    def test_reenabling_does_not_clear_a_challenge(self):
+        self.pb.block(self.data, "liepin-browser", "验证", self.now)
+        self.switch.write_text('{"猎聘":false}', encoding="utf-8")
+        self.assertNotIn("liepin-browser", self.plan())
+        self.switch.write_text('{"猎聘":true}', encoding="utf-8")
+        self.assertFalse(self.plan()["liepin-browser"])
+        self.assertTrue(self.plan()["liepin-search"])
 class TheOrderOfChannelsBacksItUp(unittest.TestCase):
     """「除了猎聘，其余只有浏览器这条路」不是我们的说法，是取数顺位写着的。"""
 

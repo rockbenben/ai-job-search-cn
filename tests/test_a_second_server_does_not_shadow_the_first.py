@@ -74,30 +74,31 @@ def free_port() -> int:
 
 
 class TheClosingRunsItUnconditionally(unittest.TestCase):
-    """`/job-auto` 收尾要**无条件**跑一次 `serve.py`。
+    def test_service_invocation_is_a_standalone_closing_command(self):
+        import re
+        text = (ROOT / "workflows/job-auto.md").read_text(encoding="utf-8")
+        commands = [line.partition("#")[0].rstrip() for line in text.splitlines()]
+        self.assertEqual(sum(bool(re.fullmatch(r"\s*python\s+tools/serve\.py", line))
+                             for line in commands), 1)
+        self.assertLess(text.index("tools/writeback.py --apply"), text.index("python tools/serve.py"))
 
-    `report_running` 分三种情况：没在跑 / 在跑且代码是新的 /
-    **在跑、但它是改代码之前起的**。收尾原来写的是「面板没在跑就跑」——
-    那句话只认前两种，第三种下它什么都不做。
-
-    而这一轮凡是改过 `tools/` 的，服务就是旧的：页面上那条「这一页的服务还在" + NL
-    用旧代码跑：现在点按钮记的状态可能不准」正是它，而收尾一个字没提。
-    实测 2026-08-31：改了 `_cli.py` 与 `export_web_data.py` 之后打开面板，
-    那条警告就挂在第三块上。
-    """
-
-    def test_the_closing_does_not_say_only_when_not_running(self):
-        t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        self.assertNotIn("面板没在跑就 python tools/serve.py", t,
-                         "收尾又写成「没在跑就起」—— 旧服务那一种它不管")
-
-    def test_the_closing_names_the_third_state(self):
-        t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        i = t.index("python tools/serve.py               #")
-        seg = t[i:i + 900]
-        self.assertIn("三种", seg, "没说清它自己分几种情况")
-        self.assertIn("改代码之前起的", seg, "没点名第三种")
-        self.assertIn("report_running", seg, "没指到判据在哪")
+    def test_existing_service_is_only_opened_if_current_and_owned(self):
+        from unittest.mock import patch
+        for user, stale, expected in (("甲", [], 0), ("甲", ["_cli.py"], 1), ("乙", [], 1)):
+            with self.subTest(user=user, stale=stale), Serving({"activeUser": user, "staleCode": stale}) as srv:
+                with (patch.object(serve, "_load_or_make_token", return_value="demo"),
+                      patch.object(serve, "active_user", return_value="甲"),
+                      patch.object(serve, "open_dashboard") as opened,
+                      patch.object(serve, "refresh_if_stale") as refresh,
+                      patch.object(serve, "_Server") as bind,
+                      redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                    self.assertEqual(serve.main(["--port", str(srv.port)]), expected)
+                    refresh.assert_not_called()
+                    bind.assert_not_called()
+                    if expected:
+                        opened.assert_not_called()
+                    else:
+                        opened.assert_called_once_with(f"http://127.0.0.1:{srv.port}/")
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -220,41 +221,11 @@ class TheBindItselfIsGuarded(unittest.TestCase):
         self.assertIn('srv = _Server(("127.0.0.1", PORT), Handler)', SRC)
         self.assertNotIn('ThreadingHTTPServer(("127.0.0.1", PORT)', SRC)
 
-    def test_posix_keeps_the_fast_restart(self):
-        """POSIX 上关掉它会让 Ctrl+C 之后重起撞 TIME_WAIT —— 那是另一个坑。"""
-        i = SRC.index("class _Server(")
-        seg = flat(SRC[i:SRC.index("def _stop_hint(", i)])
-        self.assertIn("TIME_WAIT", seg)
-        self.assertRegex(seg, r"Windows 上它的意思完全不同：抢占")
-
-
-class TheProbeRunsBeforeTheExpensivePart(unittest.TestCase):
-    def test_it_happens_before_the_reexport(self):
-        """`refresh_if_stale()` 要重导两千多个岗 —— 探完就走的话那是白跑。
-
-        锚在 `main()` 里那**一次调用**上，不是裸名字：裸名字第一次出现是
-        它自己的 `def`，排在前面，这条会永远绿。
-        """
-        self.assertLess(
-            SRC.index("_running = probe_running(PORT)"),
-            SRC.index("    refresh_if_stale()                    #"))
-
-    def test_it_happens_before_the_bind(self):
-        self.assertLess(SRC.index("_running = probe_running(PORT)"),
-                        SRC.index('srv = _Server(("127.0.0.1", PORT)'))
-
-    def test_the_happy_path_still_opens_the_browser(self):
-        """「已经在跑」时用户要的还是那一页 —— 少这一步就得他自己复制地址。"""
-        i = SRC.index("_running = probe_running(PORT)")
-        seg = SRC[i:i + 500]
-        self.assertIn("open_dashboard(", seg)
-
-    def test_the_reason_is_recorded(self):
-        i = SRC.index("# **先看这个端口上是不是已经有一个在跑。**")
-        seg = flat(SRC[i:SRC.index("_running = probe_running(PORT)", i)])
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"Windows 上它的语义是抢占")
-        self.assertRegex(seg, r"杀掉的是\*\*刚起的这个新的\*\*")
+    def test_restart_after_close_reuses_the_port(self):
+        with serve._Server(("127.0.0.1", 0), Fake) as first:
+            address = first.server_address
+        with serve._Server(address, Fake) as restarted:
+            self.assertEqual(restarted.server_address, address)
 
 
 class ThePageStopsGivingTheWrongFix(unittest.TestCase):
