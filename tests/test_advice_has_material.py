@@ -50,7 +50,7 @@ class ReferralAdviceHasMaterial(unittest.TestCase):
 
     def test_named_direct_hire_only_before_drafting(self):
         stages = re.split(r"(?m)^### ", APPLY)
-        trigger, = [s for s in stages if "生成内推请托" in s and "isHeadhunter" in s]
+        trigger, = [s for s in stages if re.search(r"(?m)^\|[^\n]*isHeadhunter[^\n]*内推请托", s)]
         draft, = [s for s in stages if "内推请托" in s.splitlines()[0] and "outreach.md" in s]
         self.assertLess(stages.index(trigger), stages.index(draft))
         rows = [[c.strip() for c in line.strip("|").replace("`", "").replace("*", "").split("|")]

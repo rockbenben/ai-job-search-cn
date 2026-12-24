@@ -90,3 +90,37 @@ def batch_prompt(rank):
     if not re.search(r"代理.{0,40}提示|提示.{0,40}代理", block):
         raise AssertionError("The scoring inputs must be supplied to the worker")
     return block
+
+
+def require_statement(body, *concepts, reject=None):
+    """概念须在同一句内关联，允许换序和换行，反向指令不能被正确示例抵消。"""
+    text = plain(body)
+    if reject and re.search(reject, text):
+        raise AssertionError(f"Contradictory instruction: {reject}")
+    if not any(all(re.search(pattern, sentence) for pattern in concepts)
+               for sentence in re.split(r"[。！？]", text)):
+        raise AssertionError(f"Missing local rule: {concepts}")
+
+
+def auto_preflight(text):
+    body = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+    check = raw_section(body, "profile/candidate.md", r"doctor\.profile_gaps", "block")
+    call = r"""doctor\.profile_gaps\(\s*udir,\s*["']{}["']\s*\)"""
+    require_statement(check, call.format("rank"), "block", "非空|有缺项|有阻塞|不为空", "停止|中止",
+                      reject=r"""profile_gaps\([^)]*["']rank[^。]*(?:不停|不停止|不必停止)""")
+    require_statement(check, call.format("apply"), "block", "非空|有缺项|有阻塞|不为空",
+                      "抓|搜岗", "评", "不停|继续|仅抓|只抓|照常|仅搜",
+                      "跳过|不出材料|暂缓|不生成材料", "材料",
+                      reject=r"""profile_gaps\([^)]*["']apply[^。]*(?<!不)停止|仍出材料|跳过评分"""
+                      r"|(?:不再|不用|无需|不必|不)(?:跳过|抓|评|搜岗)")
+    return check
+
+
+def material_entry(auto):
+    block, = [s for s in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", auto)
+              if all(key in s for key in ("--sections", "--rewrite-list", "python tools/stale_materials.py"))]
+    entry = block.split("python tools/stale_materials.py")[0]
+    require_statement(entry, "--rank-only", "资料", "材料", "除非|跳过|暂缓|不出",
+                      reject="不跳过|仍须出材料|仍然出材料")
+    require_statement(entry, "不管|无论|每条|所有|任何", "退出|结束", "材料", "核对|检查|复核")
+    return entry

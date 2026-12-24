@@ -33,9 +33,12 @@ class SweptCellsAreRecorded(unittest.TestCase):
     def test_recording_order_and_backlog_agree_with_the_workflow(self):
         section, = [s for s in re.split(r"(?m)^### ", WF)
                     if "python tools/query_yield.py --apply" in s and "found_by" in s]
-        self.assertRegex(section, r"薪资[^。]*方向[^。]*(?:也要|仍需|必须|照常)入库")
-        self.assertRegex(section, r"先[^。]*(?:记录|入库)[^。]*再[^。]*(?:预筛|评分)")
-        self.assertRegex(section, r"(?:结案|不建议)[^。]*不[^。]*积压")
+        from tests._rule_sections import require_statement
+        require_statement(section, "薪资", "方向", "也要|仍需|必须|照常|仍要", "入库",
+                          reject="不入库|无需入库")
+        require_statement(section, "记录|入库", "预筛|评分", "先.*再|入库后|记录后",
+                          reject="先预筛|先评分|预筛后入库")
+        require_statement(section, "结案|不建议", "不算|不计|不是|不属于", "积压")
         self.assertRegex(section, r"(?:积压|Step 0\.5)[^。]*待评")
 
 

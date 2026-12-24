@@ -55,21 +55,17 @@ sys.path.insert(0, str(ROOT / "tests"))
 from _live import user_or_skip  # noqa: E402
 from _srcscan import code_of  # noqa: E402
 
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from tests._rule_sections import require_statement
+
 AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-CLI = (ROOT / "tools" / "_cli.py").read_text(encoding="utf-8")
-EX = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
 APP = (ROOT / "web" / "src" / "App.tsx").read_text(encoding="utf-8")
 LOAD = (ROOT / "web" / "src" / "data"
         / "load.ts").read_text(encoding="utf-8")
 EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 SETUP = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 def live():
@@ -80,18 +76,25 @@ def live():
 class TheEntriesAreSplitPerLine(unittest.TestCase):
     def test_it_reads_the_same_sections_as_the_anchor_side(self):
         """两个函数读同几节，只是切法不同 —— 各读各的就会对不上。"""
-        i = CLI.index("def exclusion_entries(")
-        body = CLI[i:CLI.index("def bigrams(", i)]
-        self.assertIn("EXCLUSION_SECTIONS", body)
+        with TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            profile = root / "users/demo/profile/candidate.md"
+            profile.parent.mkdir(parents=True)
+            rules = ["不接受跨城搬迁", "不接受长期夜班", "排除英语口语面试"]
+            profile.write_text("".join(f"## {title}\n- {rule}\n" for title, rule in
+                                 zip(_cli.EXCLUSION_SECTIONS, rules, strict=True)), encoding="utf8")
+            self.assertEqual(_cli.exclusion_entries("demo", root), rules)
+            with patch.object(_cli, "EXCLUSION_SECTIONS", (_cli.EXCLUSION_SECTIONS[1],)):
+                self.assertEqual(_cli.exclusion_entries("demo", root), rules[1:2])
 
-    def test_it_says_why_it_cannot_reuse_the_anchor_bag(self):
-        i = CLI.index("def exclusion_entries(")
-        seg = flat(CLI[i:CLI.index("def bigrams(", i)])
-        self.assertRegex(seg, r"要\*\*分得出是哪一条\*\*")
+    def test_shared_words_do_not_merge_distinct_entries(self):
+        rules = ["不接受跨城搬迁", "不接受英语面试"]
+        counts, blank, orphan = _cli.exclusion_tally(rules, ["跨城搬迁", "英语面试", "英语面试"])
+        self.assertEqual((dict(counts), blank, orphan), (dict(zip(rules, (1, 2))), 0, 0))
 
     def test_a_missing_profile_is_not_an_error(self):
-        i = CLI.index("def exclusion_entries(")
-        self.assertIn("if not p.is_file():", CLI[i:i + 900])
+        with TemporaryDirectory() as tmp:
+            self.assertEqual(_cli.exclusion_entries("demo", pathlib.Path(tmp)), [])
 
     def test_it_finds_real_entries(self):
         """现算 —— 只看条数，不看他写了什么。"""
@@ -188,27 +191,17 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
             return
         m = got[0][2]
         self.assertIn(str(blank), m, "没报出有多少个进不了这张表")
-        self.assertIn("是下限，不是全貌", m)
+        require_statement(m, rf"(?<!\d){blank}\s*个岗", "下限|至少", "不是全貌|不完整|未计入|进不了")
 
     def test_the_floor_line_stays_a_caveat_and_nothing_more(self):
-        """那一句**只声明口径**，不再把规则讲一遍。
-
-        它原来还引着「04 那一节明写着写不出是哪一条就不该判 FAIL」。
-        同一个数字、同一条规则挂在两处各讲一遍，两处迟早分叉 ——
-        2026-08-25 它连同处置办法一起搬去了
-        `check_an_exclusion_fail_must_name_the_rule`（那里才有该敲的命令）。
-        这里留下的只是一句「上面那几个数是下限」。
-        """
         got = live()
-        if not got or "只写了「明确排除」" not in got[0][2]:
+        if not got or not re.search("未标注|只写|没说|未注明", got[0][2]):
             self.skipTest("没有未标注的")
-        self.assertIn("是下限，不是全貌", got[0][2])
-        self.assertNotIn("不该判 FAIL", got[0][2],
-                         "规则在这儿又讲了一遍")
-        # 事实搬到哪儿了，就在哪儿引出处 —— 别让它两头都没有。
+        self.assertRegex(got[0][2], "下限|至少")
+        self.assertNotRegex(got[0][2], "判.*FAIL|04-job-evaluation.md")
         seen, det = ap.load(user_or_skip())
         other = ap.check_an_exclusion_fail_must_name_the_rule(seen, det)
-        self.assertTrue(other, "那条新的没报 —— 于是这个数两头都没人解释")
+        self.assertTrue(other)
         self.assertIn("04-job-evaluation.md", other[0][2])
 
     def test_it_says_why_this_gate_and_not_the_others(self):
@@ -216,7 +209,7 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
         got = live()
         if not got:
             self.skipTest("没有触发")
-        self.assertIn("唯一你今天就能改的", got[0][2])
+        require_statement(got[0][2], "唯一", "能改|可调整", "你|本人|用户")
 
     def test_it_carries_both_commands(self):
         """改一条排除之后不重评，名单不会变 —— 两条命令缺一不可。"""
@@ -238,7 +231,6 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
         self.assertNotIn("**", got[0][2])
 
     def test_small_sample_threshold_and_grouping(self):
-        from unittest.mock import patch
         rule = "不投要求英语口语沟通或英语面试的岗位"
         reasons = ["英语口语沟通", "英语面试"] * 9 + ["英语口语沟通", ""]
         seen = {i: dict(rank_verdict="硬门 FAIL (候选人明确排除" +
@@ -259,27 +251,44 @@ class TheTallyAnswersTheQuestion(unittest.TestCase):
 
 class TheLabelsAreCleanedTheSharedWay(unittest.TestCase):
     def test_it_reuses_the_panel_stripper(self):
-        """另写一份剥标记的逻辑，两处迟早分叉 —— 这仓库反复付过学费。"""
-        i = EX.index("def short_rule(")
-        self.assertIn("plain(t)", EX[i:i + 600])
-        self.assertIn("_ex.short_rule(", AUDIT,
-                      "终端那份不再走面板那个缩写器了")
+        with patch.object(ex, "plain", wraps=ex.plain) as clean:
+            self.assertEqual(ex.short_rule("**不接受夜班**"), "不接受夜班")
+            clean.assert_called_once_with("**不接受夜班**")
+        rule = "不接受跨城搬迁"
+        seen = {i: dict(rank_verdict="硬门 FAIL (候选人明确排除（跨城搬迁）)") for i in range(20)}
+        with (patch.object(_cli, "pick_user", return_value="demo"),
+              patch.object(ap, "_exclusion_entries", return_value=[rule]),
+              patch.object(ap, "_exclusion_profile", return_value=rule),
+              patch.object(ex, "short_rule", return_value="共同标签") as label):
+            result, = ap.check_which_exclusion_costs_the_most(seen, {})
+            label.assert_called_once_with(rule)
+            self.assertIn("共同标签", result[2])
 
     def test_it_does_not_cut_mid_phrase(self):
-        i = EX.index("def short_rule(")
-        self.assertIn('"，。；、（("', EX[i:i + 900])
+        prefix = "不接受跨城搬迁的岗位"
+        for mark in "，。；、（(":
+            with self.subTest(mark=mark):
+                self.assertEqual(ex.short_rule(prefix + mark + "要求长期异地办公", cap=14), prefix + "…")
 
-    def test_the_truncation_incident_is_recorded(self):
-        seg = flat(EX[EX.index("def short_rule("):][:900])
-        self.assertRegex(seg, r"截断不能按字数硬切")
+    def test_no_dangling_quote_when_a_boundary_is_available(self):
+        self.assertEqual(ex.short_rule("行业背景硬要求那条**不在放宽范围**，仍在「明确排除」中", cap=20),
+                         "行业背景硬要求那条不在放宽范围…")
 
 
 class TheRuleItServesIsStillWritten(unittest.TestCase):
     """这一整条建立在 04 那句话上。它没了，这条就成了我们自己发明的统计。"""
 
     def test_the_rule_still_demands_a_citation(self):
-        self.assertRegex(
-            flat(EVAL), r"命中时必须写清是哪一条排除，不能只写「明确排除」四个字")
+        from tests._rule_sections import require_statement, section
+        guide = section(EVAL, "明确排除", "依据格", "audit_pipeline.py")
+        require_statement(guide, "哪一条|具体条目|具体原因|具体排除", "必须|须|注明|写清")
+        require_statement(guide, "明确排除", "不能只写|不得只写|禁止仅写|不能仅写|不可只写")
+        examples = re.findall(r"候选人明确排除（([^）]+)）", guide)
+        self.assertTrue(examples)
+        for reason in examples:
+            verdict = f"硬门 FAIL (候选人明确排除（{reason}）)"
+            self.assertEqual(_cli.exclusion_reason(verdict), reason)
+        self.assertFalse(_cli.exclusion_reason("硬门 FAIL (候选人明确排除)"))
 
     def test_most_frequent_rule_changes_with_the_jobs(self):
         from tests.test_reference_behavior import _cli

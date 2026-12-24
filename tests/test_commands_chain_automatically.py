@@ -678,12 +678,7 @@ class EveryCommandHasAWayOutWhenNothingIsSetUp(unittest.TestCase):
     def test_auto_checks_before_it_starts(self):
         """长跑命令尤其要在开跑前判——跑到一半才停等于白跑。"""
         t = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        from tests._rule_sections import raw_section
-        preflight = raw_section(t, "doctor.profile_gaps", '"rank"', '"apply"', depth=2)
+        from tests._rule_sections import auto_preflight, raw_section
+        preflight = auto_preflight(t)
         loop = raw_section(t, "auto_progress.py --plan", "stale_materials.py", depth=2)
         self.assertLess(t.index(preflight), t.index(loop))
-        for stage in ("rank", "apply"):
-            self.assertIn(f'doctor.profile_gaps(udir, "{stage}")', preflight)
-        self.assertRegex(preflight, r"rank.{0,45}block.{0,10}停止")
-        self.assertRegex(preflight, r"只抓.{0,6}只评|仅抓取和评分")
-        self.assertRegex(preflight, r"出材料.{0,8}跳过|跳过.{0,8}出材料")

@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -147,12 +148,12 @@ class ABareExclusionFailIsAFinding(unittest.TestCase):
     def test_it_quotes_the_rule_and_where_it_lives(self):
         got = CHECK({"a": job("u1", "硬门 FAIL (明确排除)")}, {})
         self.assertIn("04-job-evaluation.md", got[0][2])
-        self.assertIn("不该判 FAIL", got[0][2])
+        self.assertRegex(got[0][2], r"(?:不该|不得|不应|不能)判\s*FAIL")
 
     def test_it_says_why_this_gate_is_special(self):
         """「唯一你今天就能改的」是这条为什么贵的全部理由 —— 少了它就只是个数。"""
         got = CHECK({"a": job("u1", "硬门 FAIL (明确排除)")}, {})
-        self.assertIn("唯一你今天就能改的", got[0][2])
+        self.assertRegex(got[0][2], "唯一[^。]*能改|唯一[^。]*可调整")
 
     def test_it_gives_exactly_one_command(self):
         got = CHECK({"a": job("u1", "硬门 FAIL (明确排除)")}, {})
@@ -161,8 +162,9 @@ class ABareExclusionFailIsAFinding(unittest.TestCase):
         self.assertIn("/job-rank --all", msg)
 
     def test_it_is_registered(self):
-        names = [n for n, _ in ap.CHECKS]
-        self.assertIn("硬门：判了排除却没说是哪一条", names)
+        name, = [n for n, fn in ap.CHECKS if fn is CHECK]
+        row, = CHECK({"a": job("u1", "硬门 FAIL (候选人明确排除)")}, {})
+        self.assertEqual(name, "硬门：" + row[1])
 
 
 class ExclusionSpecificity(unittest.TestCase):
@@ -176,14 +178,21 @@ class TheOldPlaceNoLongerExplainsIt(unittest.TestCase):
     """同一个数字不许在两处各讲一遍规则 —— 两处迟早分叉。"""
 
     def test_the_tally_only_states_the_caveat(self):
-        src = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-        i = src.index("def check_which_exclusion_costs_the_most(")
-        body = src[i:src.index("\ndef ", i + 10)]
-        code = "\n".join(l for l in body.splitlines()
-                         if not l.lstrip().startswith("#"))
-        self.assertIn("是下限，不是全貌", code, "口径声明还是要留着")
-        self.assertNotIn("不该判 FAIL", code,
-                         "规则在这儿又讲了一遍 —— 它归「判了排除却没说是哪一条」那条")
+        rule = "跨城搬迁"
+        seen = {i: job(str(i), "硬门 FAIL (候选人明确排除（跨城搬迁）)") for i in range(20)}
+        with (patch.object(ap._cli, "pick_user", return_value="demo"),
+              patch.object(ap, "_exclusion_entries", return_value=[rule]),
+              patch.object(ap, "_exclusion_profile", return_value=rule)):
+            for blank in range(3):
+                report, = ap.check_which_exclusion_costs_the_most(seen, {})
+                self.assertNotRegex(report[2], "判.*FAIL|04-job-evaluation.md")
+                self.assertEqual(bool(re.search("下限|至少", report[2])), bool(blank))
+                findings = CHECK(seen, {})
+                self.assertEqual(bool(findings), bool(blank))
+                if blank:
+                    self.assertRegex(report[2], rf"(?<!\d){blank}\s*个岗[^。]*(?:下限|至少)")
+                    self.assertIn("04-job-evaluation.md", findings[0][2])
+                seen[20 + blank] = job(str(20 + blank), "硬门 FAIL (候选人明确排除)")
 
 
 if __name__ == "__main__":

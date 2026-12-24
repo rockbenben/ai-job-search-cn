@@ -315,21 +315,13 @@ class TheFrameworkReadsWhatSetupWrites(unittest.TestCase):
         不能静默 PASS。
         """
         t = self.EVAL.read_text(encoding="utf-8")
-        i = t.find("「明确排除」：他自己说了不要的")
-        self.assertNotEqual(i, -1, "缺少「明确排除」那一节的正文")
-        # **切到下一个小标题，不要数字符。** 原来写死 `t[i:i+1400]`，
-        # 2026-08-24 在这一节开头插了一段（「别只读那一节」）之后，
-        # 窗口就够不到后面那两句了 —— 测试红了，而它盯的规则一个字没动。
-        # 位置无关的判据才盯得住内容。
-        nxt = t.find(chr(10) + "### ", i + 1)
-        seg = t[i:nxt if nxt != -1 else i + 4000]
-        # 光找 "FLAG" 这四个字不够：这一节里另有一处讲模板话时也写 FLAG，
-        # 把「证据标准」整条删掉照样能过（2026-08-24 变异实测）。
-        # 盯那句话本身。
-        self.assertIn("JD 正文能确认命中才 FAIL", seg,
-                      "证据门槛那句没了 —— 只是「看着像」也会被判死")
-        self.assertIn("→ FLAG", seg, "确认不了的情形没有降级为 FLAG")
-        self.assertIn("静默 PASS", seg, "没说清「确认不了不许静默放行」")
+        from tests._rule_sections import require_statement, section
+        seg = section(t, "明确排除", "依据格", "audit_pipeline.py")
+        require_statement(seg, "JD 正文", "确认命中|确凿|证实", "才|仅当|只有", "FAIL",
+                          reject="未确认也判|无需确认")
+        require_statement(seg, "看着像|疑似|拿不准", "FLAG", reject="疑似即 FAIL|看着像.*?直接判 FAIL")
+        require_statement(seg, "确认不了|无法确认|未确认", "FLAG", "必问",
+                          r"(?:不要|禁止|不得|不能)静默\s*PASS")
 
 
 class ScoringDocKnowsWhatTheCodeKnows(unittest.TestCase):
@@ -360,9 +352,12 @@ class ScoringDocKnowsWhatTheCodeKnows(unittest.TestCase):
     def test_variable_pay_does_not_take_the_band_directly(self):
         """带浮动时只算得出底薪，直接按底薪取档会把提成岗系统性判低。"""
         t = self.EVAL.read_text(encoding="utf-8")
-        i = t.find("薪酬结构不止")
-        self.assertNotEqual(i, -1, "缺少薪酬结构那一节")
-        self.assertIn("不得直接按底薪取档", t[i:i + 1600])
+        from tests._rule_sections import require_statement, raw_section
+        block = raw_section(t, "提成", "计件", "21.75", depth=5)
+        row, = [r for r in block.splitlines() if r.startswith("|") and "底薪" in r and "提成" in r]
+        self.assertTrue(ex.annual_package("底薪5k+提成", None)["variable"])
+        require_statement(row, "底薪", "不得|禁止|不能|不可", "取档|定档", "直接|仅按|只按")
+        require_statement(row, "浮动", "未计入|未包含", "必问|须问|需问", "分成比例")
 
     def test_the_constant_matches_the_code(self):
         """文档里的 21.75 必须和代码里的是同一个数，飘了就两套口径。"""

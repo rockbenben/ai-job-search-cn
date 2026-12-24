@@ -14,16 +14,11 @@ import audit_pipeline as ap  # noqa: E402
 from auto_progress import batch_plan
 from build_dashboard import parse_outreach
 
+from tests._rule_sections import require_statement, section
+
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 TPL = (ROOT / "workflows" / "reference"
        / "06-outreach-templates.md").read_text(encoding="utf-8")
-
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
 
 
 class BackfillPlan(unittest.TestCase):
@@ -45,10 +40,13 @@ class BackfillPlan(unittest.TestCase):
         self.assertEqual(batch_plan([self.job], "strong"), [])
         self.assertEqual(batch_plan([dict(self.job, verdict="值得投")], "all")[0]["sections"],
                          ["内推请托", "建议"])
-        self.assertRegex(APPLY, r"真伪信号[^。]*重跑[^。]*没查[^。]*不[^。]*无")
-        self.assertRegex(APPLY, r"投前必问[^\n]*信息[^。\n]*升[^。\n]*值得投")
-        self.assertRegex(APPLY, r"supplement[^。]*只补[^。]*sections[^。]*缺")
-        self.assertRegex(APPLY, r"按节[^。]*报告[^。]*补写")
+        policy = section(APPLY, "supplement", "sections", "投前必问")
+        require_statement(policy, "真伪信号", "重跑|重评", "没查|未查", "不能补|不得填|禁止写", "无")
+        row, = [r for r in APPLY.splitlines() if r.startswith("|") and "投前必问" in r.split("|")[1]
+                and "evaluation.md" in r and "可以考虑" in r]
+        require_statement(row.replace("。", " "), "投前必问", "信息够|信息充分|证据充分", "升|改判", "值得投")
+        require_statement(policy, "supplement", "sections", "只补|仅补|仅写", "缺")
+        require_statement(policy, "按节|分节|逐节", "报告|汇报|统计", "补写|补齐")
 
     def test_referral_only_for_named_direct_hires(self):
         for fields in (dict(company=""), dict(anonymousEmployer=True),
@@ -71,13 +69,34 @@ class BackfillPlan(unittest.TestCase):
             self.assertEqual(batch_plan([entry], mode)[0]["action"], "evaluate")
 
     def test_that_claim_is_in_the_template(self):
-        self.assertRegex(flat(TPL), r"渠道\s*5[^。]*在职员工")
-        from tests._batch_rules import section
-        policy = section(APPLY, "isHeadhunter", "具名直招", "内推")
-        self.assertRegex(policy, r"false[^|\n]*\|[^|\n]*隐[^|\n]*\|\s*否")
-        self.assertRegex(policy, r"true[^|\n]*\|[^|\n]*\|\s*否")
-        self.assertRegex(policy, r"(?:别|不|禁止)[^。]*默认[^。]*催用户")
-        self.assertRegex(policy, r"用户[^。]*(?:判断|决定)")
+        template, = [s for s in re.split(r"(?m)^## ", TPL)
+                     if "内推请托" in s.splitlines()[0] and "在职员工" in s]
+        self.assertRegex(template.splitlines()[0], r"渠道\s*5\b")
+        policy = section(APPLY, "isHeadhunter", "内推请托", "false")
+        rows = re.findall(r"\|\s*(false|true)\s*\|([^|]+)\|\s*([是否])[^|]*\|", policy)
+        cases = {}
+        for flag, company, answer in rows:
+            agency = flag == "true"
+            if agency:
+                self.assertRegex(company, "任意|不限|均可")
+                anonymous = None
+            else:
+                anonymous = bool(re.search("隐|匿名|未公开", company))
+                if not anonymous:
+                    self.assertRegex(company, "真名|具名|实名|已公开")
+            self.assertNotIn((agency, anonymous), cases)
+            cases[agency, anonymous] = answer == "是"
+        self.assertEqual(cases, {(False, False): True, (False, True): False, (True, None): False})
+        for agency in (False, True):
+            for anonymous in (False, True):
+                planned = self.sections(viaHeadhunter=agency, anonymousEmployer=anonymous)
+                self.assertEqual("内推请托" in planned, cases[agency, None if agency else anonymous])
+        # 催促对象也是用户，不能用那里的“用户”充当决策人。
+        require_statement(policy, r"(?:用户|本人)(?:自己|自行|来|做|作出|有权|可以|负责)*"
+                          r"(?:判断|决定|选择)|(?:决定权|选择权)(?:在|归)(?:用户|本人)",
+                          reject=r"替用户决定|用户无权|无需用户|由(?:助手|工具|系统)决定")
+        require_statement(policy, "默认|主动", "催|提醒|敦促", "不把|不催|禁止|不得|别|不要|不主动",
+                          reject=r"(?:应当|必须|照常)(?:默认|主动)催|默认催用户")
 
 
 class TheAuditCountsTheBacklog(unittest.TestCase):
@@ -240,7 +259,8 @@ class TheTableDoesNotRestateTheRule(unittest.TestCase):
                          "又把 04 的规矩复述窄了 —— 按它量，44 份里只有 7 份补得了")
 
     def test_judgment_stays_with_the_reader(self):
-        self.assertRegex(self.APPLY, r"(?:没东西可写|无补充|没有补充)[^。]*结论[^。]*判断")
+        policy = section(self.APPLY, "supplement", "sections", "投前必问")
+        require_statement(policy, "没东西可写|无补充|没有补充", "结论", "判断|决定")
 
 
 if __name__ == "__main__":

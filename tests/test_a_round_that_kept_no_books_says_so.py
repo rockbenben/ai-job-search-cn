@@ -123,12 +123,52 @@ class TheRuleItEnforcesIsStillWritten(unittest.TestCase):
     DOC = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf8")
 
     def test_both_fields_have_local_instructions(self):
-        sections = re.split(r"(?m)^### ", self.DOC)
-        source, = [s for s in sections if "found_by" in s.splitlines()[0]]
-        log, = [s for s in sections if "query_log" in s.splitlines()[0]]
-        self.assertRegex(source, r"查询词[^。]*实际")
-        self.assertRegex(log, r"ingest\.py[^。]*query_log[^。]*(?:零产出|零结果)[^。]*(?:记|保存)[^。]*(?:推荐|重复)")
-        self.assertRegex(log, r"首个查询前登记|查询前[^。]*登记")
+        from tests._rule_sections import require_statement
+        sections = re.split(r"(?m)^#{1,6}[ \t]+", self.DOC)
+        source, = [s for s in sections if s and "found_by" in s.splitlines()[0]]
+        log, = [s for s in sections if s and "query_log" in s.splitlines()[0]]
+        require_statement(source, "查询词|搜索词", "实际|真实|原样", reject="不写实际|不用实际")
+        require_statement(log, r"ingest\.py", "query_log", "成功", "写|登记|记录",
+                          reject=r"不(?:用|必|再)?写|(?:无需|不必|不用|不再|不予|不)(?:记|保存)")
+        require_statement(log, "零产出|零结果|无岗位|无结果", "确认|成功", "记|保存|写入",
+                          reject=r"(?:零产出|零结果|无岗位)[^。]*不记")
+        require_statement(log, "避免|防止|不再", "推荐|重复")
+        require_statement(log, "登记|注册", "查询前|先登记.*再.*查询|查询之前",
+                          reject=r"查询后(?:再)?登记|(?:无需|不必|不用|不再|不)(?:登记|注册)")
+        self.assertIn("--start-round", log)
+
+    def test_only_confirmed_empty_searches_retire_a_cell(self):
+        import ingest
+        from tests.test_a_channel_that_sat_out_the_round_gets_reported import Fake
+        q = "自动化测试"
+        with (Fake([]) as fake, mock.patch.object(ingest, "ROOT", fake.root),
+              redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+            store = fake.root / "users/u/job_scraper/seen_jobs.json"
+            args = ["--user", "u", "--apply"]
+            self.assertEqual(ingest.main(args + ["--start-round", "--expected", "BOSS"]), 0)
+            header, = json.loads(store.read_text(encoding="utf8"))["query_log"]
+            attempt = args + ["--round-id", header["round_id"], "--portal", "boss-browser",
+                              "--query", q, "--city", "上海", "--page", "1"]
+            empty = fake.root / "empty.json"
+            evidence = dict(state="empty", city="上海", query=q, url="https://www.zhipin.com/web/geek/job")
+            empty.write_text(json.dumps(dict(jobs=[], meta=dict(browserSearch=evidence))), encoding="utf8")
+            unverified = fake.root / "unverified.json"
+            unverified.write_text("[]", encoding="utf8")
+            for options, outcome in [(["--outcome", "load_failed"], "load_failed"),
+                                     (["--input", str(unverified), "--confirmed-empty"], "search_unconfirmed"),
+                                     (["--input", str(empty), "--confirmed-empty"], "ok")]:
+                self.assertEqual(ingest.main(attempt + options), 0)
+                doc = json.loads(store.read_text(encoding="utf8"))
+                self.assertEqual(doc["seen"], {})
+                last = doc["query_log"][-1]
+                self.assertEqual((last["query"], last["round_id"]), (q, header["round_id"]))
+                self.assertEqual(last.get("outcome", "ok"), outcome)
+                retired = outcome == "ok"
+                if retired:
+                    self.assertEqual((last["rows"], last["new"]), (0, 0))
+                self.assertEqual((q, "BOSS") in qy.ran(doc), retired)
+                cells = qy.next_cells({}, [(q,)], qy.ran(doc))
+                self.assertEqual((q, "BOSS") not in cells, retired)
 
     def test_the_tool_still_runs_every_round(self):
         """报在收尾那一步 —— 接线断了，这两个检查就永远不会被人看到。"""

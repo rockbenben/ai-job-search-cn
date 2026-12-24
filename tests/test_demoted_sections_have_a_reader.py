@@ -1,34 +1,17 @@
 """检查规则所在章节是否链接到可随仓库交付的说明。"""
-import re
 import subprocess
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from tests._agent_navigation import SECTIONS, destinations, sections
 
-# 用章节内实际消费的路径或命令识别读者。章节标题和链接显示名可以变。
-SECTIONS = {
-    "profile.example/candidate.md": "docs/why/profile-guards.md",
-    "STAGE_NEEDS": "docs/why/profile-guards.md",
-    "plain()": "docs/why/wording.md",
-    "/job-setup --section": "docs/why/guidance.md",
-    "/job-interview": "docs/why/spine.md",
-    "workflows/INDEX.md": "workflows/INDEX.md",
-    "/job-outcome followup": "docs/why/followup.md",
-    "pdftotext": "workflows/reference/cdp-portals.md",
-    "check_links.py": "docs/why/link-check.md",
-    "seen_jobs.json": "docs/why/parallel-dispatch.md",
-    "portal_budget.py": "docs/why/browser-gate.md",
-    "gen_entries.py": "docs/tool-entries.md",
-}
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _pointer_gaps(text: str) -> list[str]:
-    sections = re.split(r"(?m)^#{2,3}\s+", text)[1:]
-    links = [set(re.findall(r"(?:`|\]\()((?:docs|workflows)/[^\s`)]*\.md)(?=`|\))", body))
-             for body in sections]
+    readers = [(body, destinations(body)) for body in sections(text)[1:]]
     return [key for key, dest in SECTIONS.items()
-            if not any(key in body and dest in paths for body, paths in zip(sections, links))]
+            if not any(key in body and dest in paths for body, paths in readers)]
 
 
 def _ignored(rel: str) -> bool:
@@ -71,11 +54,14 @@ class DemotedSectionsHaveAReader(unittest.TestCase):
     def test_links_reach_their_readers(self):
         text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
         self.assertEqual(_pointer_gaps(text), [])
-        # Moving the link elsewhere preserves its count but breaks local discovery.
-        dest = "`docs/why/profile-guards.md`"
-        moved = text.replace(dest, "", 1) + "\n" + dest
-        self.assertEqual(_pointer_gaps(moved), ["profile.example/candidate.md"])
-        self.assertTrue(_pointer_gaps(text.replace(dest, "`docs/why/profile-guards.md.bak`")))
+
+    def test_each_reader_needs_its_own_link(self):
+        for key, dest in SECTIONS.items():
+            with self.subTest(key=key):
+                reader = f"## 示例\n{key}\n"
+                self.assertNotIn(key, _pointer_gaps(reader + f"[详情]({dest})"))
+                for broken in (f"`{dest}.bak`", f"### 其他\n`{dest}`", f"```\n`{dest}`\n```"):
+                    self.assertIn(key, _pointer_gaps(reader + broken))
 
     def test_the_ignore_detector_can_fire(self):
         """`_ignored` 真的认得出被排除的路径。"""

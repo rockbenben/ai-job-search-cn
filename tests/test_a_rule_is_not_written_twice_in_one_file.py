@@ -47,19 +47,34 @@ def _files():
     yield ROOT / "AGENTS.md"
 
 
+def _counts(text, agents=False):
+    from tests._agent_navigation import SECTIONS, sections
+
+    seen = collections.Counter()
+    readers = {}
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    for body in sections(text):
+        local = {dest: key for key, dest in SECTIONS.items() if key in body} if agents else {}
+        for raw in re.split(r"[。！？\n]", body):
+            s = re.sub(r"[\s*`>|#\-]+", "", raw)
+            if len(s) < MIN:
+                continue
+            # 只有不同读者各自需要的纯指路句可重复。带规则的句子照常计数。
+            link = re.fullmatch(r"\s*(?:详?见\s*)?(?:`([^`]+)`|\[[^]]+\]\(([^)]+)\))\s*", raw)
+            key = local.get(link[1] or link[2]) if link else None
+            used = readers.setdefault(s, set())
+            if not key or not used or None in used or key in used:
+                seen[s] += 1
+            used.add(key)
+    return seen
+
+
 def _dupes() -> dict:
-    """`(文件名, 整句) → 出现次数`，只留出现两次以上的。"""
     out = {}
     for p in _files():
         if not p.is_file():
             continue
-        text = re.sub(r"```.*?```", " ", p.read_text(encoding="utf-8"),
-                      flags=re.S)
-        seen = collections.Counter()
-        for raw in re.split(r"[。！？\n]", text):
-            s = re.sub(r"[\s*`>|#\-]+", "", raw)
-            if len(s) >= MIN:
-                seen[s] += 1
+        seen = _counts(p.read_text(encoding="utf-8"), p.name == "AGENTS.md")
         for line, n in seen.items():
             if n > 1:
                 out[(p.name, line)] = n
@@ -77,6 +92,15 @@ class NoSentenceIsWrittenTwiceInOneFile(unittest.TestCase):
         got = [s for s in re.split(r"[。！？\n]", big)
                if len(re.sub(r"[\s*`>|#\-]+", "", s)) >= MIN]
         self.assertGreater(len(got), 100, "切句子那一步八成坏了")
+
+    def test_navigation_does_not_hide_duplicate_rules(self):
+        link = "见 `docs/why/profile-guards.md`。"
+        readers = "## 写入\nprofile.example/candidate.md\n{}\n## 检查\nSTAGE_NEEDS\n{}"
+        for sentence, duplicate in [(link, False), ("必须先检查资料并说明缺项，" + link, True)]:
+            counts = _counts(readers.format(sentence, sentence), agents=True)
+            self.assertEqual(any(n > 1 for n in counts.values()), duplicate)
+        self.assertIn(2, _counts(readers.format(link * 2, link), agents=True).values())
+        self.assertIn(2, _counts(readers.format(link, link)).values())
 
     def test_no_undeclared_duplicate(self):
         bad = sorted(f"{f}：{line[:44]}" for (f, line) in _dupes()

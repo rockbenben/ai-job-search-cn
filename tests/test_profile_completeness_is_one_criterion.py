@@ -276,42 +276,59 @@ class AutoRunsAsFarAsTheProfileAllows(unittest.TestCase):
     README = (ROOT / "README.md").read_text(encoding="utf-8")
 
     def test_the_readme_still_makes_the_promise(self):
-        paragraphs = [p for p in self.README.split("\n\n")
+        from tests._rule_sections import require_statement
+        paragraph, = [p for p in self.README.split("\n\n")
                       if "第二轮" in p and "第三轮" in p and "/job-auto" in p]
-        self.assertEqual(len(paragraphs), 1, "README 要说明按资料进度执行")
-        self.assertIn("排序打分", paragraphs[0])
-        self.assertIn("出投递材料", paragraphs[0])
+        require_statement(paragraph, "第二轮", "排序打分|评分|打分", "/job-auto")
+        require_statement(paragraph, "第三轮", "出投递材料|出材料|生成投递材料", "/job-auto")
 
-    #: 钉的是跨模块契约名（`doctor.` 限定），不是某一行长什么样 ——
-    #: `test_a_guard_pins_behaviour_not_a_line` 的判据就是这条分界。
-    GATE = 'doctor.profile_gaps(udir, "apply")'
+    def checks(self):
+        from tests._rule_sections import auto_preflight
+        return auto_preflight(self.AUTO)
 
     def test_auto_checks_the_apply_tier(self):
-        body = "\n".join(l for l in self.AUTO.splitlines()
-                         if not l.lstrip().startswith(">"))
-        self.assertIn(self.GATE, body,
-                      "job-auto 没判 apply 档 —— 第二轮答完的用户会在抓完评完之后"
-                      "才被 /job-apply 拒绝，正是它自己那段「半成品」警告描述的样子")
+        for stage in ("rank", "apply"):
+            self.assertRegex(self.checks(), rf"""doctor\.profile_gaps\(\s*udir,\s*["']{stage}["']\s*\)""")
 
     def test_auto_degrades_instead_of_stopping(self):
-        """判了之后要「跳过出材料」，不是「停止」——那是和 rank 档不同的处理。"""
-        i = self.AUTO.index(self.GATE)
-        seg = self.AUTO[max(0, i - 400): i + 400]
-        self.assertIn("不停", seg, "apply 档缺的处理写成了停 —— 那就不是按档跑，是按最高档挡")
-        self.assertIn("跳过", seg, "没说出材料那一段要跳过")
+        from tests._rule_sections import require_statement
+        from auto_progress import next_step
+        self.checks()
+        plan = next(p for p in self.AUTO.split("\n\n") if "auto_progress.py --plan" in p)
+        require_statement(plan, "--rank-only", "资料", "评")
+        state = dict(target=2, ranked=1, complete=False, stop_search=True)
+        search = dict(rounds=[], missing=[], stop_empty=False, stop_paging=False)
+        self.assertEqual(next_step(state, search)["action"], "review_materials")
+        self.assertEqual(next_step(state, search, rank_only=True)["action"], "scrape")
+        state["ranked"] = 2
+        done = next_step(state, search, rank_only=True)
+        self.assertEqual((done["action"], done["reason"], done["batch"]), ("finish", "target", []))
 
     def test_the_skip_names_a_command(self):
-        """`AGENTS.md`「每一处引导都要写出该敲的命令」——补第三轮得给命令。"""
-        i = self.AUTO.index(self.GATE)
-        seg = self.AUTO[i: i + 900]
-        self.assertIn("/job-setup --section boundaries", seg)
+        from unittest.mock import patch
+        for missing, command in [("明确的能力边界", "/job-setup --section boundaries"),
+                                 ("职业目标", "/job-setup")]:
+            with patch.object(doctor, "still_template", side_effect=lambda u, f, title: title == missing):
+                self.assertEqual(doctor.profile_gaps(ROOT, "rank")["block"], [])
+                gaps = doctor.profile_gaps(ROOT, "apply")["block"]
+            self.assertEqual(gaps, [missing])
+            self.assertEqual(doctor.fix_for(gaps), command)
+            line, = [line for line in self.checks().splitlines() if missing in line]
+            self.assertRegex(line.replace("`", ""), re.escape(command) + r"(?!\s+--|\w)")
 
-    def test_the_unconditional_line_names_the_exception(self):
-        """「出材料（无条件）」那一行要把这个例外写进去 —— 不然执行者读到
-        那一行照样跑，前置检查白判。"""
-        line = next(l for l in self.AUTO.splitlines() if l.startswith("出材料（**无条件**"))
-        self.assertIn("资料没到", line,
-                      "出材料那一行仍是纯「无条件」—— 前置检查判了却没人听")
+    def test_materials_step_observes_both_exceptions(self):
+        from tests._rule_sections import material_entry
+        self.assertIn("--rank-only", material_entry(self.AUTO))
+
+    def test_preflight_rejects_reversed_decisions(self):
+        from tests._rule_sections import auto_preflight
+        rank = 'profile/candidate.md doctor.profile_gaps(udir, "rank") 的 block 非空则停止。'
+        apply = '跳过出材料，继续评分和抓岗，条件为 doctor.profile_gaps(udir, "apply") 的 block 非空。'
+        auto_preflight(rank + apply)
+        for invalid in (rank.replace("停止", "不停") + apply, rank + apply.replace("继续", "停止"),
+                        rank + apply.replace("跳过", "不跳过"), rank + apply.replace("非空", "为空")):
+            with self.assertRaises(AssertionError):
+                auto_preflight(invalid)
 
 
 if __name__ == "__main__":

@@ -43,22 +43,43 @@ EVAL = (ROOT / "workflows" / "reference"
         / "04-job-evaluation.md").read_text(encoding="utf-8")
 
 
-from tests._rule_sections import section
+from tests._rule_sections import require_statement, section
 
 
 class LiveExclusionRules(unittest.TestCase):
     def test_exclusion_totals_are_computed_per_user_rule(self):
-        rule = section(RANK, "profile/candidate.md", "明确排除", "python tools/audit_pipeline.py", "理由", "排除条目|按条目|逐项")
-        self.assertNotRegex(rule, r"\d+\s*/\s*\d+")
-        self.assertRegex(rule, r"(?:每条|每一条|逐条).{0,14}(?:理由|原因)")
-        self.assertRegex(rule, r"(?:分组|按条目|逐项).{0,20}(?:多少|数量|个岗)")
-        self.assertRegex(rule, r"他能改|本人.{0,6}改|用户.{0,6}(?:决定|调整)")
-        self.assertRegex(rule, r"现算|实时|当前|重算")
-        name, = [n for n, fn in ap.CHECKS if fn is ap.check_which_exclusion_costs_the_most]
-        self.assertIn(name.split("：")[-1], rule)
+        rule = section(RANK, "profile/candidate.md", "明确排除", "明确的能力边界",
+                       "分组|按条目|逐项|各项|每项", "python tools/audit_pipeline.py")
+        self.assertNotRegex(rule, r"\d+\s*/\s*\d+|\d+\s*个岗")
+        require_statement(rule, "每一?条|逐条|逐岗|每份", "理由|原因", "依据|追溯|找到",
+                          reject=r"(?:无需|不必|不用|不再)[^。]*?(?:理由|原因)|理由可省")
+        require_statement(rule, "分组|按条目|逐项|各项|每项", "多少|数量|个岗|岗位数",
+                          "现算|实时|当前|重算|即时|动态", reject="沿用历史|固定数量")
+        require_statement(rule, r"(?:他|本人|用户)(?:自己|自行|可以|有权|能|可|来)*(?:改|决定|调整|放宽)",
+                          reject=r"(?:不得|不能|不可|无权)(?:自行)?(?:改|调整|放宽)")
         guide = section(EVAL, "tools/audit_pipeline.py", "明确排除", "依据格")
-        self.assertRegex(guide, r"依据.{0,20}(?:原话|原文)")
-        self.assertRegex(guide, r"(?:写不出|缺少|无法).{0,12}不判\s*FAIL")
+        require_statement(guide, "依据格", "原话|原文", "资料")
+        require_statement(guide, "写不出|缺少|无法|没有依据|无依据", r"(?:不判|不得判|不能判|禁止判)\s*FAIL",
+                          reject=r"(?:写不出|缺少|无法|无依据)[^。]*仍判\s*FAIL")
+
+    def test_registered_audit_recomputes_the_leading_rule(self):
+        from unittest.mock import patch
+        name, = [n for n, fn in ap.CHECKS if fn is ap.check_which_exclusion_costs_the_most]
+        rules = ["跨城搬迁", "英语面试"]
+        for count in (13, 6):
+            reasons = [rules[0]] * count + [rules[1]] * (20 - count)
+            seen = {i: dict(rank_verdict=f"硬门 FAIL (候选人明确排除（{reason}）)")
+                    for i, reason in enumerate(reasons)}
+            seen[20] = dict(rank_verdict="硬门 FAIL (学历)")
+            with (patch.object(ap._cli, "pick_user", return_value="demo"),
+                  patch.object(ap, "_exclusion_entries", return_value=rules),
+                  patch.object(ap, "_exclusion_profile", return_value="\n".join(rules))):
+                (_, label, report), = ap.check_which_exclusion_costs_the_most(seen, {})
+            self.assertEqual(name.split("：")[-1], label)
+            for rule in rules:
+                self.assertRegex(report, rf"{rule}[^。；\d]*{reasons.count(rule)}\b")
+            first, second = sorted(rules, key=reasons.count, reverse=True)
+            self.assertLess(report.index(first), report.index(second))
 
     def test_counts_follow_the_current_sample(self):
         from tests.test_reference_behavior import _cli
@@ -79,7 +100,10 @@ class TheLiveCheckReallyGivesBoth(unittest.TestCase):
         return got[0][2]
 
     def test_it_gives_the_total(self):
-        self.assertRegex(self._msg(), r"\d+ 个岗死在「你自己划的排除」这道门上")
+        seen, _ = ap.load(user_or_skip())
+        n = sum(ap._gate_of_verdict(e.get("rank_verdict")) == "候选人明确排除"
+                and "FAIL" in str(e.get("rank_verdict")) for e in seen.values())
+        require_statement(self._msg(), rf"(?<!\d){n}\s*个岗", "排除", "死在|淘汰|未过|不满足")
 
     def test_it_gives_the_unlabelled_count(self):
         """**「有没有未标注的」自己算，别看消息里有没有那句话。**
@@ -99,8 +123,7 @@ class TheLiveCheckReallyGivesBoth(unittest.TestCase):
         if not blank:
             self.assertNotIn("个岗只写了「明确排除」", m)
             return
-        self.assertIn(str(blank), m, "没报出有多少个没写是哪一条")
-        self.assertRegex(m, r"另有 \d+ 个岗只写了「明确排除」")
+        require_statement(m, rf"(?<!\d){blank}\s*个岗", "只写|未注明|未标注|没说", "排除")
 
     def test_it_gives_the_per_entry_breakdown(self):
         """这是它比一个总数多给的东西，也是两处指过来的理由。"""

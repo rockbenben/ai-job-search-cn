@@ -124,12 +124,18 @@ class TheReadOnlyListIsNotCappedByTheCli(unittest.TestCase):
             self.skipTest("这台机器上没有要补 JD 的岗")
         self.assertIn("通道上限", out, "没有按通道给出本轮该取几个")
         self.assertIn("本轮取", out)
-        # **抬头那句也要在。** 只查上面两个词的话，删掉抬头、留着数据行
-        # 照样能过 —— 变异 ④ 实测就是这么钻过去的（2026-09-02）。
-        # 那句抬头是这几个数的出处，读的人靠它知道这不是拍的。
-        self.assertIn("通道决定批大小", out,
-                      "没写这几个数的出处 —— 读的人会以为是拍的")
+        self.assert_batch_reference(out)
         self.assertIn("合计", out, "没给这一轮的总数")
+
+    def assert_batch_reference(self, out):
+        import re
+        from tests._rule_sections import raw_section
+        label, = re.findall(r"job-rank\.md`?\s*「([^」]+)」", out)
+        rank = (ROOT / "workflows/job-rank.md").read_text(encoding="utf8")
+        body = raw_section(rank, "--fetch", "RATE_LIMITED", "detail", "浏览器")
+        heading = rank[:rank.index(body)].rstrip().splitlines()[-1]
+        self.assertIn(label, heading.replace("*", ""))
+        self.assertLess(out.index(label), out.index("通道上限"))
 
     def test_detail_hold_sets_channel_batch_to_zero_in_browser_list(self):
         import contextlib
@@ -157,6 +163,7 @@ class TheReadOnlyListIsNotCappedByTheCli(unittest.TestCase):
                   contextlib.redirect_stdout(buf)):
                 self.assertEqual(fd.main(["--user", "u", "--browser-list"]), 0)
             out = buf.getvalue()
+            self.assert_batch_reference(out)
             self.assertIn("本轮取 0", out)
             self.assertIn("详情页暂停", out)
             self.assertIn("合计 0 个", out)

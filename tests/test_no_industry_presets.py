@@ -213,8 +213,10 @@ class ExpandDoesNotNamePlatforms(unittest.TestCase):
     def test_the_rule_is_still_stated_in_the_file(self):
         """控制用例：这条规则是文件自己立的，它没了本测试就失去依据。"""
         t = self.EXPAND.read_text(encoding="utf-8")
-        self.assertIn("不要按平台清单去找", t,
-                      "expand.md 里那条「不要按平台清单去找」不见了——本测试失去依据")
+        from tests._rule_sections import require_statement, section
+        rule = section(t, "profile/candidate.md", "URL", "平台清单|平台列表")
+        require_statement(rule, "平台清单|平台列表", "不要按|不得按|禁止按|不按|不依赖")
+        require_statement(rule, "缺链接|无链接|没有链接", "跳过", "注明|说明|标明")
 
     def test_no_platform_names_in_the_lookup_list(self):
         t = self.EXPAND.read_text(encoding="utf-8")

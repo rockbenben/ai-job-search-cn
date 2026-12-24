@@ -182,10 +182,6 @@ class TheAuditCanActuallySeeIt(unittest.TestCase):
         self.assertIn("/job-apply <职位链接>", seg)
         self.assertNotIn("/job-rank --all", seg)
 
-    def test_it_points_at_the_framework_section(self):
-        i = AUDIT.index('"年限门挡掉的其实是领域经验"')
-        self.assertIn("年限门：那个数带不带领域限定", AUDIT[i:i + 900])
-
     def test_the_old_punt_is_gone(self):
         """那句「这里判不了，不报、也不计入」是这一整档消失的原因。
 
@@ -256,6 +252,16 @@ class TheCheckItselfEmitsIt(unittest.TestCase):
             [("甲公司_某岗", "FAIL", "「5 年以上 SaaS/企业级产品经验」——SaaS 域为零")],
             self.SEEN)
         self.assertIn("年限门挡掉的其实是领域经验", [t for _, t, _ in got])
+
+    def test_it_points_at_the_framework_section(self):
+        got = self._run([("甲公司_某岗", "FAIL", "「5 年以上 SaaS/企业级产品经验」——SaaS 域为零")],
+                        self.SEEN)
+        msg, = [m for _, _, m in got if "/job-apply" in m]
+        label, = re.findall(r"04(?:-job-evaluation\.md)?\s*(?:的)?「([^」]+)」", msg)
+        from tests._rule_sections import raw_section
+        rule = raw_section(EVAL, "总年限", "领域限定", "FLAG", "N 年以上工作经验")
+        heading = EVAL[:EVAL.index(rule)].rstrip().splitlines()[-1]
+        self.assertIn(label, heading.replace("*", ""))
 
     def test_a_bare_one_is_not_reported(self):
         """裸年限确实是门。第一版少了限定词那一半条件，变异实测活了下来。"""

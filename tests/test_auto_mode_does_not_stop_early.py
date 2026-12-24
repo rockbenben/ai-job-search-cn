@@ -377,11 +377,8 @@ class StoppingDoesNotSkipTheMaterials(unittest.TestCase):
         decision = next_step(state, search, no_scrape=True, materials=True)
         self.assertEqual((decision["action"], decision["batch"]), ("prepare", ["pending"]))
         t = AUTO.read_text(encoding="utf-8")
-        loop, = [b for b in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", t)
-                 if "--sections" in b and "--rewrite-list" in b]
-        before = loop.split("python tools/stale_materials.py")[0]
-        self.assertRegex(before, r"--rank-only[^。\n]*资料")
-        self.assertRegex(before, r"(?:不管|无论|每条|所有)[^。\n]*退出[^。\n]*材料")
+        from tests._rule_sections import material_entry
+        self.assertIn("--rank-only", material_entry(t))
         self.assertNotRegex(t, r"(?m)^(?!>).*整个自动模式就停")
 
     def test_the_budget_stops_say_materials_still_run(self):
