@@ -40,7 +40,7 @@
 
 `/job-setup` 分四轮，每轮说明现在能做什么。各流程按 `tools/doctor.py` 的 `STAGE_NEEDS` 检查当前阶段，
 只在缺少 `block` 项时停止，缺 `warn` 项说明影响并继续。不要用整份资料的 `profile_ready` 拦截。
-`candidate.md` 不存在时引导 `/job-setup`，禁止从 `profile.example/` 读取候选人事实。
+禁止从 `profile.example/` 读取候选人事实。
 分阶段检查的原因见 `docs/why/profile-guards.md`。
 
 ## 全局安全铁律：个人数据绝不外泄到不可信目标
@@ -128,11 +128,9 @@ python tools/doctor.py
 
 ### 跟进归用户，工具不催
 
-用户自行决定是否跟进，见 `docs/why/followup.md`。
+用户自行决定是否跟进（`docs/why/followup.md`）。
 
-- **终端与面板的「下一步」都不提投递与回音**，状态照常按流水线判：
-  有材料没发 → 先发；没有 → `/job-auto` 接着抓。
-- 名单见底时补货优先于先发（`SHORTLIST_FLOOR`）。
+- **终端与面板的「下一步」都不提投递与回音**。名单见底（`SHORTLIST_FLOOR`）或没有待发材料时先用 `/job-auto` 补货，否则先发。
 - 保留 `/job-outcome followup` 和 `/job-html-report` 的回复率与转化统计，不主动催跟进。
 
 ### 修改投递状态
@@ -155,7 +153,7 @@ python tools/doctor.py
 | Gmail 读取 | mcp__claude_ai_Gmail__*（Connectors 连接 Gmail） | 无 → `workflows/job-gmail-sync.md` 全流程跳过并说明原因 |
 | Notion 写入 | Notion MCP（OAuth） | 无 → `workflows/job-notion-sync.md` 全流程跳过并说明原因 |
 | 浏览器取数与页面操作（含登录态） | 按「执行时自动选择浏览器」选择工具并核实账号，见 `workflows/reference/cdp-portals.md` | `site:` 域名限定搜索兜底（见 `workflows/job-scrape.md`） |
-| PDF 编译与文本层校验 | typst compile / `pdftotext -layout -enc UTF-8`。`-enc UTF-8` 不是可选的，避免中文 Windows（cp936）出现「没有汉字」的假警报。可用 `tools/verify_pdf.py <pdf> --cjk --contains <手机号>` 查乱码、汉字占比和联系方式 | 无 typst → 交付 .typ 源文件并说明编译方法 |
+| PDF 编译与文本层校验 | typst compile / `pdftotext -layout -enc UTF-8`。中文 Windows 必须指定 `-enc UTF-8`，避免乱码造成误判。可用 `tools/verify_pdf.py <pdf> --cjk --contains <手机号>` 查乱码、汉字占比和联系方式 | 无 typst → 交付 .typ 源文件并说明编译方法 |
 
 ### 取数渠道的顺位
 
@@ -164,9 +162,9 @@ python tools/doctor.py
 3. **CDP 调试连接** —— 直控工具不可用时先用已连接的 CDP，最后才用 CDP 代理（如 `web-access`）。
 4. **`site:` 域名限定网络搜索** —— 都没有时的兜底，信息更少，要如实说明。
 
-BOSS 直聘、前程无忧、智联无可用的免登录 API，直接进第 2 层。不得为获取接口破解反爬，绕过 WAF 或反爬挑战不做。依据见 `workflows/reference/cdp-portals.md`「顺位的逐家实测」。
+BOSS 直聘、前程无忧、智联无可用的免登录 API，直接进第 2 层。禁止绕过 WAF 和反爬挑战。依据见 `workflows/reference/cdp-portals.md`「顺位的逐家实测」。
 
-按平台给了什么选择渠道。`/job-add-portal` 先核实公开 API。「浏览器能力」不是这个仓库要你装的东西，别列为缺失项。
+`/job-add-portal` 先核实平台公开 API。浏览器能力不列为缺失项。
 
 `tools/check_links.py` 只复核链接，不走上述顺位，不用登录态、不占抓取额度、不抓 JD。无权限跳到通用页不能判下线。不确定时保留复核入口，不改状态。见 `docs/why/link-check.md`。
 
