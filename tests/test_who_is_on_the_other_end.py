@@ -210,20 +210,21 @@ class TheTableSaysWhatChanges(unittest.TestCase):
 class TheApplyStepUsesIt(unittest.TestCase):
 
     def _seg(self) -> str:
-        i = APPLY.index("### 1.5b 对话方是谁")
-        return APPLY[i:APPLY.index("### 1.5c", i)]
+        section, = [s for s in re.split(r"(?m)^### ", APPLY) if "_cli.counterpart_of(" in s]
+        return section
 
     def test_it_calls_the_shared_judge(self):
-        self.assertIn("_cli.counterpart_of(recruiterTitle, isHeadhunter)", self._seg())
+        self.assertRegex(self._seg(), r"_cli\.counterpart_of\(\s*recruiterTitle\s*,\s*isHeadhunter\s*\)")
 
     def test_it_lists_three_buckets(self):
         seg = self._seg()
         for k in ("猎头", "HR", "用人方"):
             with self.subTest(k=k):
-                self.assertIn(f"| **{k}**", seg)
+                self.assertRegex(seg, rf"(?m)^\|\s*\**{k}\**\s*\|")
 
     def test_it_points_at_the_full_table(self):
-        self.assertIn("渠道判定：猎头 / HR / 用人方本人", self._seg())
+        self.assertIn("06-outreach-templates.md", self._seg())
+        self.assertRegex(self._seg(), r"猎头\s*/\s*HR\s*/\s*用人方")
 
     def test_the_header_line_offers_all_four_answers(self):
         """产出物头部那一行要摆得下「认不出」，否则执行者只能硬填一个。"""
@@ -233,7 +234,9 @@ class TheApplyStepUsesIt(unittest.TestCase):
                 self.assertIn(k, line)
 
     def test_step_zero_now_fetches_the_field(self):
-        self.assertIn("`isHeadhunter`、`recruiterTitle`、`description` 等字段", APPLY)
+        command = APPLY.split("cli.ts detail", 1)[1].split("\n2.", 1)[0]
+        for field in ("isHeadhunter", "recruiterTitle", "description"):
+            self.assertIn(field, command)
 
 
 class GreetingContent(unittest.TestCase):
@@ -250,16 +253,16 @@ class GreetingContent(unittest.TestCase):
                 self.assertEqual(bool(problems_in("## 打招呼开场白\n" + body)), rejected)
 
     def test_salary_and_availability_are_independent(self):
-        for body, category in (("我期望年包一百万。", "先谈钱"), ("我随时到岗。", "抢答到岗时间")):
-            with self.subTest(body=body):
-                self.assertEqual({c for c, _ in _cli.greeting_hits(body)}, {category})
+        pay, arrival = "我期望年包一百万。", "我随时到岗。"
+        def categories(body):
+            return {c for c, _ in _cli.greeting_hits(body)}
 
-    def test_the_banned_sentence_really_trips_them(self):
-        """现算：照旧写法写一句，两条禁令都得命中。否则上面那句因果是空话。"""
-        bad = "您好，我已离职、随时到岗，期望 45-60k。"
-        cats = {c for c, _w in _cli.greeting_hits(bad)}
-        self.assertIn("先谈钱", cats)
-        self.assertIn("抢答到岗时间", cats)
+        salary, availability = categories(pay), categories(arrival)
+        self.assertEqual(len(salary), 1)
+        self.assertEqual(len(availability), 1)
+        self.assertTrue(salary.isdisjoint(availability))
+        self.assertEqual(categories("您好，我已离职、随时到岗，期望 45-60k。"),
+                         salary | availability)
 
 
 class ThePanelSaysItWhereHeCopies(unittest.TestCase):

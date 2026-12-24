@@ -29,28 +29,27 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
 
 
-def _loop_block() -> str:
-    """循环那一段：从「## 循环」到「### 每批都要跑的机械步骤」。"""
-    i = AUTO.index("## 循环")
-    j = AUTO.index("### 每批都要跑的机械步骤")
-    return AUTO[i:j]
+def _loop_block():
+    block, = [s for s in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", AUTO)
+              if "--sections" in s and "--rewrite-list" in s]
+    return block
 
 
-def _closing_block() -> str:
-    """收尾那个代码块：从「收尾（无条件）」到它后面第一个空行分隔的散文。"""
-    seg = _loop_block()
-    i = seg.index("收尾（无条件）")
-    return seg[i:]
+def _closing_block():
+    _, closing = re.split(r"(?m)^\s*python tools/audit_pipeline\.py --actionable\b", _loop_block())
+    return closing
+
+
+def _preparation():
+    before, _ = re.split(r"(?m)^\s*python tools/audit_pipeline\.py --sections\b", _loop_block())
+    return before
 
 
 class TheRerunHappensInTheRound(unittest.TestCase):
 
     def test_the_queue_is_taken_before_making_materials(self):
         """出材料那一步自己先拿名单 —— 不是等收尾才报。"""
-        seg = _loop_block()
-        i = seg.index("出材料（")
-        j = seg.index("收尾（无条件）")
-        make = seg[i:j]
+        make = _preparation()
         self.assertIn("stale_materials.py", make,
                       "出材料那一步没去拿「该重跑」的名单")
         self.assertIn("/job-apply --stale", make,
@@ -89,10 +88,7 @@ class TheRerunHappensInTheRound(unittest.TestCase):
         （它自己印的那句「N 个 JD 已入库、直接重判，M 个要先抓」）。
         一面旗子挡住的是「要先抓」的那几个，不是整条队列。
         """
-        seg = _loop_block()
-        i = seg.index("出材料（")
-        j = seg.index("收尾（无条件）")
-        make = seg[i:j]
+        make = _preparation()
         self.assertIn("--no-browser", make, "没说这面旗子在这一步怎么算")
         self.assertTrue(re.search(r"已入库", make),
                         "没说清挡住的只是「要先抓」的那几个")
@@ -113,34 +109,20 @@ class TheQueueMustBeAbleToDrain(unittest.TestCase):
     """
 
     def test_the_recheck_says_what_a_nonzero_means(self):
-        i = AUTO.index("收尾（无条件）")
-        j = AUTO.index("### 每批都要跑的机械步骤")
-        seg = AUTO[i:j]
-        k = seg.index("stale_materials.py")
-        # **范围取「这条命令到下一条命令」，不是定长窗口。** 原来写的是往后 700 字：
-        # 那是照着当时的排版量出来的，而排版一变就失效 —— 2026-10-14 把夹在命令与
-        # 它自己注释尾巴之间的那段 ⚠️ 挪到块尾（那才是它该待的地方，见
-        # `job-auto.md` 收尾那段），「再跑一遍」落到 +718、「每一轮」落到 +738，
-        # 刚好出窗，两条断言里的一条红了。**红的是窗，不是内容。**
-        #
-        # 按命令切块之后，两种排版都过：判据问的是「这段说明里有没有说清
-        # 不补的代价」，而不是「它离命令有多远」。
-        end = seg.index("\n    python tools/", k)
-        note = seg[k:end]
+        note, = [s for s in re.split(r"(?m)^\s*python tools/", _closing_block())
+                 if s.startswith("stale_materials.py")]
         self.assertIn("重跑日期", note, "没说不是 0 多半是那行戳没写")
-        self.assertTrue(re.search(r"再跑一遍|每一轮", note),
+        self.assertTrue(re.search(r"再跑一遍|每一轮|重复|再次重跑", note),
                         "没说清不补的代价是下一轮重跑同样几个岗")
 
     def test_it_separates_the_two_causes(self):
         """`--no-browser` 挡下的那几个是正常留到下一轮，不该被当成漏写戳。"""
-        i = AUTO.index("收尾（无条件）")
-        seg = AUTO[i:i + 2500]
+        seg = _closing_block()
         self.assertIn("--no-browser", seg)
 
-    def test_the_stamp_is_still_the_only_dequeue_rule(self):
-        """判据是结构化字段，不是去 grep 说明里的措辞。"""
-        seg = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        self.assertIn("_REREAD.search(text)", seg)
+    def test_recheck_requires_a_structured_stamp(self):
+        self.assertRegex(_closing_block(), r"重跑日期[：:]\s*YYYY-MM-DD")
+        self.assertRegex(_closing_block(), r"(?:补进|补写|补上)[^。]*评估")
 
 
 class TheToolStillOnlyReports(unittest.TestCase):

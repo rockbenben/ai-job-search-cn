@@ -134,22 +134,30 @@ class TheWriterListIsDerived(unittest.TestCase):
         stale = sorted(set(NOT_A_WRITER) - self._mentions())
         self.assertEqual(stale, [], f"这几条豁免已经没有对应的正文了：{stale}")
 
-    def test_the_rule_still_names_three(self):
-        """守卫的名单与 `AGENTS.md` 那句枚举必须同时过期，不能只过期一个。
+    @staticmethod
+    def declared(body):
+        paragraphs = re.split(r"\n\s*\n", body)
+        rows = [p for p in paragraphs if not p.startswith(">") and "/job-" in p
+                and re.search(r"写|更新|维护|修改|建档", p)]
+        row, = rows
+        return re.findall(r"/(job-[a-z-]+)\b", row)
 
-        **只看那句枚举本身**，不看它后面那一整节：`/job-rank` 在下面的实测
-        段落里还会再出现一次（「`/job-rank` 则自造了两个「补充确认」小节」），
-        按整节找的话，把它从枚举里删掉这条照样绿 —— 变异当场照出来的。
-        """
-        t = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        i = t.index("**三条命令都会写这一个文件**")
-        line = t[t.rindex("\n\n", 0, i):i]      # 枚举那一句，到这半句为止
+    def test_declared_writers_match_the_actual_workflows(self):
+        from tests._workflow_rules import rule
+        body = rule((ROOT / "AGENTS.md").read_text(encoding="utf-8"), "writers")
+        writers = self.declared(body)
+        self.assertCountEqual(writers, WRITERS)
+        self.assertEqual({f"{w}.md" for w in writers}, self._mentions() - set(NOT_A_WRITER))
+        self.assertRegex(body, r"(?:按|以|用|遵循)[^。]*profile\.example/candidate\.md")
+        self.assertRegex(body, r"日期[^。]*来源|来源[^。]*日期")
+
+    def test_other_mentions_do_not_register_a_writer(self):
+        row = "共同维护资料的命令有 " + "、".join("/" + w for w in WRITERS)
+        self.assertCountEqual(self.declared(row), WRITERS)
         for w in WRITERS:
-            with self.subTest(w):
-                self.assertIn(f"/{w}", line,
-                              f"AGENTS.md 那句枚举不再点名 {w}：{line.strip()}")
-        self.assertEqual(len(re.findall(r"`/job-[a-z]+`", line)), len(WRITERS),
-                         f"枚举里的条数和 WRITERS 对不上：{line.strip()}")
+            missing = row.replace("/" + w, "") + "\n\n> /" + w + " 以前也写入"
+            self.assertNotIn(w, self.declared(missing))
+            self.assertNotEqual(sorted(self.declared(row + " /" + w)), sorted(WRITERS))
 
 
 if __name__ == "__main__":

@@ -161,20 +161,15 @@ class BrowserPlan(unittest.TestCase):
 class TheOrderOfChannelsBacksItUp(unittest.TestCase):
     """「除了猎聘，其余只有浏览器这条路」不是我们的说法，是取数顺位写着的。"""
 
-    def test_agents_puts_the_browser_second(self):
-        i = AGENTS.index("### 取数渠道的顺位")
-        seg = flat(AGENTS[i:i + 1800])
-        self.assertRegex(seg, r"平台自己的公开 API")
-        self.assertRegex(seg, r"2\.\s*\*\*浏览器扩展与直控工具")
-
-    def test_agents_says_the_other_three_have_no_free_api(self):
-        i = AGENTS.index("### 取数渠道的顺位")
-        seg = flat(AGENTS[i:i + 1800])
-        self.assertRegex(seg, r"这三家没有可用的免登录 API")
-
-    def test_the_machine_row_cites_that_order(self):
-        self.assertRegex(flat(machine_table()),
-                         r"除了猎聘有免登录接口，其余三家本来就只有这条路")
+    def test_browser_fallback_matches_the_site_policy(self):
+        from tests._workflow_rules import rule, sections
+        ladder, = [s for s in sections(rule(AGENTS, "capabilities"), 3) if "job-add-portal" in s]
+        tiers = re.findall(r"(?m)^(\d+)\.\s*(.+)", ladder)
+        self.assertEqual([n for n, _ in tiers], ["1", "2", "3", "4"])
+        self.assertRegex(tiers[0][1], r"公开\s*API")
+        self.assertRegex(tiers[1][1], r"浏览器.*直控")
+        self.assertRegex(ladder, r"BOSS[^。]*前程无忧[^。]*智联[^。]*(?:无|没有)[^。]*免登录\s*API")
+        self.assertRegex(machine_table(), r"猎聘[^。]*免登录[^。]*(?:其余三家|其他平台)[^。]*(?:这条路|浏览器)")
 
 
 if __name__ == "__main__":

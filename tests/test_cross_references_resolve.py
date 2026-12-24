@@ -215,34 +215,83 @@ def _plain(text: str) -> str:
     return text
 
 
+# Existing references name a topic. Resolve each against the relevant section,
+# not against a copy of the reference or an unrelated mention in the target.
+_AGENT_TOPICS = {
+    "users": r"(?:## )?活动用户与多用户",
+    "writers": r"(?:往 candidate.md 里写东西：)?小节名以模板为准|一条规则只贴在一个写手身上(?:，另外两个照样会犯)?",
+    "stages": r"资料没填完是分档的(?:，不是一个整体判断)?",
+    "privacy": r"全局安全铁律",
+    "startup": r"会话开始(?:：先跑自检)?",
+    "wording": r"给用户看的措辞|未解释的英文码|内部词不要搬到台面上",
+    "daily": r"一次跑到头(?:：只有三条命令)?",
+    "entries": r"工具特化",
+    "capabilities": r"能力对照表",
+}
+
+# Full matches prevent an invented section with a familiar prefix from resolving.
+# The patterns on the right must all hold in ONE section of the named document.
+_RULE_LINKS = {
+    "AGENTS.md": (
+        (r"每一处引导都要写出该敲的命令", "完整|可执行", "<Cmd>", "/job-rank"),
+        (r"命令形式按当前工具给，只给一种", "JOBS_CODE_TOOL", r"\$job-auto", "一种|单一"),
+        (r"一条引导对应一条命令", "一条.{0,8}一条|每次.{0,6}一个", "<Cmd>"),
+        (r"等", "等", "下一步", "<Cmd>"),
+        (r"取数渠道的顺位", r"1\..*公开.*API", r"2\..*浏览器", r"3\..*CDP", r"4\..*site:"),
+        (r"浏览器不设任何自定的闸门", "portal_budget.py", "限流", "验证码", "权限"),
+        (r"只有一处要人(?:：投出去那一下)?", "--submit", "--limit", "当次|本次", "默认.{0,30}(?:本人|用户|要人|手动)"),
+        (r"跟进归用户，工具不催", "/job-outcome followup", "SHORTLIST_FLOOR", "不主动|自行|不催"),
+        (r"命令怎么自动衔接(?:（谁接谁，断点在哪）)?", "/job-scrape", "/job-rank --auto", "/job-apply", "--submit"),
+        (r"有一件事不必回命令行", "tools/serve.py", "/job-outcome", "撤销"),
+        (r"唯一权威来源", "唯一.{0,5}(?:来源|正本)", "docs/tool-entries.md"),
+    ),
+    "job-auto.md": (
+        (r"什么归机器，什么永远归人", "用户.{0,6}知道", "后果.{0,10}承担"),
+        (r"归机器", "writeback --apply", "export_web_data", "prescreen"),
+        (r"存档是事实源，工具不单边篡改", "冲突", "writeback", "拒收|拒绝|不.*改"),
+        (r"补货", "/job-scrape --no-rank", "portals.json"),
+        (r"单独看一个仍然可以", r"/job-apply\s+<职位链接>", "jd_store.py --show"),
+        (r"总账末尾", "/job-refresh", "材料", "刷新"),
+    ),
+    "job-apply.md": (
+        (r"按档批量", "/job-apply --top", "/job-apply 全部", "/job-apply 可以考虑"),
+        (r"### 后续步骤", "/job-outcome", "/job-interview"),
+        (r"behavioral\.md 未填时：降级，不中止", "behavioral.md", "跳过|略过", "语域|语气"),
+        (r"第 5 步", "templates/active-cv.md", "templates/active-cover-letter.md"),
+    ),
+    "job-scrape.md": (
+        (r"谁在等它", "recruiterSurname", "recruiterTitle", "contact_person"),
+        (r"抓取按渠道枚举，不按平台枚举", "portal_budget.py --round", "--no-browser"),
+        (r"开抓前先看一眼有没有把大头关掉", "portal_budget.py", "勾选|关掉"),
+        (r"跑过就要留痕", "query_log", "登记", "轮次"),
+    ),
+    "job-rank.md": (
+        (r"Step 2 回传的每个字段，落在哪", "hard_gates", "rank_breakdown", "gate_fail_reason"),
+        (r"通道决定批大小(?:，不是拍一个数)?", "--fetch", "CLI", "浏览器"),
+        (r"FLAG 判完，结论落到哪个字段", "学历待确认", "学历已核", "rank_breakdown"),
+        (r"不要动 job_search_tracker\.csv", "job_search_tracker.csv", "不要动|不写|不修改|禁止"),
+        (r"Step 4：写回状态|校验并写回本批评分", "rank_breakdown", "职责复核", "条件差异", "排除依据"),
+    ),
+    "job-setup.md": ((r"教育背景", "Section 2", "教育背景", "培养方式"),),
+}
+
+
+def _resolves(filename, label, text):
+    from tests._workflow_rules import identify, includes, sections
+    label = _plain(label)
+    if filename == "AGENTS.md":
+        for key, alias in _AGENT_TOPICS.items():
+            if re.fullmatch(alias, label):
+                return any(identify(s) == key for s in sections(text))
+    for alias, *conditions in _RULE_LINKS.get(filename, ()):
+        if re.fullmatch(alias, label):
+            blocks = re.split(r"(?m)^#{1,4}[ \t]+", text)
+            return any(includes(block, *conditions) for block in blocks)
+    # A literal quote with no declared topic must still have a verifiable source.
+    return label in _plain(text)
+
+
 class SectionCitationsResolve(unittest.TestCase):
-    """引了别的文件的某一节，那一节得真的在那个文件里。
-
-    `FilePathsResolve` 管的是**文件**指不指得到，这里管**文件里那一节**。
-    此前没有任何东西验后者 —— 而「自称出处、出处里查无此话」是本仓库反复
-    栽的一类：一条规则被执行着、被测试引用着，却从没写进它自称的那份正本。
-
-    实测 2026-08-24 全仓库 194 处这类引用，剥掉标记后指不到的 3 处：
-
-        tests/test_gap_split.py       → AGENTS.md ·「面板每处引导都要写出命令」
-        tests/test_apply_step5_...py  → 05-cv-templates.md ·「按不超过上限判、不是恰好」
-        tests/test_docs_accuracy.py   → SETUP.md ·「Python 是给 /job-dashboard 用的」
-
-    （上面三行故意用 `·` 隔开而不是「的」—— 照真实写法写，这段文字自己就会被
-    这条守卫扫出来。同一个自陷本仓库栽过五次，第一次跑这条测试时又栽了一次。）
-
-    第一条是**真的**：那条规则一直在被执行（导出给面板的数据里 486 次斜杠命令、
-    组件里 46 处命令块、`tools/` 下 355 处），而 `AGENTS.md` 里一个字都没有 ——
-    **规则真、出处假**。代价不在这一处：换个 AI 工具读的就是 `AGENTS.md`，
-    这条规则整条丢掉。已补进 `AGENTS.md`。
-    后两条是**转述写成了引用**：意思对、原话对不上，照抄不到就查不到。改了措辞。
-
-    ## 为什么连测试文件也扫
-
-    那三处全在 `tests/` 里 —— 测试的失败信息是给下一个人看的第一手说明，
-    它指错地方的代价和正文一样。**只扫正文就一条都抓不到。**
-    """
-
     def _cites(self):
         out = []
         files = subprocess.run(["git", "ls-files", "*.md", "*.py"],
@@ -254,7 +303,7 @@ class SectionCitationsResolve(unittest.TestCase):
                 docs[f] = p.read_text(encoding="utf-8", errors="replace")
         by = {}
         for k, v in docs.items():
-            by.setdefault(Path(k).name, []).append(_plain(v))
+            by.setdefault(Path(k).name, []).append(v)
         for src, text in docs.items():
             for m in _SECTION_CITE.finditer(text):
                 tgts = by.get(m.group(1))
@@ -270,11 +319,26 @@ class SectionCitationsResolve(unittest.TestCase):
     def test_every_cited_section_exists(self):
         bad = [f"{src} → {fn} 的「{sec}」"
                for src, fn, sec, tgts in self._cites()
-               if not any(_plain(sec) in t for t in tgts)]
-        self.assertEqual(
-            bad, [],
-            "这些引用在目标文件里查无此话（转述就别写成引号里的引用；"
-            "规则真的该在那儿就去补上）：\n  " + "\n  ".join(bad))
+               if not any(_resolves(fn, sec, t) for t in tgts)]
+        self.assertEqual(bad, [], "缺少相应规则或引用指向了错误的文件")
+
+    def test_rule_survives_rewording_but_not_loss_or_relocation(self):
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        alias = "一条规则只贴在一个写手身上"
+        changed = re.sub(r"(?m)^.*" + alias + ".*$", "", agents)
+        changed = re.sub(r"(?m)^## .+$", "## 新标题", changed)
+        self.assertTrue(_resolves("AGENTS.md", alias, changed))
+        self.assertFalse(_resolves("AGENTS.md", alias, agents.replace("/job-expand", "")))
+        self.assertFalse(_resolves("AGENTS.md", alias, "## 章节\n" + alias))
+        self.assertFalse(_resolves("AGENTS.md", alias + "不存在", agents))
+        self.assertFalse(_resolves("job-auto.md", alias, changed))
+
+    def test_command_must_be_in_the_referenced_section(self):
+        alias = "单独看一个仍然可以"
+        sample = "## 核查\n/job-apply <职位链接>\njd_store.py --show"
+        self.assertTrue(_resolves("job-auto.md", alias, sample))
+        self.assertFalse(_resolves("job-auto.md", alias, sample.replace("\njd_store", "\n## 别处\njd_store")))
+        self.assertFalse(_resolves("job-auto.md", alias, sample.replace("--show", "--save")))
 
     def test_the_scan_covers_tests_too(self):
         """**这条不是凑数的。** 上面那三处发现全在 `tests/` 里 —— 把扫描范围
@@ -295,8 +359,7 @@ class SectionCitationsResolve(unittest.TestCase):
 
     def test_a_real_dangling_citation_would_be_caught(self):
         """变异内建：伪造一句查无此话的引用，必须报出来。"""
-        self.assertNotIn(_plain("这句话哪儿都没有"),
-                         _plain("### 章节顺序按行业定**一次**，之后不再动"))
+        self.assertFalse(_resolves("AGENTS.md", "不存在的主题", "## 指引\n没有该规则"))
 
 
 class CommandNamesResolve(unittest.TestCase):

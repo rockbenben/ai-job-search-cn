@@ -42,15 +42,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import audit_pipeline as ap  # noqa: E402
 import _cli  # noqa: E402
 
-AUDIT = (ROOT / "tools" / "audit_pipeline.py").read_text(encoding="utf-8")
-
-
-def flat(s: str) -> str:
-    s = " ".join(re.sub(r"^\s*(?:>|#:?)\s?", "", s, flags=re.M).split())
-    return re.sub(r"(?<=[一-鿿，。；：、（）「」])"
-                  r" +(?=[一-鿿，。；：、（）「」])", "", s)
-
-
 def _live():
     """现算：活动用户那份真库跑出来的三档年限判词。"""
     p = ROOT / ".active_user"
@@ -62,176 +53,119 @@ def _live():
     return user, seen, details
 
 
-class TheAdviceCanActuallyFixIt(unittest.TestCase):
-    """报的是深评，指的却是粗筛命令 —— 这是这一条全部的内容。"""
+class AuditRepairRoutes(unittest.TestCase):
+    """Use the CLI and real files so a hint cannot claim a repair the tool never makes."""
 
-    def _msg(self) -> str:
-        i = AUDIT.index('"年限门挡掉的其实是领域经验"')
-        return AUDIT[i:AUDIT.index("))", i)]
+    def setUp(self):
+        import tempfile
+        from unittest.mock import patch
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        for module in (_cli, ap):
+            self.enterContext(patch.object(module, "ROOT", root))
+        self.enterContext(patch.object(ap, "_USER", ["demo"]))
+        self.enterContext(patch.object(ap, "_REQUEUE_SKIPPED", []))
+        self.user = root / "users/demo"
+        self.path = self.user / "job_scraper/seen_jobs.json"
+        self.path.parent.mkdir(parents=True)
+        profile = self.user / "profile/candidate.md"
+        profile.parent.mkdir()
+        profile.write_text("工作年限：总共 12 年，其中相关工作 3 年", encoding="utf-8")
+        self.assertEqual(ap._candidate_years(), (12, 3))
 
-    def test_it_names_the_command_that_rewrites_a_deep_eval(self):
-        self.assertIn("/job-apply <职位链接>", self._msg())
+    def entry(self, key, years="3-5年", deep=False):
+        return dict(url="https://example.org/" + key, title=key, workYears=years,
+                    evaluated=deep, status="skipped", rank_verdict="硬门 FAIL (工作年限)")
 
-    def test_it_no_longer_points_at_the_coarse_command(self):
-        """**这是修掉的那一处。** 留着它，14 个岗永远出不来。"""
-        self.assertNotIn("/job-rank --all", self._msg())
+    def evaluation(self, row, requirement, state="FAIL"):
+        path = self.user / "documents/applications" / row["title"] / "evaluation.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"职位链接：{row['url']}\n| 工作年限 | {state} | {requirement} |\n",
+                        encoding="utf-8")
+        return path
 
-    def test_it_says_what_gets_changed(self):
-        """只给命令不说改什么，用户不知道跑完该看哪儿。"""
-        self.assertIn("改这几份深评", self._msg())
+    def cli(self, rows, *flags):
+        import io
+        from contextlib import redirect_stdout
+        self.path.write_text(json.dumps({"seen": rows}), encoding="utf-8")
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(ap.main(["--user", "demo", "--requeue-unfounded", *flags]), 0)
+        return output.getvalue(), json.loads(self.path.read_text(encoding="utf-8"))["seen"]
 
-    def test_the_reason_is_recorded_next_to_it(self):
-        i = AUDIT.index("# **这一档的修法不是 `/job-rank --all`。**")
-        seg = flat(AUDIT[i:AUDIT.index("smuggled = _years_gate_smuggling_domain", i)])
-        self.assertRegex(seg, r"那个 FAIL 写在深评文件里")
-        self.assertRegex(seg, r"只重写库里的 `rank_\*`，\*\*深评文件一个字不动\*\*")
-        self.assertIn("2026-08-25", seg)
+    def test_platform_and_domain_errors_have_different_repairs(self):
+        row = self.entry("item", "经验不限", True)
+        self.evaluation(row, "5 年以上市场营销经验")
+        card, domain = ap.check_years_gate_vs_platform_field({"item": row}, {})
+        self.assertIn("/job-rank --all", card[2])
+        self.assertNotIn("/job-apply", card[2])
+        self.assertIn("/job-apply <职位链接>", domain[2])
+        self.assertIn("深评", domain[2])
+        self.assertNotIn("/job-rank", domain[2])
+        for text, state in (("5 年以上工作经验", "FAIL"), ("13 年以上市场营销经验", "FAIL"),
+                            ("5 年以上市场营销经验", "FLAG")):
+            with self.subTest(text=text, state=state):
+                self.evaluation(row, text, state)
+                self.assertEqual(ap.check_years_gate_vs_platform_field({"item": row}, {}), [card])
 
-    def test_the_reason_carries_the_three_measurements(self):
-        i = AUDIT.index("# **这一档的修法不是 `/job-rank --all`。**")
-        seg = AUDIT[i:AUDIT.index("smuggled = _years_gate_smuggling_domain", i)]
-        for w in ("evaluated=True", "status=skipped", "面板硬性条件表仍写 fail"):
-            with self.subTest(w=w):
-                self.assertIn(w, seg)
+    def test_one_year_tolerance_and_conditional_deep_repair(self):
+        for evaluated in (True, False):
+            row = self.entry("item", "4年以上", evaluated)
+            report, = ap.check_years_gate_vs_platform_field({"item": row}, {})
+            self.assertIn("--requeue-unfounded --apply", report[2])
+            self.assertEqual("/job-apply <职位链接>" in report[2], evaluated)
+            if evaluated:
+                self.assertRegex(report[2], "粗筛.*1.*深评.*(?:不碰|跳过|不改)")
+            row["workYears"] = "5年以上"
+            self.assertEqual(ap.check_years_gate_vs_platform_field({"item": row}, {}), [])
 
-    def test_it_points_at_the_boundary_that_makes_it_true(self):
-        """「`/job-rank` 从不写投递目录」是这条论证的支点。"""
-        i = AUDIT.index("# **这一档的修法不是 `/job-rank --all`。**")
-        seg = flat(AUDIT[i:AUDIT.index("smuggled = _years_gate_smuggling_domain", i)])
-        self.assertRegex(seg, r"`/job-rank` 从不写投递目录")
+    def test_duplicate_findings_are_counted_once_and_preserved_on_apply(self):
+        rows = {k: self.entry(k, years, True)
+                for k, years in (("both", "3-5年"), ("card", "经验不限"), ("domain", "10年以上"))}
+        files = [self.evaluation(rows[k], "5 年以上市场营销经验") for k in ("both", "domain")]
+        original = [p.read_bytes() for p in files]
+        rows["coarse"] = self.entry("coarse")
+        for flags in ([], ["--apply"]):
+            output, saved = self.cli(rows, *flags)
+            self.assertEqual(ap._REQUEUE_SKIPPED, [3])
+            self.assertRegex(output, r"3\s*个[^\n]*(?:不动|没动|保留|跳过)")
+            self.assertIn("/job-apply <职位链接>", output)
+            self.assertRegex(output, r"/job-rank --all.*(?:不了|不碰|不能)")
+            self.assertIn("evaluation.md", output)
+            self.assertNotIn("**", output)
+            for k in ("both", "card", "domain"):
+                self.assertEqual(saved[k], rows[k])
+            self.assertEqual([p.read_bytes() for p in files], original)
+            self.assertEqual(saved["coarse"]["status"], "new" if flags else "skipped")
 
-    def test_that_boundary_really_is_in_the_workflow(self):
-        """支点没了，这一条就成了自说自话。"""
-        rank = (ROOT / "workflows" / "job-rank.md").read_text(encoding="utf-8")
-        self.assertRegex(flat(rank), r"\*\*不要动 `job_search_tracker.csv`\*\*")
-        self.assertRegex(flat(rank), r"`/job-rank` 从不投")
+    def test_unfounded_gate_never_requeues_a_deep_evaluation(self):
+        rows = {k: self.entry(k, "", k == "deep") for k in ("deep", "coarse")}
+        self.assertEqual({k for k, _ in ap._unfounded_gate_fails(rows, {})}, set(rows))
+        output, saved = self.cli(rows, "--apply")
+        self.assertEqual(saved["deep"], rows["deep"])
+        self.assertEqual(saved["coarse"]["status"], "new")
+        self.assertNotIn("/job-apply", output)
+        self.assertNotRegex(output, r"另有\s*0")
 
+    def test_deterministic_salary_repairs_use_the_deep_score_command(self):
+        from unittest.mock import patch
+        row = self.entry("salary", deep=True)
+        row["salary"] = "25-30k"
+        self.evaluation(row, "5 年工作经验")
+        with patch.object(ap, "_annual_floor", return_value=40):
+            message, = ap.check_unknown_months_is_not_a_death_sentence({"salary": row}, {})
+            self.assertIn("score.py --deep --apply", message[2])
+            self.assertNotIn("/job-rank --all", message[2])
+            row["salaryMonths"] = 12
+            self.assertEqual(ap.check_unknown_months_is_not_a_death_sentence({"salary": row}, {}), [])
 
-class TheSiblingAlreadySaidIt(unittest.TestCase):
-    """同一份文件里早就有正确说法 —— 这一条只是把分叉的那半接回去。"""
-
-    def test_the_sibling_message_names_a_command_that_reaches_deep_evals(self):
-        """兄弟那条给的命令得真能改到深评 —— 指一条改不到的等于让他白跑。
-
-        **它 2026-08-30 换过一次。** 原来给的是「逐个 `/job-apply <职位链接>`，
-        `/job-rank --all` 只改粗筛」；`score.py --deep` 补上那一层之后
-        （连 `evaluation.md` 一起改），逐个敲成了白费力气 —— 实测那批 89 个，
-        一条命令跑完 87 个。**判据没变**：别指一条改不到的命令。
-        """
-        i = AUDIT.index('"没标薪数的岗被薪资分埋掉了"')
-        seg = flat(AUDIT[i:AUDIT.index(")]", i)])
-        self.assertRegex(seg, r"score\.py --deep --apply")
-        self.assertNotRegex(seg, r"/job-rank --all")
-
-    def test_the_sibling_docstring_draws_the_line(self):
-        """而且要说清分界在哪：确定性的机械改，判断的才 `/job-apply`。"""
-        i = AUDIT.index("def check_unknown_months_is_not_a_death_sentence")
-        seg = flat(AUDIT[i:i + 3000])
-        self.assertRegex(seg, r"score\.py --deep --apply")
-        self.assertRegex(seg, r"分界是.*这一维要不要读 JD 才知道")
-
-    def test_the_library_side_tier_keeps_the_coarse_command(self):
-        """**别一刀切。** 「经验不限」那一档读的是卡片字段，`--all` 对它是对的。"""
-        i = AUDIT.index('"年限门挡掉了「经验不限」的岗"')
-        self.assertIn("/job-rank --all", AUDIT[i:AUDIT.index("))", i)])
-
-
-class TheMiddleTierNowSaysWhatToType(unittest.TestCase):
-    """报完一个数就收尾，用户不知道该敲什么（AGENTS.md 那条规矩）。"""
-
-    def _msg(self) -> str:
-        i = AUDIT.index('"年限门挡掉了他年限够的岗"')
-        return AUDIT[i:AUDIT.index("))", i)]
-
-    def test_it_carries_a_command(self):
-        self.assertIn("--requeue-unfounded --apply", AUDIT[
-            AUDIT.index("ev = [e for e in low if e.get(\"evaluated\")]"):
-            AUDIT.index('"年限门挡掉了他年限够的岗"')])
-
-    def test_the_second_path_is_conditional(self):
-        """深评那批为零时不该凭空多出半句 —— 这一档随数据会空。"""
-        i = AUDIT.index('ev = [e for e in low if e.get("evaluated")]')
-        seg = AUDIT[i:AUDIT.index('"年限门挡掉了他年限够的岗"')]
-        self.assertIn("if ev:", seg)
-        self.assertIn("/job-apply <职位链接>", seg)
-
-    def test_it_says_which_command_covers_which_batch(self):
-        """一条引导对应一条命令；真有分支就写清哪种情况敲哪条。"""
-        i = AUDIT.index('ev = [e for e in low if e.get("evaluated")]')
-        seg = flat(AUDIT[i:AUDIT.index('"年限门挡掉了他年限够的岗"')])
-        self.assertRegex(seg, r"那条只放回粗筛判的")
-        self.assertRegex(seg, r"它一律不碰")
-
-    def test_the_reason_is_recorded(self):
-        i = AUDIT.index("# **这一档要分两条路说，因为它本来就是两批。**")
-        seg = flat(AUDIT[i:AUDIT.index('ev = [e for e in low', i)])
-        self.assertRegex(seg, r"报一个数就收尾，用户不知道该敲什么")
-        self.assertRegex(seg, r"混成一条写，就有一半人按那条改不动自己那几个岗")
-        self.assertIn("2026-08-25", seg)
-
-    def test_the_rule_it_cites_is_real(self):
-        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertIn("## 每一处引导都要写出该敲的命令", agents)
-
-
-class TheSkippedOnesAreCounted(unittest.TestCase):
-    """故意没动的那批不能静默消失 —— 用户读到「放回 6 个」会以为就这 6 个。"""
-
-    def test_the_counter_exists(self):
-        self.assertIsInstance(ap._REQUEUE_SKIPPED, list)
-
-    def test_the_tail_names_the_number(self):
-        i = AUDIT.index("n_skip = _REQUEUE_SKIPPED[0]")
-        seg = AUDIT[i:AUDIT.index('if n_skip else ""', i)]
-        self.assertIn("{n_skip} 个判据同样不成立", seg)
-
-    def test_the_tail_says_why_they_were_left(self):
-        i = AUDIT.index("n_skip = _REQUEUE_SKIPPED[0]")
-        seg = flat(AUDIT[i:AUDIT.index('if n_skip else ""', i)])
-        self.assertRegex(seg, r"抹掉等于丢掉真做过的工作")
-
-    def test_the_tail_names_the_right_command(self):
-        i = AUDIT.index("n_skip = _REQUEUE_SKIPPED[0]")
-        seg = AUDIT[i:AUDIT.index('if n_skip else ""', i)]
-        self.assertIn("/job-apply <职位链接>", seg)
-        self.assertIn("/job-rank --all 改不了它们", seg)
-
-    def test_the_tail_is_plain_text(self):
-        """终端里 `**` 会连着星号一起显示 —— 同 AGENTS.md 那条 markdown 规矩。"""
-        i = AUDIT.index("n_skip = _REQUEUE_SKIPPED[0]")
-        self.assertNotIn("**", AUDIT[i:AUDIT.index('if n_skip else ""', i)])
-
-    def test_it_disappears_when_there_is_nothing_to_report(self):
-        """0 个的时候不该多出一句「另有 0 个」。"""
-        i = AUDIT.index("n_skip = _REQUEUE_SKIPPED[0]")
-        self.assertIn('if n_skip else ""', AUDIT[i:i + 900])
-
-    def test_the_two_tiers_are_unioned_not_summed(self):
-        """**这是它唯一容易写错的地方。** 相加会把交集那批数两遍。"""
-        i = AUDIT.index("skipped = set()")
-        seg = AUDIT[i:AUDIT.index("_REQUEUE_SKIPPED[:] =", i)]
-        self.assertIn("skipped.add(", seg)
-        self.assertNotIn("skipped[k] = e", seg)
-
-    def test_the_overlap_is_recorded(self):
-        i = AUDIT.index("# **两档要取并集，不能相加。**")
-        seg = flat(AUDIT[i:AUDIT.index("_REQUEUE_SKIPPED[:] =", i)])
-        self.assertRegex(seg, r"实测 2026-08-25 是 5 和 14，而\*\*交集有 4 个\*\*")
-        self.assertRegex(seg, r"相加会报 19，真数是 15")
-
-
-class TheRequeueStillRefusesDeepEvals(unittest.TestCase):
-    """这一条整个建立在「requeue 不碰深评」上 —— 它没了，报告就没意义了。"""
-
-    def test_the_guard_is_still_there(self):
-        i = AUDIT.index("def requeue_unfounded_gate_fails")
-        seg = AUDIT[i:AUDIT.index("_REQUEUE_SKIPPED[:] =", i)]
-        self.assertIn('if e.get("evaluated"):', seg)
-        self.assertIn("读过 JD 的深评结论不放回", flat(seg))
-
-    def test_the_other_selector_filters_them_too(self):
-        i = AUDIT.index("hit.update({k: e for k, e in _unfounded_gate_fails")
-        self.assertIn('not e.get("evaluated")', AUDIT[i:i + 200])
+    def test_rank_is_not_a_submission_or_tracking_command(self):
+        from tests._workflow_rules import rule
+        guidance = rule((ROOT / "AGENTS.md").read_text(encoding="utf-8"), "guidance")
+        self.assertRegex(guidance, r"完整.{0,8}命令")
+        rank = (ROOT / "workflows/job-rank.md").read_text(encoding="utf-8")
+        self.assertRegex(rank, r"(?:不要动|不写|禁止修改)[^。]*job_search_tracker\.csv")
+        self.assertRegex(rank, r"/job-rank[^。\n]{0,12}不(?:从|会|执行|允许)?投|/job-rank[^。\n]*从不投")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

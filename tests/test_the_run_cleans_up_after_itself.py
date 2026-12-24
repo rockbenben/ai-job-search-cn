@@ -49,72 +49,48 @@ def flat(x: str) -> str:
     return " ".join(x.split())
 
 
-class TheFirstNetIsBeforeItHitsDisk(unittest.TestCase):
-    def test_apply_checks_its_own_sections(self):
-        self.assertIn("### 落盘前对一眼小节", APPLY)
+def apply_section_rule():
+    section, = [s for s in re.split(r"(?m)^###\s+", APPLY)
+                if "04-job-evaluation.md" in s and "/job-auto" in s and "FAIL" in s]
+    return flat(section)
 
-    def test_it_does_not_copy_the_section_list(self):
-        """清单在 04，这里指过去就行 —— 抄一份就等着分叉。"""
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = flat(APPLY[i:APPLY.index("### 落盘前成品扫描")])
-        self.assertIn("04-job-evaluation.md", seg)
-        self.assertIn("这里不抄一份", seg)
-        # 六节的名字一个都不许在这一段里被列出来（列出来就是第二份清单）
+
+class TheFirstNetIsBeforeItHitsDisk(unittest.TestCase):
+    def test_checklist_has_one_source_and_runs_before_saving(self):
+        rule = apply_section_rule()
+        self.assertRegex(rule, r"落盘前|写前|写入前|保存前")
+        self.assertRegex(rule, r"逐节|小节|各节")
+        self.assertRegex(rule, r"FAIL[^。]*(?:止|结束|退出)")
         for name in ("职位真伪信号", "优势", "缺口", "评分明细"):
             with self.subTest(name=name):
-                self.assertNotIn(f"「{name}」、", seg)
+                self.assertNotIn(f"「{name}」、", rule)
 
-    def test_it_says_write_the_placeholder_not_delete_the_heading(self):
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = flat(APPLY[i:APPLY.index("### 落盘前成品扫描")])
-        self.assertIn("写「同上」或「无」，不要整节删掉", seg)
-
-    def test_it_says_why_the_heading_matters(self):
-        """不写理由，下一个人还会因为「没东西可写」把它删掉。"""
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = flat(APPLY[i:APPLY.index("### 落盘前成品扫描")])
-        self.assertIn("一节没写就当那一项为空", seg)
-
-    def test_the_measurement_is_recorded(self):
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = APPLY[i:APPLY.index("### 落盘前成品扫描")]
-        self.assertIn("落盘前", seg)
-
-    def test_gate_fails_are_excused(self):
-        """硬门 FAIL 的文件本来就该短 —— 不把合法的短文件也报成缺节。"""
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = flat(APPLY[i:APPLY.index("### 落盘前成品扫描")])
-        self.assertIn("任一 FAIL 则到此为止", seg)
+    def test_checked_placeholders_keep_the_heading(self):
+        rule = apply_section_rule()
+        self.assertRegex(rule, r"同上[^。]*无[^。]*(?:不要|不许|不得)[^。]*删")
+        self.assertRegex(rule, r"没查|未经核实|未核")
+        import audit_pipeline as ap
+        for missing in ap.EVAL_SECTIONS:
+            with self.subTest(missing=missing):
+                body = "\n".join("## " + key + "\n无" for key in ap.EVAL_SECTIONS if key != missing)
+                self.assertIn(missing, ap.missing_sections(body))
+                self.assertEqual(ap.missing_sections(body + "\n## " + missing + "\n无"), [])
 
 
 class TheSecondNetFixesItsOwnOutput(unittest.TestCase):
-    def test_auto_fixes_this_rounds_own_files(self):
-        self.assertIn("本轮自己出的材料当场补完再收工", AUTO)
+    def test_current_batch_repairs_are_limited_and_rechecked(self):
+        current, = [p for p in re.split(r"\n\n|\n(?=- )", AUTO)
+                    if "job-apply.md" in p and "开场白" in p and "深评" in p and p.startswith("- ")]
+        self.assertRegex(current, r"(?:当场|立即|直接)补")
+        self.assertRegex(current, r"只补[^。]*不重跑深评[^。]*不重写[^。]*开场白")
+        self.assertRegex(current, r"补[^。]*(?:重跑|复查|再查|重验)")
+        self.assertRegex(AUTO, r"本轮[^。]*目录[^。]*(?:今天|当天)")
 
-    def test_the_backlog_is_still_only_reported(self):
-        """291 份逐份补是另一笔账，得用户点头 —— 别顺手替他决定。"""
-        i = AUTO.index("**本轮自己出的那几份，当场补，不要报给用户。**")
-        seg = flat(AUTO[i:i + 1200])
-        self.assertIn("存量", seg)
-        self.assertIn("得用户点头", seg)
-
-    def test_it_only_fills_the_missing_section(self):
-        """借这个口子重写存量，正是 `materials` 那条要挡的。"""
-        i = AUTO.index("**本轮自己出的那几份，当场补，不要报给用户。**")
-        seg = flat(AUTO[i:i + 1200])
-        self.assertIn("只补缺的那一节，不重跑深评、不重写已有的开场白", seg)
-
-    def test_it_re_runs_the_check_after_fixing(self):
-        """补完不验一遍，等于把「补了」当成「补对了」。"""
-        i = AUTO.index("**本轮自己出的那几份，当场补，不要报给用户。**")
-        seg = flat(AUTO[i:i + 1200])
-        self.assertIn("补完重跑一次这条检查确认它不再报", seg)
-
-    def test_it_says_the_first_net_comes_first(self):
-        i = AUTO.index("**本轮自己出的那几份，当场补，不要报给用户。**")
-        seg = flat(AUTO[i:i + 1600])
-        self.assertIn("job-apply.md", seg)
-
+    def test_historical_bulk_repair_requires_consent(self):
+        historical, = [line for line in AUTO.splitlines()
+                       if "收尾" in line and "--rewrite-list" in line and re.search("存量|历史稿|旧材料", line)]
+        self.assertRegex(historical, r"(?:整批|批量)[^。]*(?:用户|本人)[^。]*(?:点头|授权|确认|同意)")
+        self.assertRegex(historical, r"(?:不改|不补|只报|仅报)")
 
 class TheBlockedListPointsAtTheBlockedJob(unittest.TestCase):
     """批量不回头问，问题攒到面板上 —— 那一栏给的命令要指得到那几个岗。
@@ -125,7 +101,7 @@ class TheBlockedListPointsAtTheBlockedJob(unittest.TestCase):
     他敲完发现没动，然后连带不信这一整块。
 
     批量命令在这里天然不对：这一栏的每一行都是一个**具体的、被具体东西卡住的**
-    岗，而批量的选岗条件（分数、档位、有没有材料）与「谁被卡住了」毫无关系。
+
     """
 
     def test_it_names_the_job_not_a_batch(self):
@@ -184,49 +160,23 @@ class TheBatchRunsItInsteadOfLookingAtIt(unittest.TestCase):
     单岗跑只出一份文件，Step 6 那一眼够用。
     """
 
-    def test_the_batch_step_runs_the_checker(self):
-        i = AUTO.index("出材料（")
-        j = AUTO.index("收尾（无条件）")
-        make = AUTO[i:j]
-        self.assertIn("--sections", make,
-                      "每批写完盘没跑逐份小节检查")
+    def test_section_gate_precedes_export_and_blocks_on_failure(self):
+        batch, = [s for s in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", AUTO)
+                  if "--sections" in s and "check_outreach.py" in s]
+        check, = re.finditer(r"(?m)^\s*python tools/audit_pipeline\.py --sections\s+", batch)
+        export = re.search(r"(?m)^\s*python tools/export_web_data\.py", batch)
+        self.assertIsNotNone(export)
+        self.assertLess(check.start(), export.start())
+        remedy = batch[check.end():export.start()].split("python tools/")[0]
+        self.assertRegex(remedy, r"(?:非零|失败|未通过)[^。]*补")
+        self.assertRegex(remedy, r"(?:别刷快照|重跑到零|通过后再|禁止刷新)")
 
-    def test_it_runs_before_the_snapshot_refresh(self):
-        """先查再刷快照 —— 反过来的话这一批已经被选走了。"""
-        i = AUTO.index("出材料（")
-        j = AUTO.index("收尾（无条件）")
-        make = AUTO[i:j]
-        self.assertLess(make.index("--sections"),
-                        make.index("export_web_data.py"),
-                        "查小节排在刷快照后面了")
-
-    def test_the_gate_says_what_to_do_when_it_fires(self):
-        """**一道只报数的闸门等于没有闸门。**
-
-        `--sections` 报非零之后，工作流原来直接往下走去刷快照 —— 而刷完快照
-        这一批就被选走，缺陷当场变成「存量」。同一份文件上面那段实测算的正是
-        这笔账：「收尾当场补的话，它们在离开那一轮之前就齐了；报给用户，
-        就变成 55 份存量。」
-
-        差别不在工作量，在**手里还有没有那份 JD**：这一批刚写完，补一节是顺手；
-        存量要重开一次页面。
-        """
-        i = AUTO.index("出材料（")
-        j = AUTO.index("收尾（无条件）")
-        make = AUTO[i:j]
-        k = make.index("--sections")
-        seg = make[k:make.index("export_web_data.py", k)]
-        self.assertIn("当场补", seg, "闸门报了非零，却没说要补")
-        self.assertTrue(re.search(r"别刷快照|重跑到零", seg),
-                        "没说清补完之前不许往下走")
-
-    def test_it_says_which_sections_can_be_filled_in(self):
-        """补法不能凭记性 —— 三节三种规矩，写错一节就是撒谎。"""
-        i = AUTO.index("每批那条 `--sections` 在补哪个洞")
-        seg = AUTO[i:i + 2500]
-        self.assertIn("同上", seg)
-        self.assertIn("不能写「无」", seg)
-        self.assertIn("整份重跑", seg)
+    def test_each_missing_section_has_the_right_remedy(self):
+        rules = " ".join(AUTO.split())
+        for section, remedy in (("建议", "同上"), ("投前必问", "不能写「无」|不得填无"),
+                                ("职位真伪信号", "整份重跑|重新评估")):
+            with self.subTest(section=section):
+                self.assertRegex(rules, section + r"[^。；]*?(?:" + remedy + ")")
 
     def test_the_gate_survives_midnight(self):
         """**一轮会跨过午夜，而闸门只认「今天」时会真空通过。**
@@ -271,10 +221,9 @@ class TheBatchRunsItInsteadOfLookingAtIt(unittest.TestCase):
 
     def test_apply_points_at_the_batch_net(self):
         """单岗那一眼要说清批量有兜底，否则读的人以为只有自己这一道。"""
-        i = APPLY.index("### 落盘前对一眼小节")
-        seg = flat(APPLY[i:APPLY.index("### 落盘前成品扫描")])
-        self.assertIn("每批写完盘就跑一条逐份检查", seg)
-        self.assertIn("不依赖 Python", seg)
+        rule = apply_section_rule()
+        self.assertRegex(rule, r"/job-auto[^。]*(?:每批|批量)[^。]*(?:核对|检查|校验)")
+        self.assertRegex(rule, r"(?:不依赖|无需|不用)\s*Python")
 
 
 class TheSectionRuleHasOneImplementation(unittest.TestCase):

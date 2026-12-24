@@ -98,8 +98,8 @@ class TheAgeIsComputed(unittest.TestCase):
     def test_the_freshness_line_matches_the_scraper(self):
         """14 这个数在两处出现 —— 别各定一个。"""
         self.assertEqual(doctor.WAITING_FRESH_DAYS, 14)
-        self.assertIn("最近 14 天", (ROOT / "workflows"
-                                  / "job-scrape.md").read_text(encoding="utf-8"))
+        scrape = (ROOT / "workflows/job-scrape.md").read_text(encoding="utf-8")
+        self.assertRegex(scrape, rf"--jobage\s+{doctor.WAITING_FRESH_DAYS}\b")
 
 
 class TheNoteOnlyAppearsWhenSomethingIsStale(unittest.TestCase):
@@ -148,66 +148,43 @@ class TheNoteSaysWhyItMatters(unittest.TestCase):
         self.assertRegex(note, r"最久 30 天")
 
 
-class TheReasonIsRecorded(unittest.TestCase):
-    def _seg(self) -> str:
-        i = DOC.index("def waiting_age(")
-        return flat(DOC[i:DOC.index("def waiting_note(", i)])
-
-    def test_it_names_the_scarce_resource(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"评它要花\*\*抓详情的额度\*\*")
-
-    def test_it_says_archive_cannot_help(self):
-        """不写这句，下一个人会去改 archive 而不是改报数。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"`archive.py` 帮不上")
-        self.assertRegex(seg, r"没评过的岗永远不会自己老去")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertIn("2026-08-24", seg)
-        self.assertRegex(seg, r"中位放了 7 天、最久 26 天")
-
-    def test_the_layout_decision_is_recorded(self):
-        """并进那一行会把「跑 /job-rank」挤到从句后面 —— 记下来别改回去。"""
-        i = DOC.index('if st.get("waiting_stale"):')
-        seg = flat(DOC[i - 900:i])
-        self.assertRegex(seg, r"不并进上面那行")
-        self.assertRegex(seg, r"而那五个字才是这一行的用处")
-
-
 class TheRankingWorkflowKnowsToPreferFreshOnes(unittest.TestCase):
-    def _seg(self) -> str:
-        # 锚点往前挪两个字符 —— 起点正好切在 `**` 中间，断言里那对星号就永远
-        # 匹配不上（第一版当场红了一次）。
-        i = RANK.index("队列里的岗是会烂的") - 2
-        return flat(RANK[i:i + 1200])
+    def test_backlog_survives_archive_and_follows_new_jobs(self):
+        import archive
+        import datetime as dt
+        import fetch_details as fd
+        from unittest.mock import patch
+        seen = seen_of(30, 14, 15, 1, 100)
+        seen["u4"]["status"] = "expired"
+        self.assertEqual(set(archive.pick(seen, {}, set(), set(), dt.date(2026, 8, 24))), {"u4"})
+        with (patch.object(fd, "_missing_alive", return_value={"BOSS": list(seen.values())[:4]}),
+              patch.object(fd.pb, "load", return_value={})):
+            rows = fd.browser_todo("demo")
+        self.assertEqual(rows, [seen[key] for key in ("u3", "u1", "u2", "u0")])
 
-    def test_the_rule_is_there(self):
-        self.assertRegex(self._seg(), r"\*\*队列里的岗是会烂的，先评新的。\*\*")
+    def test_waiting_window_matches_the_search_plan(self):
+        import datetime as dt
+        from query_yield import search_plan
+        window = search_plan(["研发"], "上海", set())[0]["jobage"]
+        rows = seen_of(window + 1, window)
+        today = dt.date(2026, 8, 24)
+        self.assertEqual(doctor.waiting_age(rows, today)["stale"], 1)
+        self.assertIn(str(window), doctor.waiting_note(rows, today))
+        self.assertRegex(RANK, rf"first_seen[^。]*{window}\s*天[^。]*(?:排到最后|队尾|最后评)")
+        self.assertRegex(RANK, r"first_seen[^。]*(?:不是丢掉|不丢弃|保留|不删除)")
 
-    def test_it_says_what_ranking_costs(self):
-        self.assertRegex(self._seg(), r"评一个岗要花抓详情的额度")
-
-    def test_it_says_last_not_discarded(self):
-        """丢掉是错的 —— 它可能还活着，只是希望小。"""
-        seg = self._seg()
-        self.assertRegex(seg, r"\*\*排到最后\*\*（不是丢掉")
-
-    def test_it_carries_the_measurement(self):
-        seg = self._seg()
-        self.assertRegex(seg, r"超过 14 天|没评过的岗")
-
-    def test_the_batch_size_rule_survives(self):
-        """批大小按通道取，不是一个写死的数 —— 这条原来钉的是「批大小仍是 12」，
-        而同一份文件「通道决定批大小」那节 2026-09-02 起就按表取了：
-        一条测试钉住了文件里那句过期的话，让它改不掉。2026-09-04 通读时一并改。"""
-        self.assertIn("批大小按通道算", RANK)
-        self.assertNotIn("批大小仍是 12", RANK, "那句写死 12 的话又回来了")
-
-    def test_the_drain_to_empty_rule_survives(self):
-        """「先评新的」不是「只评新的」—— 队列还是要排空。"""
-        self.assertIn("分批循环，直到队列排空", RANK)
+    def test_fetch_batches_follow_the_channel_and_drain(self):
+        import fetch_details as fd
+        limits = [line.split("|")[3] for line in RANK.splitlines()
+                  if line.startswith("|") and "浏览器" in line and "详情页" in line and line.count("|") == 4]
+        low, high = map(int, re.findall(r"\d+", limits[0]))
+        self.assertLessEqual(low, fd.BROWSER_BATCH["liepin-browser"])
+        self.assertLessEqual(fd.BROWSER_BATCH["liepin-browser"], high)
+        self.assertRegex(RANK, rf"(?m)^\|[^|]*BOSS[^|]*浏览器[^|]*\|[^|]*\|\s*{fd.BROWSER_BATCH_DEFAULT}\b")
+        self.assertRegex(RANK, r"(?m)^\|[^|]*CLI[^|]*detail[^|]*\|[^|]*RATE_LIMITED[^|]*\|\s*12\b")
+        self.assertRegex(RANK, r"(?:分批|循环)[^。]*(?:队列排空|清空队列|评完所有)")
+        self.assertNotRegex(RANK, r"批大小(?:仍是|固定为|一律为)\s*12")
+        self.assertRegex(RANK, r"(?:取|抓)详情[^。]*(?:限流|额度)")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

@@ -512,15 +512,25 @@ class WhichJobThisFolderIsHasOneAnswer(unittest.TestCase):
 
 
 class TheClosingRunsIt(unittest.TestCase):
-    def test_job_auto_runs_it(self):
-        self.assertIn("audit_pipeline.py --actionable", AUTO)
+    def test_closing_uses_actionable_after_refresh_before_recheck(self):
+        commands = re.findall(r"(?m)^\s*python tools/([^#\n]+)", AUTO)
+        commands = [cmd.strip() for cmd in commands]
+        self.assertEqual(commands.count("audit_pipeline.py --actionable"), 1)
+        audit = commands.index("audit_pipeline.py --actionable")
+        self.assertIn("export_web_data.py", commands[:audit])
+        self.assertIn("stale_materials.py", commands[audit + 1:])
+        self.assertIn("audit_pipeline.py --rewrite-list", commands[audit + 1:])
 
-    def test_it_says_why_not_the_whole_thing(self):
-        """不解释的话，下一个人会「顺手」把 --actionable 去掉。"""
-        i = AUTO.index("**收尾那条 `audit_pipeline.py --actionable` 在报什么。**")
-        seg = " ".join(AUTO[i:i + 900].split())
-        self.assertIn("已经投出去了", seg)
-        self.assertIn("判据是行为不是名单", seg)
+    def test_eligibility_depends_on_runtime_signals_with_identical_check_names(self):
+        import _cli
+        def check(seen, details):
+            if current:
+                _cli.note_round_scoped()
+            return [("warn", "missing", "demo")]
+        for current in (False, True, False):
+            with self.subTest(current=current):
+                self.assertEqual(len(run_with([("same", check)], actionable=True)), int(current))
+                self.assertEqual(len(run_with([("same", check)])), 1)
 
     def test_the_flag_is_documented_in_the_help(self):
         import subprocess

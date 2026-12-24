@@ -204,21 +204,33 @@ class AConflictIsSurfacedNotResolved(unittest.TestCase):
 class TheFileIsOnTheRegister(unittest.TestCase):
     """`AGENTS.md` 那份枚举是每个 AI 工具用来知道 `profile/` 里有什么的。"""
 
-    def test_agents_lists_it(self):
-        i = AGENTS.index("需要时再读 `profile/behavioral.md`")
-        self.assertIn("`profile/hr-answers.md`", AGENTS[i:i + 400])
+    def test_profile_registration_matches_new_user_files(self):
+        import shutil
+        import tempfile
+        import setup_user
+        from tests._workflow_rules import rule
+        body = rule(AGENTS, "profile")
+        paths = set(re.findall(r"\bprofile/([\w-]+\.md)\b", body))
+        self.assertIn("hr-answers.md", paths)
+        self.assertEqual(paths, {name + ".md" for name in setup_user.PROFILES})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            shutil.copytree(ROOT / "profile.example", root / "profile.example")
+            (root / "resume").mkdir()
+            (root / "resume/template.typ").write_text("demo", encoding="utf-8")
+            setup_user.create_user(root, "sample")
+            actual = root / "users/sample/profile"
+            self.assertEqual({p.name for p in actual.glob("*.md")}, paths)
+            for name in paths:
+                self.assertEqual((actual / name).read_bytes(), (root / "profile.example" / name).read_bytes())
 
-    def test_agents_says_what_it_is(self):
-        i = AGENTS.index("`profile/hr-answers.md`")
-        self.assertRegex(flat(AGENTS[i:i + 200]),
-                         r"HR 反复问的那几句，他在总览页上定过稿的那一版")
-
-    def test_the_other_three_are_still_listed(self):
-        i = AGENTS.index("需要时再读 `profile/behavioral.md`")
-        seg_ = AGENTS[i:i + 400]
-        for f in ("behavioral.md", "interview-star.md", "search-queries.md"):
-            with self.subTest(f=f):
-                self.assertIn(f, seg_)
+    def test_hr_answers_belong_to_the_user_and_are_optional(self):
+        from tests._workflow_rules import rule
+        body = rule(AGENTS, "profile")
+        entry, = [p for p in re.split(r"[。\n]", body) if "profile/hr-answers.md" in p]
+        self.assertRegex(entry, r"按需|需要时|可选")
+        self.assertRegex(entry, r"hr-answers\.md[^。]*(?:总览|面板)[^。]*(?:定稿|定过稿|确认|保存)")
+        self.assertRegex(entry, r"hr-answers\.md[^。]*(?:HR|招聘方)")
 
     def test_the_template_ships_with_the_others(self):
         d = ROOT / "profile.example"

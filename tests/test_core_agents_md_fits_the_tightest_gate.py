@@ -24,49 +24,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests._workflow_rules import AGENT_RULES, identify, sections
+
 ROOT = Path(__file__).resolve().parent.parent
 
 LIMIT = 23_500
 AGY_GATE = 24_000
 CODEX_GATE = 32 * 1024
 
-#: 万一将来又长过闸门，排在后面的节先掉。这份元组把**必须是规则**的那几节钉在
-#: 头部、并钉住它们的**阅读顺序**，所以「规则节漂到尾部」这件事会当场红。
-#:
-#: ⚠️ **这条不是「截断只丢链接」的保证**，别把它读成那样。原本的说法是「尾部只剩
-#: 按需材料，所以节序本身就是保险」，而盘上的 `AGENTS.md` 不是这个样子：尾部那一节
-#: （`TAIL_SECTION`）除了搬家指针**还住着两条常驻规则**（就写在那一节里，
-#: 本测试不抄它的内容，抄了就成了下一个会漂的假事实）；而 `docs/why/*` 的指针是
-#: **就地写在各自规则节里**的，根本不住在尾部。真按 agy 闸门截断，先掉的是那两条
-#: 规则加上尾部里的指针，不是纯链接。
-#:
-#: 把它变成真保险只有两条路，都不属于本测试：把尾部那两条规则挪到 `## 能力对照表`
-#: 之前（那是 Task 11-12 的成品，不该在这里翻动），或者接受这个残余风险并把话说清楚。
-#: 这里选后者。所以两条断言各管各的：`_order_violations` 只管**位置**（规则不许漂到
-#: 会被先砍的地方），`test_the_why_pointers_are_outside_the_sacrifice_zone` 才管
-#: **截断**（依据层的指针不许掉进砍掉区）。字节现值不写死在注释里，要现值看失败信息。
-#: 每一项都是 `AGENTS.md` 里那条 `## ` 标题的**前缀**（标题带冒号后缀，节名不带）。
-#: ⚠️ 前缀口径有一处已知的瞎：把 `## 资料没填完是分档的` 后面的措辞改掉、前缀原样留着，
-#: 三条断言都不会红（本轮变异验过）。要拦「改标题」就得钉完整字面量，代价是任何
-#: 无害的标题改写都会红 —— 那是裁定，不是本任务能顺手改的口径。
-MUST_SURVIVE = (
-    "## 角色",
-    "## 活动用户与多用户",
-    "## 往 `candidate.md` 里写东西",
-    "## 资料没填完是分档的",
-    "## 全局安全铁律",
-    "## 会话开始",
-    "## 给用户看的措辞",
-    "## 每一处引导都要写出该敲的命令",
-    "## 一次跑到头",
-    "## 工作流索引",
-    "## 能力对照表",
-)
-
-#: 截断时**应当**先掉的那一节。正文大部分已搬到 `docs/tool-entries.md`，
-#: 但这一节仍留有上面注释里写明的两条常驻规则 —— 所以它是「最靠后的一节」，
-#: 不等于「只有按需材料」。
-TAIL_SECTION = "## 工具特化"
+TAIL_SECTION = "entries"
+MUST_SURVIVE = tuple(key for key in AGENT_RULES if key != TAIL_SECTION)
 
 #: 依据层指针的标记（`docs/why/` 下的落点）。这些引用必须住在尾部截断区**之前**，
 #: 否则截断之后规则还在而依据没了。按字面标记扫，不重复列落点名单
@@ -103,65 +70,34 @@ def _needle_offsets(raw: bytes, needle: str) -> list[int]:
 
 def _sacrifice_zone_start(raw: bytes) -> int | None:
     """尾部那一节的起始偏移：偏移之后的字节是「真撞闸门时先掉的那一段」。"""
-    for off, head in _h2_byte_offsets(raw):
-        if head.startswith(TAIL_SECTION):
-            return off
+    heads = _h2_byte_offsets(raw)
+    for i, (start, _) in enumerate(heads):
+        end = heads[i + 1][0] if i + 1 < len(heads) else len(raw)
+        if _h2(raw[start:end].decode("utf-8")) == [TAIL_SECTION]:
+            return start
     return None
 
 
 def _h2(text: str) -> list[str]:
-    """按出现顺序返回所有 `## ` 标题。"""
-    return [m.group(0) for m in re.finditer(r"^## .+$", text, re.M)]
+    return [identify(body) or f"unclassified-{i}" for i, body in enumerate(sections(text))]
 
 
-def _find(heads: list[str], prefix: str) -> int | None:
-    for i, h in enumerate(heads):
-        if h.startswith(prefix):
-            return i
-    return None
+def _find(heads, key):
+    return heads.index(key) if key in heads else None
 
 
-def _missing_rules(heads: list[str]) -> list[str]:
-    """MUST_SURVIVE 里哪些已经不是标题了。
-
-    只认**标题**，不认正文里的字面出现——把「## 角色」写进一句散文里不算这条规则还在。
-    """
-    return [p for p in MUST_SURVIVE if _find(heads, p) is None]
+def _missing_rules(heads):
+    return [key for key in MUST_SURVIVE if key not in heads]
 
 
-def _order_violations(heads: list[str]) -> list[str]:
-    """规则节必须按元组顺序排在头部，且排在最后的是 `TAIL_SECTION`。
-
-    钉的是**位置**（规则节不许漂到尾部），不是「尾部只剩链接」——
-    后者盘上不成立，见 `MUST_SURVIVE` 上面那段注释。
-    """
+def _order_violations(heads):
     if not heads:
         return ["AGENTS.md 里一个 `## ` 小节都没有"]
-    bad = []
-    held = [(p, _find(heads, p)) for p in MUST_SURVIVE]
-    held = [(p, i) for p, i in held if i is not None]
-    for (a, ia), (b, ib) in zip(held, held[1:]):
-        if ib <= ia:
-            bad.append(f"「{b}」排在「{a}」之前，规则节的位置漂了")
-    if not heads[-1].startswith(TAIL_SECTION):
-        bad.append(f"排在最后的是「{heads[-1]}」而不是指针节「{TAIL_SECTION}」")
-    return bad
+    return [] if heads == [*MUST_SURVIVE, TAIL_SECTION] else [heads]
 
 
-def _unpinned(heads: list[str]) -> list[str]:
-    """既没被 `MUST_SURVIVE` 钉住、又不是尾部牺牲区的小节。
-
-    有了这条，`MUST_SURVIVE` 就不再靠人手抄全 —— 元组漏钉某一节（本仓库真漏过两节，
-    见 `test_dropping_any_pinned_section_goes_red` 之前）这件事本身会红，而不是等到
-    那一节被砍掉时才发现没人守它。
-    """
-    out = []
-    for h in heads:
-        if h.startswith(TAIL_SECTION):
-            continue
-        if not any(h.startswith(p) for p in MUST_SURVIVE):
-            out.append(h)
-    return out
+def _unpinned(heads):
+    return [key for key in heads if key not in AGENT_RULES]
 
 
 def _doc_chain(root: Path) -> list[Path]:
@@ -304,12 +240,12 @@ class CoreAgentsFitsTheTightestGate(unittest.TestCase):
 
     def test_the_missing_detector_can_fire(self):
         """`_missing_rules` 真的会报缺 —— 否则「规则节都还在」那条是空断言。"""
-        self.assertEqual(_missing_rules(["## 角色"]),
-                         [p for p in MUST_SURVIVE if p != "## 角色"])
-        self.assertEqual(_missing_rules(list(MUST_SURVIVE)), [])
-        # 只在正文里出现过一次字面量，不算「这条规则还在」。
-        self.assertEqual(_missing_rules(["## 别的", "## 又一句"]),
-                         list(MUST_SURVIVE))
+        text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        renamed = re.sub(r"(?m)^## .+$", "## 标题可改", text)
+        self.assertEqual(_h2(renamed), [*MUST_SURVIVE, TAIL_SECTION])
+        self.assertEqual(_missing_rules(_h2("## 单有标题\n")), list(MUST_SURVIVE))
+        self.assertIn("writers", _missing_rules(_h2(text.replace("profile.example/candidate.md", ""))))
+        self.assertTrue(_unpinned(_h2(text + "\n## 未登记\n正文")))
 
     def test_the_order_detector_can_fire(self):
         heads = _h2((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
@@ -319,8 +255,8 @@ class CoreAgentsFitsTheTightestGate(unittest.TestCase):
         self.assertTrue(_order_violations(moved), f"探测器没反应：{moved}")
         # 两条规则节互换位置也必须报红。
         swapped = list(heads)
-        i = _find(swapped, "## 会话开始")
-        j = _find(swapped, "## 角色")
+        i = _find(swapped, "startup")
+        j = _find(swapped, "profile")
         swapped[i], swapped[j] = swapped[j], swapped[i]
         self.assertTrue(_order_violations(swapped), f"探测器没反应：{swapped}")
         self.assertEqual(_order_violations([]), ["AGENTS.md 里一个 `## ` 小节都没有"])
@@ -336,12 +272,14 @@ class CoreAgentsFitsTheTightestGate(unittest.TestCase):
         self.assertEqual([o for o in hits if o >= start], [],
                          "真实文件在这里就该红了，别拿它当控制用例")
         # 合成一份「指针被搬进尾部之后」的文本：必须报出 stranded 偏移。
-        probe = "## 工具特化\r\n尾巴\r\n## 规则\r\n见 docs/why/a.md\r\n".encode("utf-8")
+        tail = real[start:].rstrip() + b"\r\n"
+        extra = "## 规则\r\n见 docs/why/a.md\r\n".encode()
+        probe = tail + extra
         stranded = [o for o in _needle_offsets(probe, WHY_POINTER_MARK)
                     if o >= _sacrifice_zone_start(probe)]
         self.assertEqual(len(stranded), 1, f"探测器没反应：{stranded}")
         # 同一句写在尾部之前则必须不报 —— 否则这条是恒红的死断言。
-        ok = "## 规则\r\n见 docs/why/a.md\r\n## 工具特化\r\n尾巴\r\n".encode("utf-8")
+        ok = extra + tail
         self.assertEqual([o for o in _needle_offsets(ok, WHY_POINTER_MARK)
                           if o >= _sacrifice_zone_start(ok)], [])
 

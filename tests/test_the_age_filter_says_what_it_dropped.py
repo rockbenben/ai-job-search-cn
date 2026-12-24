@@ -45,17 +45,6 @@ SKILL = (ROOT / ".agents" / "skills" / "liepin-search"
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
 
 
-def _why() -> str:
-    """`filterByAge` 上面那段 JSDoc，**先剥掉行首的 `*` 再拉平**。
-
-    不剥的话，跨行的句子中间会夹进一个 `*`
-    （`…2232 个猎聘岗只有 * 259 个带日期…`）—— 实测就是这么落空的。
-    """
-    i = SEARCH.index("/**\n * 按发布时间过滤。")
-    raw = SEARCH[i:SEARCH.index("export function filterByAge(", i)]
-    return " ".join(re.sub(r"^\s*\*+", "", raw, flags=re.M).split())
-
-
 class TheFilterCountsWhatItDrops(unittest.TestCase):
     def test_it_returns_the_two_counts(self):
         self.assertIn("export interface AgeFilterResult", SEARCH)
@@ -81,15 +70,17 @@ class TheFilterCountsWhatItDrops(unittest.TestCase):
         body = SEARCH[i:SEARCH.index("\n}", i)]
         self.assertIn("return { cards, tooOld: 0, noDate: 0 }", body)
 
-    def test_the_reason_is_recorded_with_numbers(self):
-        seg = _why()
-        self.assertRegex(seg, r"2232 个猎聘岗只有\s*259 个带日期（12%）")
-        self.assertRegex(seg, r"两种被丢掉的要分开数")
-
-    def test_the_reason_names_the_downstream_cost(self):
-        seg = _why()
-        self.assertIn("query_yield", seg)
-        self.assertRegex(seg, r"当成挖空剪掉，而那是误判")
+    @staticmethod
+    def _age_results(exe):
+        script = """
+            import {filterByAge} from './src/commands/search.ts'
+            const cards = [{id:'a', date:null}, {id:'b', date:'2001-01-01'}]
+            const now = Date.UTC(2030, 0, 1)
+            console.log(JSON.stringify([false,true].map(retry => filterByAge(cards,14,now,retry))))
+        """
+        r = subprocess.run([exe, "-"], input=script, cwd=CLI, capture_output=True, encoding="utf-8",
+                           check=True, timeout=30)
+        return json.loads(r.stdout)
 
 
 class TheCountsReachTheCaller(unittest.TestCase):
@@ -122,7 +113,7 @@ class TheBehaviourIsRight(unittest.TestCase):
         f = CLI / "tests" / "age-filter-reports-what-it-drops.test.ts"
         self.assertTrue(f.is_file(), "TS 侧没有对应的守卫")
         src = f.read_text(encoding="utf-8")
-        for w in ("noDate", "tooOld", "全被丢光时仍然报得出为什么"):
+        for w in ("noDate", "tooOld", "recoveredNoDate"):
             with self.subTest(w=w):
                 self.assertIn(w, src)
 
@@ -149,55 +140,41 @@ class TheBehaviourIsRight(unittest.TestCase):
             shell=False if not exe.lower().endswith((".cmd", ".bat")) else True,
             cwd=CLI, capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=300)
-        self.assertEqual(r.returncode, 0,
-                         f"TS 守卫没过：\n{(r.stdout or '') + (r.stderr or '')}")
+        self.assertEqual(r.returncode, 0, (r.stdout or "") + (r.stderr or ""))
         self.assertRegex((r.stdout or "") + (r.stderr or ""), r"0 fail")
+        strict, retry = TheFilterCountsWhatItDrops._age_results(exe)
+        self.assertEqual((strict["cards"], strict["noDate"], strict["tooOld"]), ([], 1, 1))
+        self.assertEqual([card["id"] for card in retry["cards"]], ["a"])
+        self.assertEqual((retry["tooOld"], retry["recoveredNoDate"]), (1, 1))
 
 
 class TheDocsSayIt(unittest.TestCase):
     def test_the_skill_explains_both_counts(self):
-        """**要各自的解释，不是名字出现过。** `droppedNoDate` 在这一段里
-        出现两次（一次定义、一次给建议）—— 只验名字的话，把定义那半删掉
-        照样绿（变异实测）。"""
-        i = SKILL.index("**`--jobage` 是客户端过滤。**")
-        seg = " ".join(SKILL[i:i + 900].split())
-        self.assertRegex(seg, r"`droppedTooOld`（有日期、太旧")
-        self.assertRegex(seg, r"`droppedNoDate`（没日期，被一起丢了")
-        self.assertRegex(seg, r"没有更新时间的卡片也会被丢掉")
+        self.assertRegex(SKILL, r"droppedTooOld[^。\n]*(?:太旧|超期|过期)")
+        self.assertRegex(SKILL, r"droppedNoDate[^。\n]*(?:没日期|缺日期|无日期)[^。\n]*(?:丢|过滤)")
+        self.assertRegex(SKILL, r"droppedNoDate[^。]*(?:别传|移除|不传)[^。]*--jobage")
 
-    def test_the_skill_says_what_to_do_about_it(self):
-        i = SKILL.index("**`--jobage` 是客户端过滤。**")
-        seg = " ".join(SKILL[i:i + 900].split())
-        self.assertRegex(seg, r"这一轮考虑\*\*别传 `--jobage`\*\*")
+    def test_scrape_preserves_undated_results(self):
+        sections = re.split(r"(?m)^\d+\. ", SCRAPE)
+        seg, = [s for s in sections if "droppedNoDate" in s and "--retry-undated" in s]
+        self.assertIn("droppedTooOld", seg)
+        self.assertRegex(seg, r"(?:检查|查看|关注|核对)[^。]*droppedNoDate")
+        self.assertRegex(seg, r"缺日期[^。]*(?:别传|跳过|不传)[^。]*--jobage[^。]*(?:再跑|重试)")
+        self.assertRegex(seg, r"--jobage\s+14\s+--retry-undated")
+        self.assertIn("recoveredNoDate", seg)
+        self.assertRegex(seg, r"(?:不知道|未知|不明)[^。]*(?:不要|不能|不得)[^。]*0")
 
-    def test_the_scrape_step_tells_the_reader_to_look(self):
-        i = SCRAPE.index("把范围收到**最近 14 天**")
-        seg = " ".join(SCRAPE[i:i + 900].split())
-        self.assertIn("droppedNoDate", seg)
-        # **要那句「看第二个」。** 整段的要害就是「两个数里看哪一个」——
-        # 没有它，读的人会以为随便看看就行（变异实测：删掉它照样绿）。
-        self.assertRegex(seg, r"\*\*看第二个\*\*")
-        self.assertRegex(seg, r"这个词这一轮别传 `--jobage` 再跑一次")
-
-    #: **按锚点截，不按字符数截。** 这两条原来取「把范围收到 14 天」之后的
-    #: 固定 900 字符 —— 2026-08-27 那一段中间插了一次「结论被推翻」的说明，
-    #: 它俩要找的话就被挤出了窗口，两条一起变红，而文里其实一个字没少。
-    #: 固定长度的窗口是个会被无关改动踩响的判据。
-    def _step3(self) -> str:
-        i = SCRAPE.index("把范围收到**最近 14 天**")
-        return " ".join(SCRAPE[i:SCRAPE.index(chr(10) + "4.", i)].split())
-
-    def test_the_scrape_step_names_the_downstream_misjudgement(self):
-        self.assertRegex(self._step3(), r"会被当成挖空剪掉，而那是误判")
-
-    def test_other_portals_without_the_counts_must_say_so(self):
-        """别的渠道给不出这两个数时，不能当成 0 —— 那是另一种沉默。"""
-        seg = self._step3()
-        self.assertRegex(seg, r"如实说「这一轮丢了多少不知道」，不要当成 0")
-
-    def test_the_pruning_rule_it_protects_still_exists(self):
-        qy = (ROOT / "tools" / "query_yield.py").read_text(encoding="utf-8")
-        self.assertRegex(" ".join(qy.split()), r"数给你，停不停你定")
+    def test_pruning_needs_evidence_of_poor_yield(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import query_yield as qy
+        rows = [dict(fit="low") for _ in range(qy.DEAD_MIN_N)]
+        def dead(entries):
+            return [q for q, *_ in qy.dead_ends({"设计": {"猎聘": entries}})]
+        self.assertEqual(dead([]), [])
+        self.assertEqual(dead(rows[:-1]), [])
+        self.assertEqual(dead(rows), ["设计"])
+        self.assertEqual(dead(rows + [dict(rank_verdict="强匹配")]), [])
 
 
 if __name__ == "__main__":

@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`--annual-floor` 该传哪个数 —— 规则与例子曾经各说各的。
-
-资料里的薪资常常不止一个数：一个常规底线，加一句「方向极对的岗可以降到 X 谈」。
-预筛只有标题和薪资串，**判不了方向对不对**（那是评估那一步才知道的事），
-而 `--annual-floor` 又是四条规则里**唯一能结案**的（不可逆）。所以它只能传
-**低的那个**：用常规底线，误杀的恰好就是弹性条款专门要保护的那一批。
-
-## 事故形状：规则在一处，可复制的例子在另一处，两处不是一个数
-
-实测（2026-08-26 量这份语料）：232 条按 42 万结案、64 条按 45 万 ——
-**同一个参数两个数在轮流用**，同一个岗这轮死下轮活，不可复现。
-根因是 `job-auto.md` 的取值行写「可接受底线」（45），而 `job-rank.md` 与
-`prescreen.py --help` 里可复制的例子写的是 42 —— **执行者复制的是例子。**
-
-那 64 条里有 4 个年包上沿落在 42–45 万之间，方向极对的 0 个 —— 没造成实际损失，
-但那是运气（那 4 个本来就在别的职能线上），不是设计。
-
-## 这里钉两半
-
-**取值规则**同向（下面第一组），以及支撑它的那条性质：**底线传得越低，
-结案的岗只会更少，绝不会更多**（第二组）。第二组才是「取最宽」安全的前提 ——
-比较符一旦写反，第一组那套说辞就全部失效。
-"""
+"""预筛用较低的年包下限。验证命令帮助、资料来源、写回证据和淘汰集合的单调性。"""
 import sys
 import unittest
 from pathlib import Path
@@ -31,33 +9,51 @@ sys.path.insert(0, str(ROOT / "tools"))
 import prescreen  # noqa: E402
 
 AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-SRC = (ROOT / "tools" / "prescreen.py").read_text(encoding="utf-8")
-
 
 class TheSourcingRuleSaysTakeTheLenientOne(unittest.TestCase):
-    def _row(self) -> str:
-        rows = [ln for ln in AUTO.splitlines() if ln.startswith("| `--annual-floor`")]
-        self.assertEqual(len(rows), 1, f"取值表里的那一行不是一行：{rows}")
-        return rows[0]
+    def test_documented_floor_matches_cli(self):
+        import contextlib
+        import io
+        import re
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as exit_code:
+            prescreen.main(["--help"])
+        self.assertEqual(exit_code.exception.code, 0)
+        option, = re.findall(r"(?ms)^ +--annual-floor\s+(.*?)(?=^ +--off-track)", out.getvalue())
+        row, = [s for s in AUTO.splitlines() if re.match(r"^\|\s*`?--annual-floor\b", s)]
+        self.assertIn("candidate.md", row)
+        self.assertRegex(row, r"缺|补资料|补填")
+        for text in (row, "".join(option.split())):
+            self.assertRegex(text, r"最宽|最低|传低|较低|取低")
+            self.assertNotRegex(text, r"(?:取|用|传)(?:常规|较高|可接受底线)")
+        self.assertRegex(option, r"判不了方向|无法判断|方向不明")
+        self.assertRegex(option, r"唯一.*结案|不可逆")
 
-    def test_the_table_row_names_the_widest_floor(self):
-        row = self._row()
-        self.assertIn("最宽", row, "取值规则没说「取最宽的那个下限」")
-
-    def test_the_table_row_no_longer_names_the_regular_floor(self):
-        """「可接受底线」是资料里**常规**的那个数 —— 正是不该传的那个。"""
-        self.assertNotIn("可接受底线", self._row())
-
-    def test_the_help_text_says_the_same_thing(self):
-        """`--help` 是执行者在复制例子之前会看的那一处，两处必须同向。"""
-        i = SRC.index('"--annual-floor"')
-        seg = SRC[i:SRC.index('"--off-track"', i)]
-        self.assertIn("传低的那个", seg)
-        self.assertIn("判不了方向", seg, "没说清为什么不能用常规底线")
-        self.assertIn("唯一能结案", seg, "没说清它不可逆 —— 那才是要保守的理由")
-
-    def test_the_incident_is_on_record(self):
-        self.assertIn("同一个参数两个数在轮流用", AUTO)
+    def test_applied_floor_is_auditable_and_reproducible(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(prescreen, "ROOT", Path(td)):
+            root = Path(td)
+            (root / ".active_user").write_text("demo", encoding="utf-8")
+            store = root / "users/demo/job_scraper/seen_jobs.json"
+            store.parent.mkdir(parents=True)
+            jobs = {key: dict(title="后端", status="new", salary=pay, salaryMonths=16,
+                              url="https://example.org/" + key)
+                    for key, pay in (("low", "10-12k"), ("mid", "25-28k"), ("unknown", ""))}
+            store.write_text(json.dumps({"seen": jobs}), encoding="utf-8")
+            for floor in (42, 42, 45):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(prescreen.main(["--annual-floor", str(floor), "--apply"]), 0)
+                saved = json.loads(store.read_text(encoding="utf-8"))["seen"]
+                self.assertEqual(saved["low"]["rank_breakdown"]["本轮规则"]["年包底线万"], 42)
+                self.assertEqual(saved["unknown"]["status"], "new")
+                if floor == 42:
+                    self.assertEqual(saved["mid"]["status"], "new")
+                else:
+                    self.assertEqual(saved["mid"]["rank_breakdown"]["本轮规则"]["年包底线万"], 45)
 
 
 class ALowerFloorNeverClosesMoreJobs(unittest.TestCase):

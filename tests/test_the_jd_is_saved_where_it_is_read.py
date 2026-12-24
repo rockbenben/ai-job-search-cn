@@ -28,9 +28,14 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
 
-STEP2 = SCRAPE[SCRAPE.index("### Step 2：取详情、解析"):
-               SCRAPE.index("### Step 2.5")]
-STEP45 = SCRAPE[SCRAPE.index("### Step 4.5"):SCRAPE.index("### Step 4.6")]
+def step(number):
+    sections = re.split(r"(?m)(?=^### Step )", SCRAPE)
+    selected, = [s for s in sections if re.match(rf"^### Step {re.escape(number)}(?![.\d])", s)]
+    return selected
+
+
+STEP2 = step("2")
+STEP45 = step("4.5")
 
 
 class TheRuleSitsWhereTheTextIs(unittest.TestCase):
@@ -44,22 +49,35 @@ class TheRuleSitsWhereTheTextIs(unittest.TestCase):
             with self.subTest(portal=portal):
                 self.assertIn(portal, STEP2)
 
-    def test_step_two_says_why_it_cannot_wait(self):
-        """不说清「为什么不能留到 4.5」，下一个人会把它挪回去。"""
-        self.assertRegex(re.sub(r"\s+", "", STEP2), r"走到4\.5页面早关了")
+    def test_detail_is_saved_before_the_browser_page_disappears(self):
+        self.assertRegex(STEP2, r"(?:当场|立即|马上)[^。]*?(?:保存|落库|写入)")
+        self.assertRegex(STEP2, r"(?:下线|失效|页面关闭)[^。]*(?:查不回|无法|不能|不可|丢失)")
 
     def test_step_45_still_owns_the_bulk_path(self):
         """CLI 那条（一整个目录）仍归 4.5 —— 两条路各有各的入口，不是一处抄两遍。"""
         self.assertIn("--import-from", STEP45)
 
-    def test_the_cost_is_measured_not_asserted(self):
-        """说明当场落库的必要性与代价。"""
-        seg = re.sub(r"\s+", "", STEP2)
-        self.assertIn("浏览器通道完全能存下JD正文", seg)
-
-    def test_it_says_what_is_lost_forever(self):
-        """「回头补一次」听起来很轻 —— 要说清岗位下线之后就再也补不回来。"""
-        self.assertRegex(re.sub(r"\s+", "", STEP2), r"下线之后就永远查不回来")
+    def test_browser_body_survives_without_the_source_page(self):
+        import json
+        import sys
+        import tempfile
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "tools"))
+        import jd_store as store
+        with tempfile.TemporaryDirectory() as tmp, patch.object(store, "ROOT", pathlib.Path(tmp)):
+            path = store.store_dir("demo").parent / "seen_jobs.json"
+            path.parent.mkdir(parents=True)
+            url, title = "https://example.org/job/42", "调度员"
+            entry = dict(title=title, url=url, portal="BOSS")
+            path.write_text(json.dumps({"seen": {"x": entry}}), encoding="utf-8")
+            body = "负责车队排班并核对运输计划。" * 50
+            store.save_from_text("demo", url, body, apply=False)
+            self.assertIsNone(store.load("demo", url, title))
+            with self.assertRaises(SystemExit):
+                store.save_from_text("demo", url, "登录后查看", apply=True)
+            store.save_from_text("demo", url, body, apply=True)
+            self.assertEqual(store.load("demo", url, title)["description"], body)
+            self.assertIsNone(store.load("another", url, title))
 
 
 if __name__ == "__main__":

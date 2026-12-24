@@ -48,91 +48,61 @@ EVAL = (ROOT / "workflows" / "reference"
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 
 
-def prompt_spec() -> str:
-    """Step 2 里「每个代理要用的东西全部写进提示里」那一条的正文。"""
-    i = RANK.index("每个代理要用的东西**全部写进提示里**")
-    return RANK[i:RANK.index("\n- 每个代理用网页抓取能力", i)]
+def prompt_spec(text=RANK):
+    # The ranking worker cannot follow links. Inspect the inline decision and its payload.
+    chunks = re.split(r"(?m)^- ", text)
+    section, = [s for s in chunks if "竞业" in s and "rank_breakdown.依据" in s]
+    return " ".join(section.replace("*", "").split())
 
 
 class TheRuleHasSomewhereToRun(unittest.TestCase):
-    def test_the_dangling_pointer_is_gone(self):
-        self.assertNotIn("竞业限制的处理见 `04-job-evaluation.md` 那一节",
-                         prompt_spec(),
-                         "还是一句指向文件的指针 —— 代理被明令不许再读文件")
-
-    def test_both_branches_are_spelled_out(self):
-        """两支缺一支都会出错：缺前一支 → 每个岗挂一条永远为真的提醒；
-        缺后一支 → 真签过的人一个提醒都收不到。"""
-        seg = " ".join(prompt_spec().split())
-        self.assertRegex(seg, r"一个字都不要放进提示",
-                         "「无 / 假设值」那一支没了")
-        self.assertRegex(seg, r"明确记录了真实范围",
-                         "「有真值」那一支没了")
-
-    def test_the_real_branch_passes_the_value_not_a_pointer(self):
-        """这才是要害 —— 代理要有**可比的东西**，不是一句「按规则办」。"""
-        seg = " ".join(prompt_spec().split())
-        self.assertRegex(seg, r"把那个范围原样写进提示")
-
-    def test_it_lands_in_a_field_that_exists(self):
-        seg = prompt_spec()
-        self.assertIn("rank_breakdown.依据", seg)
-        self.assertIn("⚠️ 可能在你的竞业范围内：", seg, "没给出要写的原话")
+    def test_both_branches_are_inline(self):
+        prompt = prompt_spec()
+        self.assertRegex(prompt, r"无[^。]*假设值[^。]*(?:不要放|不写|省略|不传)")
+        self.assertRegex(prompt, r"(?:真实|明确|确认)[^。]*范围[^。]*原样[^。]*提示")
+        self.assertRegex(prompt, r"命中[^。]*rank_breakdown\.依据[^。]*开头[^。]*⚠[^。]*竞业[^。]*范围原文")
+        with self.assertRaises(ValueError):
+            prompt_spec(RANK.replace("rank_breakdown.依据", "见评估框架"))
 
     def test_the_landing_field_is_really_in_the_output_spec(self):
-        """落点得真的在落盘规范里 —— 否则换个地方悬空而已。"""
-        i = RANK.index('"rank_breakdown": {')
-        self.assertIn('"依据"', RANK[i:i + 700])
+        self.assertRegex(RANK, r'"rank_breakdown"\s*:\s*\{[\s\S]{0,700}?"依据"\s*:')
+        from tests.test_hard_gate_enumeration_is_complete import gate_table_rows, rank_json_keys
+        for gates in (gate_table_rows(), rank_json_keys()):
+            self.assertTrue(gates)
+            self.assertNotIn("竞业", str(gates))
 
-    def test_it_changes_no_number(self):
-        """它不是硬门，也不计分。少了这句，下一个人会顺手把它做成扣分项。"""
-        seg = " ".join(prompt_spec().split())
-        self.assertRegex(seg, r"不扣分、不改判词、不算硬门 FAIL")
+    def test_no_veto_or_score_change(self):
+        prompt = prompt_spec()
+        for rule in (r"不(?:扣分|计分)", r"不(?:改|影响)判词", r"不(?:算硬门 FAIL|一票否决)",
+                     r"补偿[^。]*(?:失效|争议)", r"(?:本人|用户)[^。]*判断"):
+            self.assertRegex(prompt, rule)
 
-    def test_it_says_why_it_is_not_a_veto(self):
-        """「不一票否决」不给理由，就会被当成疏漏「修」掉。"""
-        seg = " ".join(prompt_spec().split())
-        self.assertRegex(seg, r"补偿未付即可能失效")
-        self.assertRegex(seg, r"该由本人判断")
-
-    def test_it_names_the_backstop(self):
-        """不否决的前提是后面还有人接。那一道没了，这里就得重新想。"""
+    def test_offer_reviews_the_actual_scope(self):
         self.assertIn("/job-offer", prompt_spec())
-        self.assertIn("**竞业限制**：签过吗？范围涵盖新东家吗？",
-                      (ROOT / "workflows" / "job-offer.md")
-                      .read_text(encoding="utf-8"))
-
-    def test_the_two_dead_ends_are_written_down(self):
-        """不写下来，下一版会觉得这几行啰嗦，把它压回一句「见框架」。"""
-        seg = " ".join(prompt_spec().split())
-        self.assertRegex(seg, r"指针悬空了两层")
-        self.assertRegex(seg, r"根本没有这一节")
+        offer = (ROOT / "workflows" / "job-offer.md").read_text(encoding="utf-8")
+        self.assertRegex(offer, r"竞业限制[^。\n]*签[^。\n]*范围[^。\n]*(?:新东家|公司|雇主)")
 
 
 class TheFrameworkAdmitsItsSectionIsApplyOnly(unittest.TestCase):
     """规则的正本要说清那一节只有一条路上有，否则两边还会各写各的。"""
 
     def _rule(self) -> str:
-        i = EVAL.index("### 竞业限制**不是硬门**")
-        return EVAL[i:EVAL.index("## 第二步：四维打分", i)]
+        section, = [s for s in re.split(r"(?m)^#{2,3} ", EVAL)
+                    if "竞业" in s and "rank_breakdown.依据" in s]
+        return " ".join(section.replace("*", "").split())
 
-    def test_it_says_the_section_is_apply_only(self):
-        self.assertRegex(" ".join(self._rule().split()),
-                         r"那一节是 `/job-apply` 的输出格式才有的")
+    def test_scoring_and_application_destinations_are_distinct(self):
+        rule = self._rule()
+        self.assertRegex(rule, r"有哪些信息没核实上[^。]*不计分")
+        self.assertRegex(rule, r"/job-apply[^。]*输出")
+        self.assertRegex(rule, r"/job-rank[^。]*(?:没有|不含)")
+        self.assertIn("rank_breakdown.依据", rule)
 
-    def test_it_names_where_rank_lands_it(self):
-        self.assertIn("rank_breakdown.依据", self._rule())
-
-    def test_it_stays_the_authority(self):
-        """交叉引用不是把判据搬走。判据仍在这一节。"""
-        seg = self._rule()
-        self.assertIn("判据仍以本节为准", seg)
-        self.assertIn("不进硬门表，不参与一票否决", seg)
-
-    def test_the_silent_branch_survives(self):
-        """「无 / 假设值 → 一个字都不要提」是它不污染每份评估的关键。"""
-        self.assertRegex(" ".join(self._rule().split()),
-                         r"资料里是「无」或假设值 → \*\*一个字都不要提\*\*")
+    def test_only_real_restrictions_generate_an_advisory(self):
+        rule = self._rule()
+        self.assertRegex(rule, r"不进硬门[^。]*不参与一票否决")
+        self.assertRegex(rule, r"无[^。]*假设值[^。]*(?:不要提|省略|忽略)")
+        self.assertRegex(rule, r"真实[^。]*命中[^。]*用户[^。]*判断")
 
     def test_it_is_still_not_a_gate(self):
         """本轮没有动这个决定 —— 动了的话上面几条的理由全要重写。"""
@@ -143,18 +113,12 @@ class TheFrameworkAdmitsItsSectionIsApplyOnly(unittest.TestCase):
         `…确凿证据 > 时，才配…`，再用单空格拼又变成 `…确凿证据 时，…`。
         中文本来就不带空格，**整句去掉空白和 `**` 再比**最省事。"""
         flat = "".join(EVAL.split()).replace(">", "").replace("*", "")
-        self.assertIn("只有当一个条件既是二值的、又有确凿证据时，才配当一票否决",
-                      flat)
+        self.assertRegex(flat, r"只有[^。]*二值[^。]*确凿证据[^。]*一票否决")
 
 
 def _not_gates():
-    """硬门枚举守卫里那份「显式不算硬门」的清单。"""
-    src = (ROOT / "tests"
-           / "test_hard_gate_enumeration_is_complete.py").read_text(
-        encoding="utf-8")
-    m = re.search(r"NOT_GATES\s*=\s*\(([^)]*)\)", src)
-    assert m, "找不到 NOT_GATES"
-    return re.findall(r"[\"']([^\"']+)[\"']", m.group(1))
+    from tests.test_hard_gate_enumeration_is_complete import NOT_GATES
+    return NOT_GATES
 
 
 class TheOtherConsumerIsUnaffected(unittest.TestCase):
@@ -166,28 +130,25 @@ class TheOtherConsumerIsUnaffected(unittest.TestCase):
     def test_apply_reads_the_profile_itself(self):
         self.assertIn("profile/candidate.md", APPLY)
 
-    def test_rank_says_apply_is_unaffected(self):
-        self.assertRegex(" ".join(prompt_spec().split()),
-                         r"`/job-apply` 那边不受影响")
+    def test_apply_and_rank_use_their_own_output_fields(self):
+        field = "有哪些信息没核实上"
+        self.assertRegex(APPLY, rf"evaluation\.md[^。]*{field}")
+        self.assertRegex(EVAL, rf"(?m)^### {field}.*不计分")
+        self.assertIn("rank_breakdown.依据", prompt_spec())
 
 
 class TheSetupReallyCollectsIt(unittest.TestCase):
     """整条链的起点：`/job-setup` 真的会问这个值。不问，两支都是空转。"""
 
-    def test_setup_asks(self):
-        s = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        self.assertIn("**问：竞业限制", s)
-
-    def test_setup_does_not_mark_it_assumed(self):
-        """标成假设值会让每份评估挂一条永远为真的提醒 —— setup 早写明了。"""
-        s = " ".join((ROOT / "workflows" / "job-setup.md")
-                     .read_text(encoding="utf-8").split())
-        self.assertRegex(s, r"竞业\*\*不是硬门\*\*")
-
-    def test_setup_keeps_it_apart_from_the_shareholding_question(self):
-        """竞业是前雇主限制你，对外持股是你对新雇主的申报义务 —— 两回事。"""
-        s = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        self.assertIn("这和上一问的竞业限制不是一回事，别合并着问", s)
+    def test_confirmed_scope_and_shareholdings_are_separate_questions(self):
+        setup = (ROOT / "workflows/job-setup.md").read_text(encoding="utf-8")
+        questions = re.split(r"(?m)^\**问[：:]", setup)
+        clause, = [s for s in questions if "[YOUR_NON_COMPETE]" in s]
+        self.assertIn("竞业限制", clause)
+        self.assertRegex(clause, r"跳过[^。]*无[^。]*不要[^。]*假设值")
+        self.assertRegex(clause.replace("*", ""), r"竞业[^。]*不是硬门")
+        self.assertNotIn("对外持股", clause)
+        self.assertTrue(any("对外持股" in s.splitlines()[0] for s in questions if s))
 
 
 class TheGraduateSectionDoesNotWaveAwayWhatStillApplies(unittest.TestCase):

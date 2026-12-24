@@ -28,51 +28,38 @@ sys.path.insert(0, str(ROOT / "tools"))
 import jd_store  # noqa: E402
 
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
-STORE = (ROOT / "tools" / "jd_store.py").read_text(encoding="utf-8")
 
 
-#: 第 0 步查库那一节的唯一锚。用小节标题，不用命令串——命令串在正文里还会
-#: 被引用第二次，`index()` 会落到别处（`test_test_anchors_are_unambiguous`）。
-ANCHOR = "#### 抓之前先查一次详情库"
+def cache_step(text):
+    import re
+    before, separator, _ = text.partition("cli.ts detail")
+    if not separator:
+        raise ValueError("未找到详情调用")
+    steps = [s for s in re.split(r"(?m)^#{2,4} ", before)
+             if "job_scraper/details/" in s and "grep -l" in s and re.search(r"(?m)^cat ", s)]
+    step, = steps
+    return step
 
 
 class TheWorkflowChecksBeforeItFetches(unittest.TestCase):
-    def test_step0_names_what_to_read(self):
-        """`AGENTS.md`「每一处引导都要写出该敲的命令」——指一个目录名不算。"""
-        self.assertEqual(APPLY.count(ANCHOR), 1, "锚不唯一了")
-        seg = APPLY[APPLY.index(ANCHOR):][:1200]
-        self.assertIn("job_scraper/details/", seg, "没说去哪儿查")
-        self.assertRegex(seg, r"^cat |\ncat ", "没给出能直接敲的读法")
-        self.assertIn("grep -l", seg, "只有 id 那条路；手上只有链接时没法查")
+    def test_lookup_by_id_and_link_precedes_cli_and_stays_python_free(self):
+        seg = cache_step(APPLY)
+        self.assertRegex(seg, r"cat [^\n]*details/[^\n]*id[^\n]*\.json")
+        self.assertRegex(seg, r"grep -l [^\n]*链接[^\n]*details/\*\.json")
+        self.assertNotRegex(seg, r"python\s+tools/\S+\s+--get")
+        with self.assertRaises(ValueError):
+            cache_step("cli.ts detail\n" + APPLY)
 
-    def test_it_stays_python_free(self):
-        """`/job-apply` 对外承诺不依赖 Python，这一步不许把它破掉。
-
-        `test_materials_gap_nudge` 已经全局盯着 `python tools/`；这里再钉一次
-        本节，是因为**这一节最容易犯**——它要读的正是 Python 侧那个库。
-        """
-        seg = APPLY[APPLY.index(ANCHOR):][:1800]
-        self.assertNotRegex(seg, r"python\s+tools/\S+\s+--get",
-                            "又把查库写成敲工具了，没装 Python 的人就投不了")
-
-    def test_the_check_comes_before_the_three_branches(self):
-        """顺序就是全部意义。写在三条分流**后面**等于没写。"""
-        self.assertLess(APPLY.index(ANCHOR),
-                        APPLY.index("**猎聘职位 URL** —— 调用 CLI 取回结构化数据"),
-                        "查库那一步排在了「调 CLI」后面，抓取照样发生")
-
-    def test_a_hit_skips_the_fetch_outright(self):
-        """「查一下」不等于「查到了就不抓」。后半句必须写死。"""
-        seg = APPLY[APPLY.index(ANCHOR):][:900]
-        self.assertRegex(seg, r"读到了就用它[，,].{0,20}一条都不跑",
-                         "没写明命中就跳过下面三条分流")
-        self.assertRegex(seg, r"才按下面分流去抓", "没写明什么时候才该去抓")
-
-    def test_the_cost_is_written_next_to_it(self):
-        """理由挨着写，否则下一个人会把这一步当多余的一次 IO 删掉。"""
-        seg = APPLY[APPLY.index(ANCHOR):][:2000]
-        self.assertRegex(seg, r"额度.*最稀缺|最稀缺的资源")
-        self.assertRegex(seg, r"库里没有才去抓")
+    def test_fetch_only_on_missing_body(self):
+        seg = cache_step(APPLY)
+        self.assertRegex(seg, r"(?:读到|命中|已有正文)[^。]*(?:一条都不跑|不重抓|跳过抓取)")
+        self.assertRegex(seg, r"(?:不在|缺失)[^。]*description[^。]*空[^。]*抓")
+        from _cli import JD_MIN_BODY
+        for body, usable in ((None, False), ("", False), ("  ", False),
+                             ("岗" * (JD_MIN_BODY - 1), False), ("岗" * JD_MIN_BODY, True)):
+            with self.subTest(body=body):
+                self.assertEqual(jd_store.has_body({"description": body}), usable)
+        self.assertFalse(jd_store.has_body(None))
 
 
 class TheConsumerAndTheMergeListAgree(unittest.TestCase):
@@ -83,27 +70,31 @@ class TheConsumerAndTheMergeListAgree(unittest.TestCase):
     区别是这次不是名字不同，是**回填表里压根没有它**。
     """
 
-    def test_the_field_the_panel_reads_is_one_the_merge_fills(self):
-        exp = (ROOT / "tools" / "export_web_data.py").read_text(encoding="utf-8")
-        self.assertIn('counterpart_of(e.get("recruiterTitle")', exp,
-                      "消费者换了字段名，这条测试要跟着换")
-        self.assertIn("recruiterTitle", jd_store.MERGE_FIELDS,
-                      "面板读 recruiterTitle，而 --merge 不搬它——那个键恒为空")
-
-    def test_the_dead_pipe_is_written_down(self):
-        i = STORE.index("# `recruiterTitle` 与上面那几个断在不同的地方")
-        seg = STORE[i:i + 1400]
-        self.assertIn("recruiterTitle", seg)
-
-    def test_the_count_is_by_value_not_by_key(self):
-        """这个字段的键在 1510 份详情里都有，而其中 1479 份的值是 `null`。
-
-        按键数会得出「覆盖率 98%」，真实是 2%。这一课要留在原地——
-        下一个来数它的人会犯同一个错。
-        """
-        i = STORE.index("# `recruiterTitle` 与上面那几个断在不同的地方")
-        self.assertRegex(STORE[i:i + 1400], r"null.{0,12}不算|真值",
-                         "没写明这个数是按值数的")
+    def test_only_populated_titles_reach_the_consumer(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        import _cli
+        import fetch_details as fd
+        with tempfile.TemporaryDirectory() as tmp, patch.object(jd_store, "ROOT", Path(tmp)), \
+                patch.object(fd, "ROOT", Path(tmp)), patch.object(fd.pb, "load", return_value={}):
+            seen = {}
+            for i, title in enumerate([None, "", "人事经理"]):
+                row = dict(url=f"https://example.org/job/{i}", title="研发", portal="BOSS", status="new")
+                seen[str(i)] = row
+                jd_store.save("demo", dict(row, recruiterTitle=title, description="任职条件" * _cli.JD_MIN_BODY))
+            path = Path(tmp) / "users/demo/job_scraper/seen_jobs.json"
+            path.write_text(json.dumps({"seen": seen}), encoding="utf-8")
+            self.assertEqual(fd.browser_todo("demo"), [])
+            summary = jd_store.merge_into_seen("demo", apply=True)
+            self.assertEqual(summary["filled"]["recruiterTitle"], 1)
+            saved = json.loads(path.read_text(encoding="utf-8"))["seen"]
+            self.assertNotIn("recruiterTitle", saved["0"])
+            self.assertNotIn("recruiterTitle", saved["1"])
+            self.assertEqual(saved["2"]["recruiterTitle"], "人事经理")
+            self.assertEqual(_cli.counterpart_of(saved["2"]["recruiterTitle"], False),
+                             _cli.counterpart_of("HR", False))
+            self.assertEqual(jd_store.merge_into_seen("demo", apply=True)["entries"], 0)
 
 
 if __name__ == "__main__":

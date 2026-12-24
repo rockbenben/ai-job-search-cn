@@ -208,13 +208,8 @@ class TheQueueCanBeDrained(unittest.TestCase):
             with self.subTest(t=t):
                 self.assertIsNone(sm._REREAD.search(t))
 
-    def test_the_stamp_lives_in_the_evaluation_not_the_store(self):
-        """写它的是 `/job-apply`，而那条命令不依赖 Python —— 让它改 JSON 就毁约了。"""
-        src = (ROOT / "tools" / "stale_materials.py").read_text(encoding="utf-8")
-        seg = src[src.index("def plan("):]
-        self.assertIn("_REREAD.search(text)", seg,
-                      "出队判据要从评估正文读，不是从职位库读")
-        self.assertIn("重跑日期", APPLY, "apply.md 没告诉执行者要留这个戳")
+    def test_apply_records_the_stamp_in_the_evaluation(self):
+        self.assertRegex(APPLY, r"重跑日期[：:]\s*YYYY-MM-DD")
 
 
 class WhetherTheJdIsCachedIsNotAGate(unittest.TestCase):
@@ -386,21 +381,58 @@ class ApplySelectsFromTheSnapshot(unittest.TestCase):
                             "apply.md 里出现了 python 命令 —— 没装 Python 的人就用不了它了")
 
     def test_it_says_applied_ones_are_out(self):
-        seg = APPLY[APPLY.index("#### 重跑不该再信的判断"):]
-        self.assertIn("已投的", seg[:2000])
+        import re
+        section, = [s for s in re.split(r"(?m)^####\s+", APPLY) if 'j["restale"]' in s]
+        self.assertRegex(section, r"已投|applied")
 
 
 class TheAutoRunReportsIt(unittest.TestCase):
-    def test_job_auto_runs_it_in_the_closing_steps(self):
-        self.assertIn("tools/stale_materials.py", AUTO)
+    def test_only_local_commands_can_rerun_materials(self):
+        import io
+        from unittest.mock import Mock, patch
+        import serve
+        self.assertIn("/job-apply --stale", APP)
+        self.assertIn("tools/serve.py", AUTO)
+        self.assertRegex(AUTO, r"面板[^。]*(?:只展示|不执行|仅显示|只显示).*重评")
+        for path in ("/api/reassess", "/api/job-apply", "/api/stale"):
+            with self.subTest(path=path), patch.object(serve, "TOKEN", "test"):
+                body = b'{"id":"x","token":"test"}'
+                request = Mock(path=path, headers={"Content-Length": str(len(body))},
+                               rfile=io.BytesIO(body))
+                request._same_origin.return_value = True
+                serve.Handler.do_POST(request)
+                self.assertEqual(request._json.call_args.args[0], 404)
 
-    def test_it_says_why_the_panel_cannot_have_a_button(self):
-        """用户问过「能不能做个按钮」——答不能，要说清为什么，不然会再问一次。"""
-        self.assertIn("serve.py", AUTO)
-        self.assertIn("不接大模型", AUTO)
-
-    def test_it_says_applied_ones_are_out_of_scope(self):
-        self.assertIn("已投的不算", AUTO)
+    def test_snapshot_exclusions_and_reread_stamp(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, patch.object(sm, "ROOT", pathlib.Path(td)):
+            user = pathlib.Path(td) / "users/demo"
+            jobs = user / "job_scraper/seen_jobs.json"
+            jobs.parent.mkdir(parents=True)
+            url = "https://example.org/id"
+            entry = dict(url=url, rank_score=72, rank_verdict="值得投", 重跑日期="2030-01-01")
+            jobs.write_text(json.dumps({"seen": {"id": entry}}), encoding="utf-8")
+            snapshot = sm._cli.dashboard_dir("demo", sm.ROOT) / "data.json"
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            evaluation = user / "documents/applications/job/evaluation.md"
+            evaluation.parent.mkdir(parents=True)
+            text = "### 结论：值得投（72）\n综合得分：72/100\n没抓到正文\n"
+            import build_dashboard
+            import jd_store
+            with (patch.object(build_dashboard, "find_applications", return_value=[dict(url=url, dir="job")]),
+                  patch.object(jd_store, "load", return_value=None)):
+                for status, stamp, count in (("live", "", 1), ("applied", "", 0),
+                                             ("skipped", "", 0), ("expired", "", 0),
+                                             ("live", "重跑日期：待补", 1),
+                                             ("live", "重跑日期：2030-01-01", 0)):
+                    with self.subTest(status=status, stamp=stamp):
+                        snapshot.write_text(json.dumps({"jobs": [{"url": url, status: True}]}), encoding="utf-8")
+                        evaluation.write_text(text + stamp, encoding="utf-8")
+                        rows, _ = sm.plan("demo")
+                        self.assertEqual([row["url"] for row in rows], [url] * count)
+                        self.assertEqual(evaluation.read_text(encoding="utf-8"), text + stamp)
 
 
 if __name__ == "__main__":

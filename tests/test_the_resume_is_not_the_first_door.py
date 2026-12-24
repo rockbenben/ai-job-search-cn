@@ -69,41 +69,54 @@ def selfcheck(**over):
 
 
 class TheRuleAlreadyExistsUpstream(unittest.TestCase):
-    def test_job_apply_says_the_resume_is_not_the_first_door(self):
-        """这一整条建立在它上面——它没了，这条就成了我们自己发明的说法。"""
-        self.assertIn("简历不是第一道门", APPLY)
-        self.assertRegex(flat(APPLY), r"猎聘/BOSS 是先打招呼、对方有兴趣才要简历")
-
-
-
-
-
-
-
-
+    def test_chat_precedes_the_main_resume(self):
+        chat, = [p for p in APPLY.split("\n\n")
+                 if "猎聘" in p and "BOSS" in p and "resume/main.pdf" in p]
+        self.assertRegex(flat(chat), r"(?:打招呼|开场白|先联系)[^。]*(?:兴趣|回复|回应)[^。]*简历")
+        self.assertIn("/job-cv", chat)
 
 
 class TheFieldReachesBothConsumers(unittest.TestCase):
-    def test_the_export_counts_it(self):
-        self.assertIn('"chatDecided": chat[0],', EX)
-        self.assertIn('counts["chat_decided"] = ostats.get("chatDecided", 0)', EX)
+    def test_only_decided_chats_count(self):
+        from export_web_data import outcome_stats
+        cases = [("interview", "你好", 1), ("rejected", "你好", 1), ("withdrawn", "你好", 0),
+                 ("applied", "你好", 0), ("rejected", " ", 0), ("rejected", None, 0)]
+        for status, greeting, expected in cases:
+            with self.subTest(status=status, greeting=greeting):
+                job = dict(applied={"status": status}, materials={"greeting": greeting})
+                self.assertEqual(outcome_stats([job], [])["chatDecided"], expected)
 
-    def test_it_only_counts_decided_ones(self):
-        """还在等的不算 —— 同这一整条流水线对「已决出」的口径。"""
-        i = EX.index("chat[0] += 1")
-        self.assertIn("if decided and", EX[max(0, i - 200):i])
-
-    def test_the_selfcheck_collects_it_too(self):
-        self.assertIn('st["chat_decided"] = n_chat_decided', DR)
-        self.assertIn("n_chat_decided += 1", DR)
-
-    def test_the_selfcheck_undercount_is_deliberate(self):
-        """两边差 1 是有意的（自检只认写了「职位链接：」那一行的目录）。
-        没记下来的话，下一个人会把面板的解析抄一份过去对齐。"""
-        i = DR.index("greeted = set()")
-        seg = flat(DR[max(0, i - 1400):i])
-        self.assertRegex(seg, r"少认一个的方向是安全的")
-        self.assertRegex(seg, r"别为了对齐这一个数把面板的解析抄一份过来")
+    def test_doctor_counts_only_attributable_chats_and_separates_stale_warning(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(doctor, "ROOT", pathlib.Path(tmp)):
+            root = pathlib.Path(tmp)
+            (root / "AGENTS.md").touch()
+            (root / "workflows").mkdir()
+            user = root / "users/demo"
+            (user / "profile").mkdir(parents=True)
+            (user / "profile/candidate.md").write_text("demo", encoding="utf-8")
+            (user / "job_scraper").mkdir()
+            (user / "job_scraper/seen_jobs.json").write_text(json.dumps({"seen": {
+                "a": {"first_seen": "2000-01-01", "status": "new", "url": "https://example.org/a"}}}))
+            (user / "job_search_tracker.csv").write_text(
+                "status,source\nrejected,https://example.org/a\nrejected,https://example.org/b\n"
+                "applied,https://example.org/c\n", encoding="utf-8")
+            for key in "abc":
+                folder = user / "documents/applications" / key
+                folder.mkdir(parents=True)
+                prefix = "- 职位链接：" if key != "b" else ""
+                (folder / "outreach.md").write_text(prefix + "https://example.org/" + key, encoding="utf-8")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                state = doctor.check_repo("demo")
+            self.assertEqual(state["chat_decided"], 1)
+            self.assertTrue(state["waiting_stale"])
+            warning, = [s for s in stdout.getvalue().splitlines() if state["waiting_note"] in s]
+            self.assertNotIn("/job-rank", warning)
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

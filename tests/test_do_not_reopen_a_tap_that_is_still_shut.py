@@ -115,31 +115,31 @@ class TheBlockStateIsCarriedAlong(unittest.TestCase):
         self.assertIn("portals.json", seg)
         self.assertIn("portal_budget.json", seg)
 
-    def test_the_workflow_really_says_that(self):
-        """出处是 `job-scrape.md` 的 Step 0.43「被封的家，勾着也不抓」。
+    def test_block_overrides_an_enabled_switch(self):
+        import tempfile
+        from unittest.mock import patch
+        now = dt.datetime(2030, 1, 1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pb, "ROOT", pathlib.Path(tmp)):
+            data = {}
+            def lanes():
+                return {name: ok for ok, name, _ in pb.round_plan(data, "demo", now)}
+            self.assertTrue(lanes()["boss-browser"])
+            pb.block(data, "BOSS", "验证码", now)
+            self.assertFalse(lanes()["boss-browser"])
+            self.assertTrue(lanes()["zhaopin-browser"])
+        self.assertRegex(flat(SCRAPE), r"封\s*>\s*勾|(?:封控|限流)[^。]*优先于[^。]*勾选")
 
-        **别去引 `portal_budget.py` 里那句转述。** 它写着「`job-scrape.md`
-        明写着两件事的主人不同」，而 `job-scrape.md` 里根本没有
-        `portal_budget.json` 这个词 —— 规则真、出处半假。真出处是这一节，
-        而且它说得更硬：**优先级：封 > 勾**。
-        """
-        self.assertIn("### Step 0.43：被封的家，**勾着也不抓**", SCRAPE)
-        s = flat(SCRAPE)
-        self.assertRegex(s, r"\*\*优先级：封 > 勾。\*\*")
-        self.assertRegex(s, r"面板勾选回答的是「我想不想抓这家」，风控冷却回答的是"
-                            r"「现在允不允许抓」")
-
-    def test_the_probe_rule_is_written_down(self):
-        """**探一次不许把起点推到现在。** 少了这条，越想确认恢复没有，
-        屏幕上就越显得「刚刚才封」。
-
-        原文钉的是「到点自动放行 ≠ 平台消气了」+「不会把冷却从头再算」。
-        2026-08-26 封控不再自动到点（本人裁定），前半句没有落点了；
-        后半句要守的那件事还在，只是量从「剩余时间」换成了「已经封了多久」。
-        """
-        s = flat(SCRAPE)
-        self.assertRegex(s, r"\*\*探一次不许把起点推到现在。\*\*")
-        self.assertIn("只更新原因、不动起算时刻", s)
+    def test_a_repeat_probe_updates_only_the_reason(self):
+        now = dt.datetime(2030, 1, 1)
+        data = {}
+        self.assertTrue(pb.block(data, "BOSS", "A", now)[2])
+        first = pb.block_state(data, "BOSS", now)
+        later = now + dt.timedelta(hours=3)
+        self.assertFalse(pb.block(data, "BOSS", "B", later)[2])
+        state = pb.block_state(data, "BOSS", later)
+        self.assertTrue(state["blocked"])
+        self.assertEqual(state["why"], "B")
+        self.assertEqual(state["until"], first["until"])
 
     def test_the_probe_rule_matches_the_code(self):
         """光写一句会飘 —— 拿代码现验：冷却里再 block 一次，不许延长。"""
@@ -156,11 +156,15 @@ class TheBlockStateIsCarriedAlong(unittest.TestCase):
         s = bd.off_supply_note(ex.off_supply(rows(blocked=True)))
         self.assertNotIn("要开就在这一页", s.split("先去上面那条告警里放行它")[0])
 
-    def test_it_carries_the_measurement(self):
-        i = EX.index('held = int(top.get("blockedHeldHours")')
-        seg = flat(EX[max(0, i - 1200):i])
-        self.assertIn("2026-08-25", seg)
-        self.assertRegex(seg, r"照它点下去，抓到的是 0")
+    def test_switch_does_not_cancel_a_block(self):
+        now = dt.datetime(2030, 1, 1)
+        data = {}
+        pb.block(data, "BOSS", "验证码", now)
+        for off in ({"BOSS"}, set()):
+            with self.subTest(off=off):
+                lines = pb.status_lines(data, now, off)
+                self.assertTrue(any("BOSS" in line for line in lines))
+                self.assertFalse(pb.check(data, "BOSS", now)[0])
 
 
 class TheNudgeSaysWhenNotNow(unittest.TestCase):

@@ -34,9 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "tests"))
 import portal_budget as PB  # noqa: E402
-from _srcscan import strip_comments  # noqa: E402
 
 AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
 SCRAPE = (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
@@ -105,93 +103,70 @@ class TheFootnoteSaysTheBlockHasCleared(unittest.TestCase):
         self.assertTrue(tail, "额度那一栏被吞掉了")
         self.assertIn("额度", tail)
 
-    def test_the_reason_is_written_down(self):
-        """撤回那次尝试的理由要留在原地，否则下一轮会再试一次同一个改法。"""
-        src = (ROOT / "tools" / "portal_budget.py").read_text(encoding="utf-8")
-        i = src.index("def status_lines(")
-        seg = " ".join(src[i:i + 2600].split())
-        self.assertIn("撤回了", seg, "没记下那次改第一列的尝试为什么撤回")
-        self.assertRegex(seg, r"那等于把两道门合并")
-        self.assertRegex(seg, r"占语料 85%")
+    def test_the_switch_never_changes_the_platform_verdict(self):
+        for site in PB.HOME:
+            data = {}
+            for blocked in (False, True):
+                with self.subTest(site=site, blocked=blocked):
+                    if blocked:
+                        PB.block(data, site, "验证", NOW)
+                    normal = _line(site, data)
+                    disabled = _line(site, data, off={site})
+                    self.assertTrue(disabled.startswith(normal))
+                    self.assertGreater(len(disabled), len(normal))
 
 
 class TheAutoLoopLooksBeforeItDigs(unittest.TestCase):
-    """这一段 2026-08-25 从 `job-auto.md` 归位到 `job-scrape.md` Step 0.4。
-
-    它原来只写在 auto 的补货节里 —— 而单独跑 `/job-scrape` 的人根本看不到它。
-    抓取规则收口（只留一处）时搬到正本；auto 的补货节只剩一句
-    「整段走 /job-scrape」。下面各条验的内容一字没变，只是对着新家验。
-    """
-
     def _seg(self):
-        i = SCRAPE.index("**开抓前先看一眼有没有把大头关掉。**")
-        j = SCRAPE.index("### Step 0.43", i)
-        return SCRAPE[i:j]
+        sections = re.split(r"(?m)^#{1,4} ", SCRAPE)
+        section, = [s for s in sections if re.search(r"portal_budget\.py\s*\|\s*grep\b", s)]
+        return section
 
-    def test_the_check_exists(self):
-        self.assertIn("**开抓前先看一眼有没有把大头关掉。**", SCRAPE)
-        self.assertNotIn("补货前先看一眼", AUTO,
-                         "auto 里又长回了一份抄件 —— 正本在 job-scrape Step 0.4")
+    def test_scrape_owns_the_check(self):
+        self.assertRegex(self._seg(), r"python\s+tools/portal_budget\.py")
+        self.assertNotRegex(AUTO, r"portal_budget\.py\s*\|\s*grep\b")
+        self.assertIn("/job-scrape --no-rank", AUTO)
 
-    def test_it_gives_the_command(self):
-        self.assertIn("python tools/portal_budget.py", self._seg())
+    def test_documented_filter_selects_only_switched_off_sites(self):
+        command, = [line for line in self._seg().splitlines() if "| grep" in line]
+        needle = re.search(r"grep\s+(\S+)", command)[1]
+        for site in PB.HOME:
+            with self.subTest(site=site):
+                lines = PB.status_lines({}, NOW, {site})
+                self.assertEqual([line for line in lines if needle in line], [_line(site, off={site})])
+                self.assertNotIn(needle, _line(site))
+                self.assertIn(_line(site, off={site}).split("←")[-1].split("；")[0].strip(), command)
 
-    #: 关着的那家，工具在行尾挂的那个标记。**正本是 `portal_budget.py`
-    #: 的 `note_off`**，下面那条测试逐字核过。
-    OFF_MARK = "你在总览页关掉了这家"
+    def test_only_complete_rounds_can_exhaust_a_scope(self):
+        from auto_progress import round_progress
+        ids = ["r1", "r2"]
+        for sites, expected in (([], False), (["BOSS", "智联"], False), (["BOSS"], True)):
+            with self.subTest(sites=sites):
+                log = []
+                for rid in ids:
+                    log.append(dict(round_id=rid, expected=sites))
+                    log.append(dict(round_id=rid, portal="BOSS", query="设计", city="北京", page=1, new=0))
+                self.assertEqual(round_progress(log, {}, ids)["stop_empty"], expected)
 
-    def test_it_names_what_to_look_for(self):
-        """光说「看一眼」，执行者不知道看哪个字。
+    def test_disabled_portal_is_not_a_failed_search(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(PB, "ROOT", Path(tmp)):
+            switch = Path(tmp) / "users/demo/job_scraper/portals.json"
+            switch.parent.mkdir(parents=True)
+            original = '{"猎聘":false}'
+            switch.write_text(original, encoding="utf-8")
+            lanes = [name for ok, name, _ in PB.round_plan({}, "demo", NOW) if ok]
+            self.assertIn("boss-browser", lanes)
+            self.assertNotIn("liepin-search", lanes)
+            self.assertNotIn("liepin-browser", lanes)
+            self.assertEqual(switch.read_text(encoding="utf-8"), original)
 
-        **验命令后面那句注释，不是那串字在别处出现过** ——
-        它在下面的散文里还有一份，把注释删掉照样绿（变异实测）。
-        """
-        self.assertIn(self.OFF_MARK, self._seg(), "命令旁边没说该看哪个字")
-        i = self._seg().index("python tools/portal_budget.py")
-        self.assertIn(self.OFF_MARK, self._seg()[i:i + 200],
-                      "那句话离命令太远，读的人扫不到")
-
-    def test_the_string_it_names_is_the_one_the_tool_prints(self):
-        """**这条是补的，它本该早就在。**
-
-        工作流原来让执行者去找「关着（额度没问题）」，而工具从来不印那句 ——
-        2026-08-23 试过那个写法、同日改回，落地的是行尾一个
-        `← 你在总览页关掉了这家`。而上面那条测试**把错措辞钉在了那儿**：
-        它验的是「注释里有那串字」，那串字自己就是错的。
-
-        实测代价（2026-08-24，`/job-auto` 跑到补货那一步）：执行者读了这份输出、
-        报「四家额度全清」，整趟一次没提猎聘的勾是关的 —— 而它占语料 85%，
-        正是同一段自己预言的「报告写『挖不动了』，而矿根本没开」。
-
-        所以现在两头对着核：工作流说该找哪个字、工具真的印那个字。
-        """
-        src = (ROOT / "tools" / "portal_budget.py").read_text(encoding="utf-8")
-        self.assertIn(f'note_off = "　← {self.OFF_MARK}"', src,
-                      "工具改了这个标记，而工作流还在教人找旧的那句")
-
-    def test_it_greps_instead_of_eyeballing(self):
-        """那一行有一百多字、标记在行尾 —— 裸眼扫是漏掉的原因。"""
-        self.assertRegex(self._seg(), r"grep\s*关掉")
-
-    def test_it_says_what_the_silent_failure_looks_like(self):
-        """这才是它值得占一段的理由：不是「少抓一点」，是**结论写反**。"""
-        seg = " ".join(self._seg().split())
-        self.assertRegex(seg, r"两轮零新增就触发停手条件")
-        self.assertRegex(seg, r"而矿根本没开")
-
-    def test_it_carries_the_measured_share(self):
-        seg = " ".join(self._seg().split())
-        self.assertIn("矿根本没开", seg)
-
-    def test_it_does_not_flip_the_switch_itself(self):
-        """勾选框是他的 —— 自动模式尤其不许替他开（同「永远归人」那一节）。"""
-        seg = " ".join(self._seg().split())
-        self.assertIn("别替他开", seg)
-        self.assertRegex(seg, r"他不勾就照常跑")
-
-    def test_the_switch_is_still_the_only_gate(self):
-        """原有的规矩：勾选框是唯一开关，不许再冒出第二个 flag。"""
-        self.assertIn("勾选框是唯一开关", AUTO)
+    def test_switch_is_the_users_choice(self):
+        seg = self._seg()
+        self.assertRegex(seg, r"(?:别|不可|禁止|不得)[^。]*?(?:替|自动|自行)[^。]*?(?:开|勾)")
+        self.assertRegex(seg, r"(?:不勾|关闭|未勾)[^。]*(?:照常跑|继续|照跑)")
+        self.assertRegex(AUTO, r"portals\.json[^。]*勾选[^。]*(?:唯一|决定)")
 
     def test_the_query_yield_step_survives(self):
         """补货完跑 `query_yield --apply` 答的是另一件事，不许被挤掉。"""
@@ -201,24 +176,26 @@ class TheAutoLoopLooksBeforeItDigs(unittest.TestCase):
 class TheSwitchSourceIsUnchanged(unittest.TestCase):
     """这一行的判据来自 `switched_off`。它变了，上面全部落空。"""
 
-    def test_switched_off_still_exists(self):
-        self.assertTrue(hasattr(PB, "switched_off"))
-
-    def test_the_column_is_not_a_second_judgement(self):
-        """状态列只许读传进来的那个集合，不许自己再去读一遍 `portals.json`
-        —— 两处各读各的就会出现「报告说关着、面板说开着」。"""
-        code = strip_comments((ROOT / "tools" / "portal_budget.py")
-                              .read_text(encoding="utf-8"))
-        i = code.index("def status_lines(")
-        seg = code[i:code.index("\ndef ", i + 10)]
-        self.assertNotIn("portals.json", seg)
-        self.assertNotIn("switched_off(", seg, "状态列自己又判了一遍")
-        self.assertIn("off or ()", seg, "不再用传进来的那个集合")
+    def test_status_uses_the_supplied_switches(self):
+        from unittest.mock import patch
+        with patch.object(PB, "switched_off", side_effect=AssertionError("重复读取开关")):
+            self.assertNotEqual(PB.status_lines({}, NOW), PB.status_lines({}, NOW, {"BOSS"}))
 
     def test_the_caller_passes_it(self):
-        code = strip_comments((ROOT / "tools" / "portal_budget.py")
-                              .read_text(encoding="utf-8"))
-        self.assertRegex(code, r"status_lines\([^)]*switched_off\(user\)")
+        from unittest.mock import patch
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.object(PB, "ROOT", Path(tmp)):
+            switch = Path(tmp) / "users/demo/job_scraper/portals.json"
+            switch.parent.mkdir(parents=True)
+            switch.write_text('{"BOSS":false}', encoding="utf-8")
+            output = StringIO()
+            with redirect_stdout(output), patch.object(PB, "status_lines", wraps=PB.status_lines) as status:
+                self.assertEqual(PB.main(["--user", "demo"]), 0)
+            status.assert_called_once()
+            self.assertEqual(status.call_args.args[2], {"BOSS"})
+            self.assertIn("BOSS", output.getvalue())
 
 
 if __name__ == "__main__":

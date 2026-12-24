@@ -275,18 +275,28 @@ class PortalsRunInParallel(unittest.TestCase):
     def _doc(self):
         return (ROOT / "workflows" / "job-scrape.md").read_text(encoding="utf-8")
 
+    def test_same_account_waits_other_sites_can_continue(self):
+        import datetime as dt
+        import portal_budget as pb
+        now = dt.datetime(2030, 1, 1, 12)
+        for kind, seconds in (("navigate", 8), ("fetch", 4), ("click", 3)):
+            with self.subTest(kind=kind):
+                data = {}
+                pb.note(data, "BOSS", 1, now, kind)
+                for site in ("智联", "猎聘", "前程无忧"):
+                    self.assertTrue(pb.check(data, site, now)[0])
+                self.assertFalse(pb.check(data, "BOSS", now + dt.timedelta(seconds=seconds - 1))[0])
+                self.assertTrue(pb.check(data, "BOSS", now + dt.timedelta(seconds=seconds))[0])
+
     def test_parallel_across_sites(self):
         d = self._doc()
-        self.assertIn("并行", d, "还写着串行抓——四家没有互相等待的理由")
-        self.assertIn("跨账号并行安全，同账号并发危险", d,
-                      "没写下这条边界，下次会有人把一家的翻页也并发出去")
+        self.assertRegex(d, r"(?:跨账号|四家|不同平台)[^。]*(?:并行|一起开工|同时启动)")
+        self.assertRegex(d, r"(?:同一家|同账号|同平台)[^。]*(?:禁止|不得|不可)[^。]*并发")
 
-    def test_priority_is_for_budget_not_for_order(self):
-        """顺位是「额度先花在谁身上」，不是「谁先开始」——两者混了就退回串行。"""
+    def test_priority_changes_page_budget_not_start_order(self):
         d = self._doc()
-        self.assertIn("顺位只用来分额度", d, "顺位的用途没说清")
-        self.assertIn("BOSS", d)
-        self.assertIn("命中率", d)
+        self.assertRegex(d, r"BOSS\s*>\s*智联\s*>\s*猎聘\s*>\s*前程无忧[^。]*(?:翻页|额度)[^。]*不[^。]*(?:启动|开工)")
+        self.assertRegex(d, r"(?m)^\|\s*BOSS\s*\|[^|]*命中率")
 
 
 class TheBlockBannerLinksToTheFix(unittest.TestCase):

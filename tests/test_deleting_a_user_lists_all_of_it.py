@@ -117,8 +117,8 @@ class ItDoesNotWriteAThirdCopyOfTheEnumeration(unittest.TestCase):
 
     def test_the_canonical_enumeration_still_covers_them(self):
         """引它就得它真的全。`test_multiuser_paths` 盯完整性，这里只确认这几项在。"""
-        i = AGENTS.index("## 活动用户与多用户")
-        seg = AGENTS[i:i + 1400]
+        from tests._workflow_rules import rule
+        seg = rule(AGENTS, "users")
         for cat in ("upskill/", "reports/", "gmail_sync/", "templates/active-cv.md"):
             with self.subTest(cat=cat):
                 self.assertIn(cat, seg, f"权威枚举里没有 {cat}")

@@ -44,38 +44,18 @@ class TheBrowserWorklistExists(unittest.TestCase):
         self.assertIn("--browser-list", src, "名单没有命令行入口，等于没有")
 
     def test_the_workflow_names_the_command(self):
-        self.assertIn("--browser-list", RANK,
-                      "工作流没点名这条命令 —— 下一个人还是会自己去库里挑")
-        self.assertIn("不要自己去 `seen_jobs.json` 里挑", RANK,
-                      "没写清禁的是什么，只给命令拦不住手挑")
+        self.assertIn("--browser-list", RANK)
+        self.assertRegex(RANK, r"(?:不要|禁止|不得)[^。]*seen_jobs\.json[^。]*(?:挑|选|筛)")
 
     def test_the_list_is_the_only_source_of_urls(self):
-        """**工具挡不住手敲一个它没列的地址，只有规矩能。**
-
-        实测 2026-08-26（加了 `--browser-list` 的第二天）：执行者跑了名单、
-        挑够前四个，第五个凭前一天抓取的记忆敲了 URL —— 那个岗早就评过
-        （值得投 60）且用户已标不投，工具把它排除得好好的。
-        所以工作流必须写死「不在名单里的一个都不开」，并点名
-        「我记得昨天抓到过」这个非法来源。
-        """
-        self.assertIn("不在名单里的一个都不开", RANK)
-        self.assertIn("不是合法来源", RANK,
-                      "没点名「凭记忆敲 URL」这条路，下一个人还会走")
+        self.assertRegex(RANK, r"(?:不在名单|名单外)[^。]*(?:不开|禁止访问|不得打开)")
+        self.assertRegex(RANK, r"(?:记得|记忆)[^。]*(?:不[是得可]|无效|禁止)")
 
     def test_a_jd_read_in_the_browser_gets_stored(self):
-        """浏览器读来的正文只活在那一次访问里 —— 不落库，下一步要重花一次额度。
-
-        实测 2026-08-26：全库 80 个「可以投」的岗里 35 个查不到 JD 正文，而判词
-        来源全写着「读过 JD 正文」——**读是读了，没存**。同一天评出来的 4 个可投岗，
-        四份 JD 都在浏览器里读过、落库 0 份，到出材料那一步四个全得重读，
-        而额度那时正好用完了。
-
-        `job-scrape.md` Step 4.5 管的是抓取那一趟；评分时这一趟在它覆盖之外，
-        所以规则要写在 `job-rank.md` 补 JD 那一节里。
-        """
-        self.assertIn("当场存进详情库", RANK, "没写「读到就存」")
-        self.assertIn("jd_store.py --import-from", RANK, "没给落库的命令")
-        self.assertIn("再花一次额度", RANK, "没说清不存的代价是什么")
+        self.assertRegex(RANK, r"JD[^。]*(?:当场|立即|马上)[^。]*(?:存|写入)")
+        self.assertIn("jd_store.py --import-from", RANK)
+        self.assertIn("jd_store.py --save", RANK)
+        self.assertRegex(RANK, r"--save[^。]*/job-apply[^。]*(?:复用|重用)")
 
     def test_the_filter_is_shared_not_copied(self):
         """名单与计数必须共用一份过滤，两份迟早分叉（本仓库反复付过的学费）。"""
@@ -144,22 +124,35 @@ class TheWorklistRespectsWhatTheUserDecided(unittest.TestCase):
 
 class TheMaterialsQuestionIsAnsweredByTheSnapshot(unittest.TestCase):
     def test_apply_uses_the_exported_plan(self):
-        self.assertIn("materialPlans", APPLY)
-        self.assertIn("不要照着 `seen_jobs.json`", APPLY,
-                      "「别自己再筛一遍」这条没了，auto 那边的指针就悬空了")
+        self.assertRegex(APPLY, r"materialPlans[^。]*。[^。]*(?:不要|禁止|不得)[^。]*seen_jobs\.json[^。]*筛")
 
-    def test_auto_forbids_hand_rolling_it(self):
-        self.assertIn("材料队列以 `auto_progress.py` 的 `pending` 为准", AUTO)
-        self.assertIn("无目标时处理所有 pending", AUTO)
+    def test_unlimited_preparation_includes_all_pending_jobs(self):
+        import auto_progress as auto
+        self.assertRegex(AUTO, r"auto_progress\.py[^。\n]*pending")
+        jobs = [dict(id=str(i), verdict="值得投") for i in range(24)]
+        state = auto.progress(jobs)
+        step = auto.next_step(state, auto.round_progress([], {}, []), materials=True)
+        self.assertEqual(step["action"], "prepare")
+        self.assertCountEqual(step["batch"], [j["id"] for j in jobs])
 
-    def test_auto_records_why_company_names_are_the_wrong_key(self):
-        """不写清错在哪个键，下一个人还会拿公司名去匹配。"""
-        self.assertIn("脱敏串", AUTO)
-        self.assertIn("只认职位链接", AUTO)
-
-    def test_the_masked_name_rule_is_still_where_auto_points(self):
-        doc = _cli.is_anonymous_employer.__doc__ or ""
-        self.assertIn("当键去匹配", doc, "auto 引的那句话在正本里查无此话")
+    def test_materials_belong_to_a_listing_not_a_masked_company(self):
+        from datetime import date
+        import archive
+        import auto_progress
+        name = "上海某大型物流公司"
+        self.assertTrue(_cli.is_anonymous_employer(name))
+        self.assertFalse(_cli.is_anonymous_employer("上海顺达物流公司"))
+        jobs = [dict(id=k, url=f"https://example.org/job/{k}", company=name,
+                     verdict="值得投") for k in ("a", "b")]
+        jobs[0].update(evaluationSaved=True, materials={"chat": "正文"}, outreachFields=["chat"])
+        self.assertEqual(auto_progress.progress(jobs)["pending"], ["b"])
+        seen = {j["id"]: dict(j, status="expired", expired_date="2020-01-01") for j in jobs}
+        for saved, other in ((0, 1), (1, 0)):
+            protected = {_cli.norm_url(jobs[saved]["url"])}
+            self.assertEqual(set(archive.pick(seen, {}, set(), protected, date(2030, 1, 1))),
+                             {jobs[other]["id"]})
+        self.assertRegex(AUTO, r"(?:仅按|只认|使用|以)(?:职位链接|岗位链接|URL)")
+        self.assertRegex(AUTO, r"(?:不得|禁止|不能|不要)[^。]*公司名[^。]*匹配")
 
 
 if __name__ == "__main__":

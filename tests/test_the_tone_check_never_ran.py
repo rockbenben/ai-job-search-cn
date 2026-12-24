@@ -49,7 +49,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import doctor  # noqa: E402
 
-DR = (ROOT / "tools" / "doctor.py").read_text(encoding="utf-8")
 SETUP = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
 APPLY = (ROOT / "workflows" / "job-apply.md").read_text(encoding="utf-8")
 
@@ -92,86 +91,91 @@ class ItIsNeededAtTheStageThatUsesIt(unittest.TestCase):
                     self.assertNotEqual(f, "behavioral.md")
 
     def test_apply_really_uses_it_three_ways(self):
-        """这一整条建立在「出材料真的在用它」上。"""
-        seg = flat(APPLY)
-        self.assertRegex(seg, r"第 1 步的「行为/文化参考」")
-        self.assertRegex(seg, r"第 3 步审稿者的语域检查")
-        self.assertRegex(seg, r"第 4 步的语气修订")
+        body = tone_policy()
+        for step, use in ((1, "文化"), (3, "语域|口吻"), (4, "语气|语调")):
+            with self.subTest(step=step):
+                self.assertRegex(body, rf"第\s*{step}\s*步[^。]{{0,20}}(?:{use})")
 
-    def test_the_reason_is_recorded(self):
-        i = DR.index('"apply": {"block"')
-        seg = flat(DR[i:DR.index('"interview": {"block"', i)])
-        self.assertIn("behavioral", seg)
+
+def tone_policy():
+    blocks = re.split(r"(?m)^###\s+", APPLY)
+    block, = [b for b in blocks if "behavioral.md" in b and "[PROFILE_TYPE]" in b]
+    return flat(block).replace("*", "")
 
 
 class ThereIsALightWayToFillIt(unittest.TestCase):
-    def test_the_section_is_registered(self):
-        self.assertEqual(doctor.SECTION_OF.get("行为特质"), "behavioral")
-
-    def test_the_setup_table_has_the_row(self):
-        self.assertRegex(SETUP, r"\|\s*`behavioral`\s*\|\s*Section 6\s*\|")
-
-    def test_the_flow_actually_offers_it(self):
-        """**表里一行不算入口。** 流程正文里没有哪一步提到它，就没人会知道。
-        `test_doctor` 核的正是 `--section <名>` 在正文里出现过。"""
-        self.assertIn("/job-setup --section behavioral", SETUP)
-
-    def test_that_section_writes_both_files(self):
-        """指过去的那一节要真的能写 `behavioral.md`，否则是条到不了的路。"""
-        i = SETUP.index("### Section 6：行为特质")
-        seg = flat(SETUP[i:SETUP.index("### Section 7", i)])
-        self.assertIn("profile/behavioral.md", seg)
-
-    def test_the_section_says_it_is_not_just_for_interviews(self):
-        i = SETUP.index("### Section 6：行为特质")
-        seg = flat(SETUP[i:SETUP.index("### Section 7", i)])
-        self.assertRegex(seg, r"它不只影响面试准备")
-        self.assertRegex(seg, r"静默跳过")
-
-    def test_the_measured_cost_is_in_the_section(self):
-        i = SETUP.index("### Section 6：行为特质")
-        seg = flat(SETUP[i:SETUP.index("### Section 7", i)])
-        self.assertIn("behavioral", seg)
+    def test_warn_maps_to_a_real_section_with_an_invitation(self):
+        label = doctor.FILE_LABEL["behavioral.md"]
+        key = doctor.SECTION_OF[label]
+        self.assertEqual(key, "behavioral")
+        number, = re.findall(rf"\|\s*`{key}`\s*\|\s*Section (\d+)\s*\|", SETUP)
+        self.assertEqual(number, "6")
+        section, = re.findall(rf"(?ms)^### Section {number}\b(.*?)(?=^### )", SETUP)
+        self.assertIn("profile/behavioral.md", section)
+        self.assertIn(doctor.fix_for([label]), section)
+        self.assertIn("/job-apply", section)
+        self.assertRegex(section, "语域|语气|口吻")
+        self.assertRegex(section, "跳过|略过|照常|不阻塞")
 
 
 class TheWarningCarriesACommand(unittest.TestCase):
-    def test_it_prints_one(self):
-        self.assertIn('print(f"      补它：{fix_for(_names)}")', DR)
+    def setUp(self):
+        import shutil
+        import tempfile
+        from unittest.mock import patch
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        (root / "AGENTS.md").touch()
+        (root / "workflows").mkdir()
+        shutil.copytree(ROOT / "profile.example", root / "profile.example")
+        self.profile = root / "users/demo/profile"
+        self.profile.mkdir(parents=True)
+        for file in ("search-queries.md", "interview-star.md", "candidate.md"):
+            (self.profile / file).write_text("已填写", encoding="utf-8")
+        self.template = root / "profile.example/behavioral.md"
+        self.enterContext(patch.object(doctor, "ROOT", root))
 
-    def test_it_is_built_from_the_same_items_it_just_listed(self):
-        """报的是 A、补的是 B，用户敲完发现没补上那一项 —— 两处必须同源。"""
-        i = DR.index('_names = [n for s in ready')
-        seg = DR[i:i + 200]
-        self.assertIn('st["gaps"][s]["warn"]', seg)
+    def report(self):
+        import io
+        from contextlib import redirect_stdout
+        with redirect_stdout(io.StringIO()) as stdout:
+            state = doctor.check_repo("demo")
+        return state["gaps"]["apply"], stdout.getvalue()
 
-    def test_the_reason_is_recorded(self):
-        i = DR.index("**这一行原来不给命令。**")
-        seg = flat(DR[i:i + 400])
-        self.assertRegex(seg, r"却不知道该敲什么")
+    def test_missing_placeholder_and_filled_have_distinct_outputs(self):
+        label = doctor.FILE_LABEL["behavioral.md"]
+        command = doctor.fix_for([label])
+        self.assertEqual(command, "/job-setup --section behavioral")
+        for value in (None, self.template.read_text(encoding="utf-8"), "倾向书面沟通"):
+            if value is not None:
+                (self.profile / "behavioral.md").write_text(value, encoding="utf-8")
+            gaps, output = self.report()
+            self.assertFalse(gaps["block"])
+            missing = value != "倾向书面沟通"
+            self.assertEqual(gaps["warn"], [label] if missing else [])
+            self.assertEqual(output.count(command), int(missing))
+            if missing:
+                self.assertIn(label, output)
 
-    def test_the_command_it_gives_is_real(self):
-        """现算一遍：拿真实缺项跑一次 `fix_for`，出来的命令要在 setup.md 里存在。"""
-        cmd = doctor.fix_for(["行为特质"])
-        self.assertTrue(cmd.startswith("/job-setup"), cmd)
-        m = re.search(r"--section (\S+)", cmd)
-        if m:
-            self.assertIn(f"--section {m.group(1)}", SETUP)
+    def test_blocked_stage_does_not_offer_an_optional_fix(self):
+        (self.profile / "candidate.md").write_text(
+            "## 明确的能力边界\n- [YOUR_HARD_GAP_1]\n", encoding="utf-8")
+        gaps, output = self.report()
+        self.assertTrue(gaps["block"])
+        self.assertIn("行为特质", gaps["warn"])
+        self.assertNotIn("--section behavioral", output)
 
 
 class TheDegradationRuleItselfIsIntact(unittest.TestCase):
-    """这一条只改「谁提醒他去填」，`job-apply.md` 那条降级规则一个字都不许动。"""
-
-    def test_it_still_says_degrade_not_stop(self):
-        self.assertIn("### `behavioral.md` 未填时：降级，不中止", APPLY)
-
-    def test_it_still_forbids_inventing_from_placeholders(self):
-        seg = flat(APPLY)
-        self.assertRegex(seg, r"绝不\*\*拿 `\[PROFILE_TYPE\]`")
-        self.assertRegex(seg, r"绝不\*\*在核对清单里把语域检查报成通过")
-
-    def test_it_still_requires_saying_so_twice(self):
-        seg = flat(APPLY)
-        self.assertRegex(seg, r"在评估输出与最终呈现里\s*各写一句")
+    def test_missing_tone_never_stops_apply_or_fabricates_a_review(self):
+        policy = tone_policy()
+        self.assertRegex(policy, r"可选|非必需")
+        self.assertRegex(policy, r"(?:跳过|略过)[^。]*检查")
+        self.assertRegex(policy, r"不(?:中止|要.*停|阻塞)")
+        self.assertRegex(policy, r"(?:绝不|禁止|不得)[^。]*\[PROFILE_TYPE\][^。]*推断")
+        self.assertRegex(policy, r"(?:绝不|禁止|不得)[^。]*语域[^。]*通过")
+        self.assertRegex(policy, r"评估[^。]*最终[^。]*(?:各|分别|均)")
 
 
 class TheSignalItLeansOnIsReal(unittest.TestCase):

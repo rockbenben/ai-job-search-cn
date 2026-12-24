@@ -172,7 +172,17 @@ class TheTwoWrongPathsAreNamed(unittest.TestCase):
         self.assertIn("不用 Write 手搓材料代替", body())
 
     def test_it_cites_the_rule_it_follows(self):
-        self.assertIn("每一处引导都要写出该敲的命令", body())
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        import doctor
+        from tests._workflow_rules import rule
+        guidance = rule((ROOT / "AGENTS.md").read_text(encoding="utf-8"), "guidance")
+        self.assertIn("AGENTS.md", body())
+        for tool in ("codex", "generic", "opencode_cli"):
+            with self.subTest(tool=tool):
+                self.assertIn(doctor.adapt_commands("/job-apply <职位链接>", tool),
+                              body() if tool != "generic" else SHELL)
+                self.assertIn(doctor.adapt_commands("/job-auto", tool), guidance)
 
 
 class TheClaimAboutJobApplyIsTrue(unittest.TestCase):

@@ -93,77 +93,45 @@ class TheMachineReadableListIsWhole(unittest.TestCase):
 
 
 class TheTwoQueuesStayInStep(unittest.TestCase):
-    """出材料第 0 步排两队，收尾就得验两队。
-
-    2026-09-01 加第二队（`--rewrite-list`）时**只加了排、没加验** ——
-    而收尾对第一队的验收写得很硬（「不是 0 就当场查是哪一种，别留到下一轮」），
-    两队一硬一软，软的那队没人会发现它没排空。
-
-    同一次还留下一处自相矛盾：收尾写着「存量照报不改」，而第 0 步每轮都在
-    排两队存量、不问。那句话本来只管收尾那一格（收工之后再开一批深评，
-    等于把这一轮无限拖下去），读起来却像「存量一概不动」。
-    """
-
     AUTO = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
+    QUEUES = ("stale_materials.py", "audit_pipeline.py --rewrite-list")
 
-    #: 两队各自的名字。加第三队时这里加一行，下面三条自动跟上。
-    QUEUES = ("python tools/stale_materials.py",
-              "python tools/audit_pipeline.py --rewrite-list")
+    @staticmethod
+    def phases(text):
+        import re
+        block, = [s for s in re.findall(r"(?ms)^```[^\n]*\n(.*?)^```", text)
+                  if "--sections" in s and "--rewrite-list" in s]
+        return re.split(r"(?m)^\s*python tools/audit_pipeline\.py --sections\b", block)
 
-    def _phase(self, head: str, until: str) -> str:
-        i = self.AUTO.index(head)
-        return self.AUTO[i:self.AUTO.index(until, i)]
+    def test_queues_bracket_materials(self):
+        before, after = self.phases(self.AUTO)
+        for phase in (before, after):
+            for command in self.QUEUES:
+                with self.subTest(command=command):
+                    self.assertEqual(sum(line.strip().split("#")[0].strip() == "python tools/" + command
+                                         for line in phase.splitlines()), 1)
+        self.assertRegex(before, r"(?:逐个|逐条|全部).*?/job-apply\s+<")
+        self.assertRegex(before, r"--rewrite-list[^。]*(?:不截断|全量|完整)")
+        self.assertNotRegex(before, r"(?:只取|仅跑|只处理)前?\s*\d+\s*(?:条|个)")
 
-    def test_both_are_queued_at_the_start(self):
-        seg = self._phase("出材料（**无条件**", "收尾（无条件）")
-        for q in self.QUEUES:
-            with self.subTest(q=q):
-                self.assertIn(q, seg, "这一队没进出材料第 0 步")
+    def test_each_nonempty_queue_has_its_own_remedy(self):
+        import re
+        _, closing = self.phases(self.AUTO)
+        commands = re.split(r"(?m)^\s*python tools/", closing)
+        for cmd, remedy in zip(self.QUEUES, ("重跑日期", "剩下|剩余|余下")):
+            with self.subTest(command=cmd):
+                section, = [s for s in commands if s.startswith(cmd)]
+                self.assertRegex(section, r"不是\s*0|非零|非空|未清空")
+                self.assertRegex(section, remedy)
+                if cmd.endswith("--rewrite-list"):
+                    self.assertRegex(section, r"报[^。]*(?:剩|未完成)")
 
-    def test_both_are_checked_at_the_end(self):
-        """**排了不验，等于没排。** 第一队的验收一直在，第二队 2026-09-01 才补。"""
-        seg = self._phase("收尾（无条件）", "**收尾那条 `trim_opening.py`")
-        for q in self.QUEUES:
-            with self.subTest(q=q):
-                self.assertIn(q, seg, "这一队收尾没人验，排没排空没人知道")
-
-    def test_a_non_zero_recheck_is_not_just_noted(self):
-        """两队的验收都要说清「不是 0 怎么办」，否则那一行只是装饰。"""
-        seg = self._phase("收尾（无条件）", "**收尾那条 `trim_opening.py`")
-        self.assertGreaterEqual(
-            seg.count("不是 0"), len(self.QUEUES),
-            "有一队的验收没写「不是 0 就怎样」——那行等于只印个数")
-
-    def test_the_backlog_rule_does_not_read_as_absolute(self):
-        """「存量照报不改」只管收尾那一格 —— 说满了就和第 0 步打架。"""
-        i = self.AUTO.index("照报不改")
-        seg = " ".join(self.AUTO[max(0, i - 40):i + 200].split())
-        self.assertIn("这一步", seg,
-                      "那句话又说满了，而第 0 步每轮都在排两队存量")
-
-
-class TheRunnerIsToldToFinishTheList(unittest.TestCase):
-
-    def test_job_auto_takes_both_queues(self):
-        md = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        i = md.index("出材料（**无条件**")
-        seg = md[i:i + 1800]
-        # **要那条敲得出来的命令，不是提一嘴。** 第一版写的是
-        # `assertIn("--rewrite-list", seg)` —— 而下面那段 ⚠️ 里也有这个词，
-        # 于是把命令行整行删掉它照样绿（变异当场逮到）。
-        self.assertIn("python tools/stale_materials.py", seg)
-        self.assertIn("python tools/audit_pipeline.py --rewrite-list", seg,
-                      "第二份名单没进出材料那一步")
-
-    def test_it_says_not_to_stop_at_the_printed_dozen(self):
-        """光给命令不够 —— 收尾那句「改完这批再跑一次」还在屏幕上，
-        执行者会照它停手。这里要明说那句是对人说的。
-        """
-        md = (ROOT / "workflows" / "job-auto.md").read_text(encoding="utf-8")
-        i = md.index("--rewrite-list")
-        seg = " ".join(md[i:i + 700].split())
-        self.assertIn("跑完", seg)
-        self.assertIn("不是跑前 12 个", seg)
+    def test_backlog_reporting_is_limited_to_closing(self):
+        rule, = [line for line in self.AUTO.splitlines()
+                 if "--rewrite-list" in line and "stale_materials.py" in line]
+        self.assertRegex(rule, r"收尾[^。]*(?:不改|只报|仅报|不补)")
+        self.assertRegex(rule, r"(?:自动|照常|仍需)[^。]*stale_materials")
+        self.assertRegex(rule, r"已投.*不投.*下线.*不重写")
 
 
 if __name__ == "__main__":

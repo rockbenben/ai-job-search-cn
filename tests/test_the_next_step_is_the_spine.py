@@ -38,30 +38,25 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
-from _srcscan import code_of  # noqa: E402
 import build_dashboard as bd  # noqa: E402
 
 AGENTS = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-
-#: 段落分隔。写成常量是因为这份文件由补丁脚本改过 ——
-#: 字面反斜杠在 shell heredoc 里会被吃掉（见 `docs/finding-gaps.md`
-#: 「第十把：把 markdown 渲染出来看」末段）。这里原来写的是
-#: CONTRIBUTING「改脚本」，而全仓没有那一节 —— 指针从一开始就没落点。
-NL = chr(10)
-
 
 class TheDoctrineIsStillWrittenDown(unittest.TestCase):
     """判据没了，下面几条就只是三个人的口味之争。"""
 
     def test_the_spine_is_three_commands(self):
-        i = AGENTS.index("## 一次跑到头")
-        diagram = AGENTS[i:].split("```", 2)[1]
+        from tests._workflow_rules import daily_diagram, manual_delivery
+        diagram = daily_diagram(AGENTS)
         self.assertEqual(re.findall(r"/job-[a-z-]+", diagram),
                          ["/job-setup", "/job-auto", "/job-outcome"])
-        self.assertIn("自己", diagram)
+        self.assertTrue(manual_delivery(diagram))
 
     def test_the_restock_ruling_names_the_command(self):
-        self.assertIn("没有 → `/job-auto` 接着抓", AGENTS)
+        from tests._workflow_rules import rule
+        guidance = rule(AGENTS, "routing")
+        self.assertRegex(guidance, r"(?:没有|缺少|无材料)[^。\n]*/job-auto")
+        self.assertEqual(TheRestockNudgeIsAlsoSpineDeep._restock()[1], "/job-auto")
 
 
 class TheDocsSayTheSameThing(unittest.TestCase):
@@ -91,51 +86,17 @@ class TheDocsSayTheSameThing(unittest.TestCase):
             self.assertNotIn(cmd, seg, "评分与出材料已由自动流程衔接")
 
     def test_the_setup_closing_names_the_spine_too(self):
-        """**源头也要说同一条。** 这条守卫原来只钉 README —— 那是**摘要**。
-
-        2026-09-02 实测：`job-setup.md` 的 Step 4 收尾与「设计原则」最后一条
-        都还写着「下一步：`/job-scrape`」，而同一时刻 `doctor.py` 印的是
-        「资料好了，还没搜过职位。下一步：跑 /job-auto」。
-
-        位置最要紧：**那是新用户建完档最后读到的字**，自检那句要等下一次
-        开会话才出现。改了工具、改了摘要，唯独没改原文。
-
-        判据只看**收尾那一段**（Step 4 起）：全文别处提 `/job-scrape` 是正常的
-        —— 四轮的停点仍然按档说话，`AGENTS.md`「资料没填完是分档的」
-        原样引用并认可那几句。
-        """
-        t = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        seg = t[t.index("## Step 4：确认，并给出下一步"):]
-        self.assertIn("/job-auto", seg, "建完档的收尾没指向脊梁那条命令")
-        # 收尾的命令块里不许再出现分解那几条
-        i = seg.index("**下一步：**")
-        blk = seg[i:i + 200]
-        for cmd in ("/job-scrape", "/job-rank", "/job-apply"):
-            with self.subTest(cmd=cmd):
-                self.assertNotIn(
-                    cmd, blk,
-                    f"建完档给的下一步是 {cmd} —— 那是脊梁的分解，"
-                    "自检同一状态印的是 /job-auto")
+        text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
+        closing, = re.findall(r"(?ms)^## Step 4\b(.*?)(?=^## |\Z)", text)
+        commands = re.findall(r"(?m)^>\s*(/job-[a-z-]+)\s*$", closing)
+        self.assertEqual(commands, ["/job-auto"])
 
     def test_the_round_stops_are_left_alone(self):
-        """**收窄不能把四轮的停点一起改掉。**
-
-        `AGENTS.md`「资料没填完是分档的」把「够排序了 —— 跑 `/job-rank`
-        就能看到带理由的排序名单」当成**守卫必须放行的邀请**原样引用。
-        把它也改成 `/job-auto` 会和总纲打架，而且第一轮那档的资料
-        本来就还不够 `/job-auto` 的 `rank` 门。
-        """
-        t = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
-        head = t[:t.index("## Step 4：确认，并给出下一步")]
-        # **锚到停点那一行本身。** 只查「head 里有没有 /job-rank」太松 ——
-        # 那一段别处也提它（「缺任何一项，`/job-rank` 要么瞎猜」），
-        # 于是把停点整句换掉，断言照样绿（变异当场照出来）。
-        stop = [l for l in head.splitlines() if "够排序了" in l]
-        self.assertTrue(stop, "第二轮那句「够排序了」的停点没了")
-        self.assertIn(
-            "/job-rank", stop[0],
-            f"第二轮的停点不再点名 /job-rank：{stop[0].strip()[:60]} —— "
-            "`AGENTS.md`「资料没填完是分档的」原样引用的就是这一句")
+        text = (ROOT / "workflows" / "job-setup.md").read_text(encoding="utf-8")
+        rounds = re.split(r"(?m)^#### 第[一二三四]轮", text)[1:]
+        self.assertEqual(len(rounds), 4)
+        for body, cmd in zip(rounds, ("/job-scrape", "/job-rank", "/job-apply 全部")):
+            self.assertRegex(body, r"(?m)^>[^。\n]*" + re.escape(cmd) + r"(?![-a-z])")
 
     def test_the_stages_are_still_there(self):
         """收窄不能把「分档填资料」这个真意思一起删掉。"""
@@ -160,11 +121,12 @@ class ZeroStateGivesTheSpine(unittest.TestCase):
                          f"零起点指的还是分解那条：{got}")
 
     def test_the_doctor_says_job_auto(self):
-        seg = code_of("tools/doctor.py", "def next_step(")
-        i = seg.index('if st.get("scraped", 0) == 0:')
-        j = seg.index('if st.get("ranked", 0) == 0:')
-        self.assertIn("/job-auto", seg[i:j], "零起点那一支指的还是分解那条")
-        self.assertNotIn("/job-scrape", seg[i:j])
+        import doctor
+        for node in (True, False):
+            for count, expected in ((0, "/job-auto"), (1, "/job-rank")):
+                state = dict(in_repo=True, user="demo", **self._counts(scraped=count))
+                output = "\n".join(doctor.next_step({"node": node}, state))
+                self.assertEqual(re.findall(r"/job-[a-z-]+", output), [expected])
 
     def test_partial_states_still_name_their_own_command(self):
         """恢复态不受这条影响 —— 收窄错了会把两件事一起弄坏。"""
@@ -242,15 +204,16 @@ class TheNextStepDoesNotReadTheSilence(unittest.TestCase):
     READS_SILENCE = ("在等回复", "还没有回音", "没有回音", "没人回", "等回音")
 
     def test_the_terminal_next_step_does_not_interpret_silence(self):
-        seg = code_of("tools/doctor.py", "def next_step(")
-        hit = [w for w in self.READS_SILENCE if w in seg]
-        self.assertEqual(hit, [], f"下一步又在解读回音了：{hit}")
-
-    def test_the_restock_branch_names_job_auto(self):
-        seg = code_of("tools/doctor.py", "def next_step(")
-        tail = seg[seg.rindex("return ["):]
-        self.assertIn("/job-auto", tail, "兜底那一支给的不是裁定点名的命令")
-        self.assertNotIn("/job-scrape", tail)
+        import doctor
+        for applied in (0, 1, 50):
+            state = dict(in_repo=True, user="demo", scraped=15, ranked=12, materials=8,
+                         applied=applied, ready=0, waiting=0)
+            output = "\n".join(doctor.next_step({"node": True}, state))
+            with self.subTest(applied=applied):
+                self.assertFalse([word for word in self.READS_SILENCE if word in output])
+                self.assertNotIn("followup", output)
+                expected = "/job-outcome" if applied == 0 else "/job-auto"
+                self.assertEqual(re.findall(r"/job-[a-z-]+", output), [expected])
 
 
 if __name__ == "__main__":

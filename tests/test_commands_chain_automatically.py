@@ -12,79 +12,66 @@ WF = ROOT / "workflows"
 sys.path.insert(0, str(ROOT / "tools"))
 import auto_progress as auto
 import submission
+import _cli
+from export_web_data import batch_plan
 
 
 def wf(name: str) -> str:
     return (WF / f"{name}.md").read_text(encoding="utf-8")
 
 
+def verdict_tables(text):
+    tables = re.findall(r"(?m)(?:^\|.*\|[ \t]*\n)+", text)
+    routes = []
+    for table in tables:
+        if not all(key in table for key in ("强匹配", "可以考虑", "不建议")):
+            continue
+        rows = {}
+        for line in table.splitlines()[2:]:
+            verdict, action = line.strip("|").split("|", 1)
+            for name in verdict.strip(" *").split("/"):
+                rows[name.strip()] = action.replace("*", "")
+        routes.append(rows)
+    return routes
+
+
 class ApplyDoesNotReAskWhatTheUserAlreadyAnswered(unittest.TestCase):
-    """`/job-apply <URL>` 本身就是「我要投这个岗」。评完还问一遍，是把答案要第二次。
-
-    原样：对**所有**判词都问「是否针对这个岗位起草三渠道投递话术？」。
-    与批量模式的闸门表（强匹配/值得投 → 出话术，其余只落评估）同岗不同待遇：
-    批量 78 分直接出材料，单投 78 分还要等用户点头。
-    """
-
-    def test_good_verdicts_proceed_without_asking(self):
-        t = wf("job-apply")
-        self.assertIn("直接继续第 1.5 步起草**，不问", t,
-                      "强匹配/值得投又要用户点一次头了")
-
-    def test_weak_verdicts_do_not_ask_either(self):
-        """可以考虑 / 不建议也不问 —— 「出材料的成本」不是归人的判断。
-
-        这条原来叫 `test_weak_verdicts_still_ask_because_that_is_a_real_choice`，
-        钉的是「还要出材料吗」那一问，理由是「弱匹配上花不花材料成本，只有用户能定」。
-        **那正是 2026-08-12 裁定推翻的那条**：出材料花的是 AI 的工时不是他的，
-        要他点一次头才是真成本（`AGENTS.md`「命令怎么自动衔接」、`job-auto.md`
-        「归机器」表第一行）。一条判据把被推翻的理由钉成了规则，在绿灯下活了三周；
-        用户 2026-09-02 的原话：「auto 不就是会自动运行吗」。
-
-        现在钉两件：可以考虑照出（他点名了这个岗，问题已在「投前必问」里）；
-        不建议只落评估（与批量闸门表一致）。两档都**不问**。
-        """
-        t = wf("job-apply")
-        # **只看表，不看表下面的引用块。** 那段注释在解释这条规则的来历，
-        # 里面原样引着「还要出材料吗」—— 扫整份文件必中。
-        # 表从「按判词分流」起，到第一个以 `>` 开头的行止。
-        i = t.index("按判词分流")
-        rest = t[i:]
-        j = rest.find("\n>")
-        seg = rest[: j if j > 0 else 1600]
-        self.assertNotIn("还要出材料吗", seg,
-                         "又回到「可以考虑就停下来问出不出材料」—— 08-12 撤掉的那道闸门")
-        self.assertRegex(seg, r"\| 可以考虑 \|[^\n]*不问",
-                         "可以考虑那一行没写「不问」")
-        self.assertRegex(seg, r"\| 不建议 \|[^\n]*不问",
-                         "不建议那一行没写「不问」")
-        self.assertRegex(seg, r"\| 不建议 \|[^\n]*不出材料",
-                         "不建议那一行没说不出材料 —— 和批量闸门表就对不上了")
+    def test_single_and_batch_agree_on_who_gets_materials(self):
+        batch, single = verdict_tables(wf("job-apply"))
+        for name in _cli.VERDICTS[:4]:
+            with self.subTest(name=name):
+                self.assertRegex(single[name], "不问|无需确认|无需询问")
+                for action in (single[name], batch[name]):
+                    if name == "不建议":
+                        self.assertIn("evaluation.md", action)
+                        self.assertRegex(action, "停在|不出材料|仅评估")
+                    else:
+                        self.assertRegex(action, r"^(?:\s*)(?:直接|继续|往下|出|起草)")
+                        self.assertRegex(action, "起草|出开场白")
+                        self.assertNotRegex(action, "是否.*起草|还要出材料吗|等待用户确认")
+                if name == "可以考虑":
+                    self.assertIn("投前必问", single[name])
+                    self.assertIn("投前必问", batch[name])
+        for name in ("跳过", "硬性条件没过"):
+            self.assertEqual(batch[name], batch["不建议"])
 
 
 class ResumeTailoringIsItsOwnCommand(unittest.TestCase):
-    """定制简历不进 `/job-apply`——它归独立命令 `/job-cv`，且只在特殊情况用。
+    def test_batch_outputs_exclude_resume_email_and_form(self):
+        text = wf("job-apply")
+        self.assertRegex(text, r"批量[^。\n]*深评[^。\n]*开场白[^\n]*不出简历[^\n]*不出邮件[^\n]*不出网申")
+        self.assertNotRegex(text, r"批量[^。\n]*深评[^。\n]*开场白\s*[+、]\s*定制简历")
 
-    这条走过一个来回（都在 2026-08-12）：先按「材料成本归 AI」把批量升成三样
-    （深评+开场白+定制简历），用户随即裁定收回——**简历不是第一道门，平时发主简历
-    就够**，定制是例外不是默认。钉住终态，防止哪一版又把简历塞回 apply 的默认路径。
-    """
-
-    def test_apply_batch_is_two_artifacts_again(self):
-        t = wf("job-apply")
-        self.assertIn("批量做两样：深评 + 开场白", t)
-        self.assertNotIn("批量做三样", t, "三样版本回潮了——用户已裁定收回")
-
-    def test_apply_does_not_run_step5(self):
-        t = wf("job-apply")
-        self.assertIn("`/job-apply` 从第 4 步直接进第 6 步", t)
-        self.assertIn("`/job-cv` 的执行正文", t, "第 5 步的所有权没写清，执行时还会顺手定制")
-
-    def test_the_cv_command_exists_and_defaults_to_no(self):
-        t = wf("job-cv")
-        self.assertIn("默认发主简历", t)
-        self.assertIn("特殊情况", t)
-        self.assertIn("第 5 步", t, "job-cv 没指回 apply.md 第 5 步——机器会被复制第二份")
+    def test_apply_skips_the_step_owned_by_cv(self):
+        text = wf("job-apply")
+        self.assertRegex(text, r"/job-apply[^。\n]*第\s*4\s*步[^。]*第\s*6\s*步")
+        self.assertRegex(text, r"(?m)^## 第\s*5\s*步.*?/job-cv.*?/job-apply.*?不执行")
+        cv = wf("job-cv")
+        for body in (cv, text):
+            self.assertIn("resume/main.pdf", body)
+        self.assertRegex(cv, r"默认[^。]*主简历")
+        self.assertRegex(cv, r"/job-apply[^。]*不自动生成定制简历")
+        self.assertRegex(cv, r"第\s*5\s*步")
 
     def test_the_cv_command_is_in_the_index(self):
         t = (ROOT / "workflows" / "INDEX.md").read_text(encoding="utf-8")
@@ -92,7 +79,7 @@ class ResumeTailoringIsItsOwnCommand(unittest.TestCase):
 
     def test_light_tailoring_has_the_one_page_constraint(self):
         """溢页教训钉在 5b（唯一权威的定制纪律）里：优势段写长，1 页版式必炸。"""
-        self.assertIn("不得长于原版对应行", wf("job-apply"))
+        self.assertRegex(wf("job-apply"), r"个人优势[^。\n]*(?:不得长于|不超过|不能长于|≤)[^。\n]*原[版文][^。\n]*行")
 
     def test_the_onboarding_docs_do_not_promise_tailored_resumes(self):
         """`SETUP.md` / `README.md` 也不许说 `/job-apply` 出定制简历。
@@ -118,8 +105,8 @@ class ResumeTailoringIsItsOwnCommand(unittest.TestCase):
 
     def test_auto_does_not_promise_resumes(self):
         t = wf("job-auto")
-        self.assertIn("定制简历不进批量", t)
-        self.assertNotIn("三样一次备齐", t)
+        self.assertRegex(t, r"定制简历[^。\n]*(?:不进|不含在|不纳入|不属于)批量[^。\n]*/job-cv")
+        self.assertNotRegex(t, r"批量(?:自动)?(?:生成|包含|输出)[^。\n]*定制简历|三样一次备齐")
 
 
 class ConsiderTierHasAOneShotCommand(unittest.TestCase):
@@ -128,8 +115,9 @@ class ConsiderTierHasAOneShotCommand(unittest.TestCase):
     def test_the_command_exists_in_the_workflow(self):
         t = wf("job-apply")
         self.assertIn("`/job-apply 可以考虑`", t)
-        self.assertIn("这条命令本身就是那一问的答案", t,
-                      "没写清命令即回答——执行时还会逐岗再问一遍")
+        self.assertRegex(t, r"可以考虑[^。\n]*全部[^。\n]*(?:不再|无需|不必)逐岗(?:询)?问")
+        jobs = [dict(id=v, verdict=v) for v in _cli.VERDICTS]
+        self.assertEqual([r["id"] for r in batch_plan(jobs, "maybe")], ["可以考虑"])
 
     def test_the_command_is_in_the_index(self):
         """工作流索引是面板帮助的正文——命令不进索引，用户就不知道能这么敲。
@@ -138,16 +126,15 @@ class ConsiderTierHasAOneShotCommand(unittest.TestCase):
         self.assertIn("`/job-apply 可以考虑`", t)
 
     def test_batch_default_has_no_silent_cap(self):
-        """批量缺省不限量，且开跑前必须报数。
-
-        用户 2026-08-12：「job-apply 默认是多少，要不然默认就100？这样基本就勾了」。
-        固定数字会过期——岗池长过那个数，它就成了一道不出声的截断，
-        用户以为勾满了其实没有。缺省不限量 + 开跑前报数，才既全覆盖又可预估。
-        """
+        jobs = [dict(id=str(n), score=n, verdict="值得投") for n in range(101)]
+        for mode in ("strong", "all"):
+            with self.subTest(mode=mode):
+                self.assertEqual(len(batch_plan(jobs, mode)), len(jobs))
+                self.assertEqual([r["id"] for r in batch_plan(jobs, mode, top=2)], ["100", "99"])
         t = wf("job-apply")
-        self.assertIn("不给 N 就是不限量", t)
-        self.assertNotIn("`N` 缺省 20", t, "缺省 20 还在，会静默截断")
-        self.assertIn("开跑前先报数", t, "不限量就必须报数，否则用户没法预估规模")
+        self.assertRegex(t, r"(?:缺省|默认|不给 N)[^。\n]*不限量")
+        self.assertNotRegex(t, r"(?:缺省|默认)\s*(?:取|上限|限量)?\s*\d+\s*(?:个岗|条|$)|`N` 缺省 \d+")
+        self.assertRegex(t, r"(?:开跑|开始|执行)前[^。\n]*(?:报数|报告数量|告知数量)")
 
     def test_one_command_covers_everything_worth_preparing(self):
         """「除了不投的都准备好」必须是一条命令，不是「先 auto 再 可以考虑」两条。
@@ -159,27 +146,25 @@ class ConsiderTierHasAOneShotCommand(unittest.TestCase):
         t = wf("job-apply")
         self.assertIn("`/job-apply 全部`", t, "job-apply 里没有「全部」这个入口")
         self.assertIn("除了不投的", t, "没写出用户会用的说法")
-        import sys as _sys
-        _sys.path.insert(0, str(ROOT / "tools"))
-        import _cli
-        for tier in _cli.VERDICTS[:3]:      # 档名跟正本走，改档名时文档检查同步变
-            with self.subTest(tier=tier):
-                self.assertIn(tier, t)
-        self.assertIn("哪些算「不投」", t, "没写清 全部 排除掉哪些——边界不明会误伤")
+        jobs = [dict(id=v, verdict=v) for v in _cli.VERDICTS]
+        self.assertEqual([r["id"] for r in batch_plan(jobs, "all")], list(_cli.VERDICTS[:3]))
+        self.assertTrue(any(all(v in line for v in _cli.VERDICTS[:3])
+                            and re.search("只保留|仅选|只选|仅保留", line)
+                            for line in t.splitlines()))
         idx = (ROOT / "workflows" / "INDEX.md").read_text(encoding="utf-8")
         self.assertIn("`/job-apply 全部`", idx,
                       "命令不进工作流索引，面板帮助里就看不到，用户不知道能这么敲")
 
     def test_already_evaluated_ones_are_not_locked_out(self):
-        """已深评的「可以考虑」岗必须能补开场白——不重评，但不是不给话术。
-
-        2026-08-12 实测：这一模式照搬了主批量的「已深评的不重评」当排除条件，
-        于是**当年被闸门拦下的 62 个岗**（有评估、没话术）永远选不中。
-        那条件防的是重复花钱评估，不是把话术锁死。
-        """
-        t = wf("job-apply")
-        self.assertIn("`evaluated` 那条在这个模式下不作排除", t)
-        self.assertIn("直接用它现成的", t, "没写清「不重评但补话术」的分流做法")
+        jobs = [dict(id="new", verdict="可以考虑")]
+        for field in ("evaluated", "evaluationSaved"):
+            for mode in ("maybe", "all"):
+                with self.subTest(field=field, mode=mode):
+                    saved = dict(jobs[0], id="saved", **{field: True})
+                    plan = batch_plan([*jobs, saved], mode)
+                    self.assertEqual([(r["id"], r["action"]) for r in plan],
+                                     [("new", "evaluate"), ("saved", "outreach")])
+        self.assertRegex(wf("job-apply"), r"outreach[^。\n]*evaluation\.md[^。\n]*开场白")
 
 
 class AutoWrapUpSettlesTheBooks(unittest.TestCase):
@@ -189,8 +174,8 @@ class AutoWrapUpSettlesTheBooks(unittest.TestCase):
     def test_writeback_is_in_the_wrap_up(self):
         t = wf("job-auto")
         self.assertIn("tools/writeback.py --apply", t)
-        i, j = t.find("收尾（无条件）"), t.find("writeback.py --apply")
-        self.assertTrue(0 <= i < j, "writeback 没写进收尾块")
+        self.assertRegex(t, r"(?s)(?:无条件|必跑|始终)[^\n]*\n\s*python tools/writeback\.py --apply"
+                            r".*?tools/archive\.py --apply.*?export_web_data\.py")
 
 
 class SetupDoesNotTeachTheRedundantStep(unittest.TestCase):
@@ -255,8 +240,7 @@ class SetupDoesNotTeachTheRedundantStep(unittest.TestCase):
 
     def test_scrape_really_does_auto_rank(self):
         """控制用例：那一步确实是自动的，否则本判据拦的是不存在的规则。"""
-        self.assertIn("接着跑 `/job-rank --auto`", wf("job-scrape"),
-                      "/job-scrape 不再自动接评分了？那 setup 的收尾该改回去")
+        self.assertRegex(wf("job-scrape"), r"(?:接着跑|自动执行|自动运行|自动接)[^。\n]*/job-rank --auto")
 
 
 class BatchDoesNotSpendOnDeadPostings(unittest.TestCase):

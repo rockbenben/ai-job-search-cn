@@ -21,11 +21,8 @@ import _entries  # noqa: E402  两族目录名的正本在派生器里，这里�
 
 
 def resolution_section() -> str:
-    """AGENTS.md 里「## 活动用户与多用户」一节的正文（到下一个 ## 为止）。"""
-    text = AGENTS_MD.read_text(encoding="utf-8")
-    m = re.search(r"^## 活动用户与多用户\s*$(.*?)(?=^## )", text, re.M | re.S)
-    assert m, "AGENTS.md 缺少「## 活动用户与多用户」一节"
-    return m.group(1)
+    from tests._workflow_rules import rule
+    return rule(AGENTS_MD.read_text(encoding="utf-8"), "users")
 
 
 class ResolutionEnumerationTests(unittest.TestCase):

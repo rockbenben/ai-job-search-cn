@@ -51,40 +51,28 @@ def flat(s: str) -> str:
 
 
 class ThePathTableAsksWhoSpokeFirst(unittest.TestCase):
-    def _table(self) -> str:
-        i = APPLY.index("### 1.5a 有没有对话方")
-        return APPLY[i:APPLY.index("**无对话方时**", i)]
+    def test_reply_route_has_a_recipient_and_uses_channel_one(self):
+        rows = [[cell.strip(" *") for cell in line.strip("|").split("|")]
+                for line in APPLY.splitlines() if line.startswith("|") and line.count("|") == 4]
+        for source, recipient, action in (
+            ("平台内直聊", "有对话方", "三渠道"),
+            ("网申表单", "无对话方", "见下|邮件|自评"),
+            ("猎头/HR|对方先|主动联系", "有对话方", "渠道\\s*1.*(?:回信|回复)"),
+        ):
+            with self.subTest(source=source):
+                row, = [r for r in rows if re.search(source, r[0]) and "对话方" in r[1]]
+                self.assertTrue(row[1].startswith(recipient))
+                self.assertRegex(row[2], action)
 
-    def test_there_is_a_row_for_it(self):
-        self.assertIn("对方先来找你", self._table())
-
-    def test_it_is_still_a_counterparty(self):
-        """对方先开口仍然有人可写 —— 别把它错分进「无对话方」那一档，
-        那一档是「渠道 1 不生成」。"""
-        row = next(l for l in self._table().splitlines() if "对方先来找你" in l)
-        self.assertIn("有对话方", row)
-        self.assertNotIn("**无对话方**", row)
-
-    def test_the_two_original_rows_survive(self):
-        t = self._table()
-        self.assertIn("平台内直聊", t)
-        self.assertIn("网申表单", t)
-
-    def test_the_criterion_is_one_question(self):
-        """判定不能靠平台猜 —— 同一个平台两种都有。"""
-        i = APPLY.index("对方先来找你")
-        self.assertRegex(flat(APPLY[i:i + 1400]),
-                         r"这段 JD 是他发给你的，还是你自己找到的？")
-
-    def test_it_says_why_this_is_not_a_corner_case(self):
-        i = APPLY.index("对方先来找你")
-        seg = flat(APPLY[i:i + 1400])
-        self.assertRegex(seg, r"`job-resume.md` 2.6 那一整节")
-        self.assertRegex(seg, r"存在的目的就是把它做出来")
-
-    def test_it_points_at_the_reply_variant(self):
-        i = APPLY.index("对方先来找你")
-        self.assertIn("对方先开口时怎么写", APPLY[i:i + 1500])
+    def test_classify_by_initiator_and_reach_reply_guidance(self):
+        section, = [s for s in re.split(r"(?m)^### ", APPLY)
+                    if "网申表单" in s and "平台内直聊" in s and "回信" in s]
+        self.assertRegex(flat(section), r"JD[^。]*发给你[^。]*自己找")
+        self.assertIn("06-outreach-templates.md", section)
+        self.assertRegex(TPL, r"(?m)^### .*(?:对方先|回复|回信)")
+        resume = (ROOT / "workflows/job-resume.md").read_text(encoding="utf-8")
+        self.assertRegex(resume, r"(?m)^### 2\.6 .*在线简历")
+        self.assertIn("job-resume.md", section)
 
 
 class TheReplyVariantExists(unittest.TestCase):
