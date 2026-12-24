@@ -20,6 +20,11 @@ class RequirementEvidence(unittest.TestCase):
             self.assertEqual(evidence.conflicts({"workYears":"3-5年"}, jd), [], jd)
         self.assertEqual(evidence.conflicts({"workYears":"3-5年"}, "任职要求：3年以上工作经验。\n加分项：\n5年以上行业经验。"), [])
 
+    def test_numbered_headings_reset_optional_section(self):
+        jd = "二、加分项：\n5年以上行业经验。\n3. 任职要求：\n硕士及以上学历。"
+        self.assertEqual(evidence.conflicts({"workYears": "3-5年", "eduLevel": "本科"}, jd),
+                         [{"field": "学历", "card": "本科", "body": "硕士及以上"}])
+
     def test_degree_conflict_records_exact_body(self):
         self.assertEqual(evidence.conflicts({"eduLevel":"本科"}, "任职要求：硕士及以上学历。"),
                          [{"field":"学历", "card":"本科", "body":"硕士及以上"}])

@@ -1121,7 +1121,7 @@ class Handler(BaseHTTPRequestHandler):
                     import recommendations
                     name, url = body.get("name"), body.get("url")
                     if not isinstance(name, str) or not isinstance(url, str):
-                        return self._json(400, {"ok": False, "error": "请选择招聘网站并填写推荐页地址"})
+                        return self._json(400, {"ok": False, "error": "没收到完整的推荐页设置，请确认招聘网站和推荐页地址后再试"})
                     try:
                         saved = recommendations.save_preference(active_user(), name, url, root=ROOT)
                     except ValueError as exc:

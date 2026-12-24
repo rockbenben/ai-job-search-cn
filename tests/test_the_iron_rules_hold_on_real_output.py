@@ -48,6 +48,17 @@ FACT = re.compile(r"\d|[A-Za-z]{3,}")
 BOAST_WITHOUT_EVIDENCE = 5
 
 
+# 招呼里的应聘职级不代表候选人自称资深。只移除职级，保留同句中其他主张。
+_TARGET_LEVEL = re.compile(
+    r"(应聘|申请|对您推荐的)\s*资深(?=[^，,。；;：:！？\n]{0,24}(?:岗|职位|经理|工程师|设计师|总监|顾问))"
+)
+
+
+def _unsupported_claim(sentence):
+    text = _TARGET_LEVEL.sub(r"\1", sentence)
+    return any(word in text for word in BOAST) and not FACT.search(text)
+
+
 def _openings():
     user = user_or_skip()
     apps = ROOT / "users" / user / "documents" / "applications"
@@ -71,7 +82,7 @@ class IronRuleFourHolds(unittest.TestCase):
         bad = []
         for name, g in rows:
             for sent in re.split(r"[。！？\n]", g):
-                if any(w in sent for w in BOAST) and not FACT.search(sent):
+                if _unsupported_claim(sent):
                     bad.append(f"{name.split('_')[0][:14]}：{sent.strip()[:40]}")
         self.assertLessEqual(
             len(bad), BOAST_WITHOUT_EVIDENCE,
@@ -83,8 +94,14 @@ class IronRuleFourHolds(unittest.TestCase):
         """对照：带证据的不报，光秃秃的报。"""
         withev = "我精通 Typst，写过 3 份模板"
         bare = "我精通产品设计"
-        self.assertTrue(FACT.search(withev))
-        self.assertFalse(FACT.search(bare))
+        self.assertFalse(_unsupported_claim(withev))
+        self.assertTrue(_unsupported_claim(bare))
+
+    def test_job_level_is_not_a_claim_about_the_applicant(self):
+        self.assertFalse(_unsupported_claim("我想应聘资深产品经理"))
+        self.assertFalse(_unsupported_claim("我对您推荐的资深产品岗感兴趣"))
+        self.assertTrue(_unsupported_claim("我是资深产品经理"))
+        self.assertTrue(_unsupported_claim("想应聘资深产品经理，我擅长产品规划"))
 
 
 class WhyThereIsNoCheckForIronRuleThree(unittest.TestCase):

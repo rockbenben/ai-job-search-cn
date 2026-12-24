@@ -34,6 +34,7 @@
       "Bash(python tools/prescreen.py:*)",
       "Bash(python tools/profile_expand.py:*)",
       "Bash(python tools/query_yield.py:*)",
+      "Bash(python tools/recommendations.py:*)",
       "Bash(python tools/reset_plan.py:*)",
       "Bash(python tools/resume_audit.py:*)",
       "Bash(python tools/resume_refresh.py:*)",

@@ -116,6 +116,22 @@ class TheTwoKindsAreCountedApart(unittest.TestCase):
         finally:
             st.load, st._seen_stamped = real_load, real_seen
 
+    def test_detail_keeps_language_requirement_and_recruiter_separate(self):
+        detail = {"languageRequirement": "英语读写", "recruiterCompany": "招聘方"}
+        result = self._run({"url": "u", "title": "t", "company": "用人方"}, detail)
+        self.assertEqual(result["filled"], {"languageRequirement": 1, "recruiterCompany": 1})
+        self.assertEqual(result["conflicts"], [])
+
+    def test_client_company_is_separate_from_the_publisher(self):
+        job = {"url": "u", "title": "t", "company": "招聘服务方"}
+        result = self._run(job, {"clientCompany": "用人单位"})
+        self.assertEqual(result["filled"], {"clientCompany": 1})
+        self.assertEqual(result["conflicts"], [])
+        job["clientCompany"] = "原用人单位"
+        result = self._run(job, {"clientCompany": "另一家"})
+        self.assertEqual(result["filled"], {})
+        self.assertEqual(len(result["conflicts"]), 1)
+
     def test_a_refinement_lands_in_refined(self):
         r = self._run({"url": "u", "title": "t", "location": "上海"},
                       {"location": "上海徐汇万科"})

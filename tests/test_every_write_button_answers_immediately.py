@@ -148,6 +148,8 @@ class EveryWriteButtonAnswersImmediately(unittest.TestCase):
         匹配不上，App.tsx 一个处理函数都收不到，而这条还在绿。
         """
         found = list(_handlers())
+        self.assertIn(("RecommendationSettings.tsx", "submit"),
+                      [(file, name) for file, name, *_ in found])
         self.assertGreaterEqual(
             len(found), 10,
             f"只扫到 {len(found)} 个写盘处理函数 —— 多半是正则跟不上写法了")
@@ -179,6 +181,16 @@ class EveryWriteButtonAnswersImmediately(unittest.TestCase):
                 starts = [i for i in (code.find("} catch"), code.find(".catch("))
                           if i != -1]
                 catch = code[min(starts):] if starts else ""
+                if (file, name) == ("RecommendationSettings.tsx", "submit"):
+                    # 推荐页等服务端返回规范化地址才更新。失败时保留旧链接和输入草稿。
+                    before, success = code.split("await postRecommendation(")
+                    self.assertIn("setBusy(true)", before)
+                    self.assertNotIn('setNotice("已保存")', before + catch)
+                    self.assertNotRegex(before + catch, r"set(?:Saved|Draft)\(|onChanged\?\.")
+                    self.assertIn("setSaved(result.url", success)
+                    self.assertIn("setError(", catch)
+                    self.assertRegex(catch, r"finally\s*\{\s*setBusy\(false\)")
+                    continue
                 rolled = [t for t in _TOUCH.findall(catch)
                           if not _SPIN.match(t)]
                 self.assertTrue(

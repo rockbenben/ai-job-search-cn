@@ -94,6 +94,10 @@ class TheFourConditionsAllHold(unittest.TestCase):
         got = _hops({"a": {"url": "u", "zzz_没人读过的字段名": "x"}})
         self.assertEqual(got, [])
 
+    def test_partial_describes_the_saved_body_not_the_job(self):
+        self.assertEqual(_hops({"a": {"partial": True, "description": "只显示了部分正文"}}), [])
+        self.assertNotIn("partial", st.MERGE_FIELDS)
+
     def test_a_null_is_not_a_value(self):
         """详情库里大量的键是 `null` —— 那不算「有值」。"""
         for v in (None, "", "None", [], {}):

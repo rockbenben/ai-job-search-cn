@@ -583,9 +583,11 @@ agy 读**用户主目录**下的配置，本仓库不写那儿。它「预批准
   python tools/prescreen.py
   python tools/profile_expand.py
   python tools/query_yield.py
+  python tools/recommendations.py
   python tools/reset_plan.py
   python tools/resume_audit.py
   python tools/resume_refresh.py
+  python tools/review_links.py
   python tools/score.py
   python tools/serve.py
   python tools/setup_user.py

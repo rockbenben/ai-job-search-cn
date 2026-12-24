@@ -5,7 +5,7 @@
 1. 判据客观（薪资串折年包，谁算都一样）
 2. 方向偏向放过（薪数未知时按 `OPTIMISTIC_MONTHS` 乐观估）
 3. **结果可逆**——写的是 `status=ranked` + 判词「跳过」+ 依据，落进搁置区，
-   面板给规则淘汰的岗留着「放回可以投」
+   面板给规则淘汰的岗留着「放回待处理」
 
 第 3 条是前提，却只写在注释里。`Shortlist.tsx` 那边论证过为什么规则淘汰的
 **更**要留撤销口：「谁下的结论谁最可能错」——它一个 JD 字都没读过。
@@ -55,8 +55,9 @@ class TheWayBackIsStillThere(unittest.TestCase):
     def test_rule_skipped_jobs_can_be_restored(self):
         src = (ROOT / "web" / "src" / "components" / "Shortlist.tsx").read_text(
             encoding="utf-8")
-        self.assertIn("放回可以投", src, "搁置区的放回口没了")
-        self.assertIn("规则淘汰", src,
+        self.assertRegex(src, r">\s*放回待处理\s*</button>", "搁置区的放回口没了")
+        self.assertIn("onRestore(job.id)", src)
+        self.assertRegex(src, r"const canRestore = [^;]*job\.ruleSkipped",
                       "规则淘汰的岗不再单独给放回口了——那预筛就不该再有结案权，"
                       "它一个 JD 字都没读过")
 

@@ -158,7 +158,7 @@ def check_orphan_consumers(seen, details) -> list:
 
 #: 抓取/存储自己的元数据，不是岗位字段 —— 搬进职位库没有意义。
 _HOP_META = {"id", "url", "title", "company", "description", "portal",
-             "fetched_by", "fetched_date", "capture", "captured", "note",
+             "fetched_by", "fetched_date", "capture", "captured", "partial", "note",
              "detail_title", "source", "detailFrom", "来源"}
 #: 职位库自己的字段（评分、状态、发现记录）。详情里出现是导入残留，不是断链。
 _HOP_OWN = {"first_seen", "fit", "status", "found_by", "rank_date",

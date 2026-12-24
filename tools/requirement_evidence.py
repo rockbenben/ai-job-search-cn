@@ -7,6 +7,7 @@ _CARD_YEARS = re.compile(rf"(?:经验\s*)?(\d{{1,2}})\s*(?:{_DASH}\s*(\d{{1,2}})
 _YEARS = re.compile(rf"(?<!\d)(?P<min>\d{{1,2}})\s*年?(?:\s*{_DASH}\s*\d{{1,2}}\s*年|\s*(?:及)?以上|\s*年\s*\+)(?:[^。；;，,！？\n]{{0,45}}?经验)?")
 _EDU = re.compile(r"(?:统招|全日制)?(?:大专|专科|本科|硕士|研究生|博士)(?:及以上|以上|或以上|学历|学位)")
 _OPTIONAL = re.compile(r"优先|加分|最好|优先考虑|可放宽|非必需|不限")
+_SECTION_PREFIX = r"^(?:[一二三四五六七八九十0-9]+[、.．]\s*)?"
 _NESTED = re.compile(r"其中")
 _LADDER = {"大专": 1, "专科": 1, "本科": 2, "硕士": 3, "研究生": 3, "博士": 4}
 
@@ -21,9 +22,9 @@ def _clauses(description):
     optional_section = False
     for line in re.split(r"[。；;！？\n]", description):
         text = line.strip()
-        if re.match(r"^(?:[一二三四五六七八九十0-9]+[、.．]\s*)?(?:加分项|优先条件|优先考虑|优先项|非必需条件)(?:[:：]|$)", text):
+        if re.match(_SECTION_PREFIX + r"(?:加分项|优先条件|优先考虑|优先项|非必需条件)(?:[:：]|$)", text):
             optional_section = True
-        elif re.match(r"^(?:[一二三四五六七八九十0-9]+[、.．]\s*)?(?:任职要求|职位要求|岗位要求|必备条件|硬性要求|基本要求)(?:[:：]|$)", text):
+        elif re.match(_SECTION_PREFIX + r"(?:任职要求|职位要求|岗位要求|必备条件|硬性要求|基本要求)(?:[:：]|$)", text):
             optional_section = False
         if optional_section:
             continue

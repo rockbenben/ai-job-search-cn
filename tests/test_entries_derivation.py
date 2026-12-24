@@ -15,12 +15,12 @@ import _entries  # noqa: E402
 
 
 class KnownAnswers(unittest.TestCase):
-    def test_the_scrape_shell_gets_all_seven_python_tools(self):
-        """`job-scrape` 要七条 `python tools/*.py`，一条都不能少。
+    def test_the_scrape_shell_gets_all_required_python_tools(self):
+        """`job-scrape` 要八条 `python tools/*.py`，一条都不能少。
 
         手算依据：从 `workflows/job-scrape.md` 逐行数出来的
         doctor / query_yield / jd_store / export_web_data / portal_budget /
-        ingest / liepin_health。
+        ingest / liepin_health / recommendations。
 
         portal_budget 那条最容易漏 —— 它是 Step 0.46 的额度闸门，而漏掉的后果
         有实测：2026-08-19 用户的猎聘账号被标异常、要短信验证。
@@ -36,6 +36,7 @@ class KnownAnswers(unittest.TestCase):
         self.assertEqual(sorted(got), sorted([
             "Bash(python tools/doctor.py:*)",
             "Bash(python tools/query_yield.py:*)",
+            "Bash(python tools/recommendations.py:*)",
             "Bash(python tools/jd_store.py:*)",
             "Bash(python tools/export_web_data.py:*)",
             "Bash(python tools/portal_budget.py:*)",

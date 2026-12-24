@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 import build_dashboard as bd  # noqa: E402
+import writeback  # noqa: E402
 
 
 def _user_root():
@@ -53,7 +54,7 @@ class DeepEvalAndStoreAgree(unittest.TestCase):
             (u / "job_scraper" / "seen_jobs.json").read_text(encoding="utf-8"))["seen"]
         cls.by_url = {}
         for v in cls.seen.values():
-            cls.by_url.setdefault(v.get("url") or "", v)
+            cls.by_url.setdefault(_cli.norm_url(v.get("url") or ""), []).append(v)
         cls.apps = u / "documents" / "applications"
 
     def test_every_evaluation_md_is_written_back(self):
@@ -65,9 +66,13 @@ class DeepEvalAndStoreAgree(unittest.TestCase):
             if not (ev_f.is_file() and po_f.is_file()):
                 continue
             m = re.search(r"链接[：:]\s*(\S+)", po_f.read_text(encoding="utf-8"))
-            e = self.by_url.get(m.group(1) if m else "")
-            if e is None:
+            candidates = self.by_url.get(_cli.norm_url(m.group(1))) if m else None
+            if not candidates:
                 continue          # 链接接不上是另一个测试的事
+            e, reason = writeback.pick_entry(candidates, d.name)
+            if e is None:
+                bad.append(f"{d.name[:30]}: {reason}")
+                continue
             pe = bd.parse_evaluation(ev_f.read_text(encoding="utf-8"))
             try:
                 score = int(str(pe.get("score")).strip())

@@ -58,6 +58,8 @@ MERGE_FIELDS = ("salary", "salaryMonths", "location", "workYears", "eduLevel",
                 # 抓取器现在多半还不填它们（详情库实测覆盖率接近 0），
                 # 但**回填这一跳不能是断的**：源头一补上，下游立刻就能用。
                 "employmentType", "recruiter", "benefits", "date",
+                # 猎头发布的岗位要单独保留客户公司，不能覆盖原发布公司。
+                "clientCompany", "recruiterCompany", "languageRequirement",
                 # `recruiterTitle` 与上面那几个断在不同的地方：源头**已经开始
                 # 出值了**，而这一跳当时是断的。实测 2026-08-27：详情库 1547 份里
                 # **31 份带着真值**（另有 1479 份那个键是 `null`，不算），

@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 
 STAMPED = ("prescreen", "writeback", "archive", "audit_pipeline", "rekey", "ingest",
-           "score", "jd_store", "portal_budget", "liepin_health", "fetch_details", "validate_evaluations")
+           "score", "jd_store", "portal_budget", "liepin_health", "fetch_details", "review_links", "validate_evaluations")
 
 
 class TheUserSeesASentence(unittest.TestCase):
