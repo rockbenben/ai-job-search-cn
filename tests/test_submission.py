@@ -232,3 +232,18 @@ class SubmissionTest(unittest.TestCase):
         self.save()
         with self.assertRaisesRegex(SystemExit, "可投范围"):
             self.reserve(0, "--account", "abc")
+
+    def test_ai_preview_does_not_create_authorization_or_escalate_batch(self):
+        log = sub._cli.store_dir("test", sub.ROOT) / "submission_attempts.json"
+        for flags in ((), ("--ai-judge",), ("--ai-polish",), ("--ai-judge", "--ai-polish")):
+            preview = self.call("--preview", "--site", "猎聘", *flags)
+            self.assertNotIn("批次", preview)
+            self.assertFalse(log.exists())
+            self.assertFalse(self.csv.exists())
+        self.begin()
+        result = self.call("--reserve", self.jobs[0]["id"], "--batch", self.batch,
+                           "--account", "abc", "--ai-judge", "--ai-polish")
+        self.assertNotIn("招呼草稿", result)
+        self.assertFalse(self.csv.exists())
+        self.call("--unsent", result["凭据"])
+        self.assertFalse(self.csv.exists())
