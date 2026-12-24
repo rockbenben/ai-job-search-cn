@@ -9,7 +9,7 @@ import argparse
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import _cli
 from review_links import page_identity
@@ -101,6 +101,23 @@ def liepin_url(job_id, kind):
     raise ValueError("猎聘卡片类型未确认")
 
 
+def canonical_boss_job(raw):
+    """Keep the real official detail path only, not transient security parameters."""
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        u = urlsplit(urljoin("https://www.zhipin.com/", raw))
+    except ValueError:
+        return None
+    if u.scheme != "https" or u.netloc != "www.zhipin.com" or not re.fullmatch(r"/job_detail/[a-zA-Z0-9_-]+\.html", u.path):
+        return None
+    return urlunsplit((u.scheme, u.netloc, u.path, "", ""))
+
+
+def private_glyphs(value):
+    return isinstance(value, str) and any(0xE000 <= ord(c) <= 0xF8FF or 0xF0000 <= ord(c) <= 0xFFFFD or 0x100000 <= ord(c) <= 0x10FFFD for c in value)
+
+
 def card_identity(site, row, proof):
     """A recommendation record must carry the exact visible list card identifier."""
     url = row.get("url")
@@ -121,6 +138,11 @@ def card_identity(site, row, proof):
             if urlsplit(liepin_url(proof.get("cardId"), proof.get("cardKind"))).path != parsed.path:
                 return None
         except ValueError:
+            return None
+    elif site == "BOSS":
+        if (proof.get("cardScope") != "job-card-box" or proof.get("cardLinkSelector") != "a.job-name"
+                or canonical_boss_job(proof.get("cardUrl")) != url
+                or not same_title(row.get("company"), proof.get("cardCompany"))):
             return None
     elif site == "智联":
         # Left cards have no exposed job ID. Only the selected card and right
@@ -162,7 +184,7 @@ def verified_row(site, row):
     if not isinstance(row, dict) or not isinstance(row.get("recommendationEvidence"), dict):
         raise ValueError("推荐记录缺少实际卡片身份证据")
     if site == "BOSS":
-        raise ValueError("BOSS 推荐页实际卡片结构尚未核验；暂不导入")
+        row = dict(row, url=canonical_boss_job(row.get("url")))
     proof = row["recommendationEvidence"]
     identity = card_identity(site, row, proof)
     if not identity or not same_title(row.get("title"), proof.get("cardTitle")):
@@ -182,13 +204,27 @@ def verified_row(site, row):
     elif site == "前程无忧":
         same = (proof.get("detailMode") == "detail-page" and proof.get("detailReady") is True
                 and proof.get("detailUrl") == row["url"] and proof.get("detailScope") == "job-detail .bmsg.job_msg.inbox")
+    elif site == "BOSS":
+        same = (proof.get("detailMode") == MODE[site] and proof.get("detailReady") is True
+                and proof.get("detailScope") == "job-detail-box"
+                and proof.get("detailLinkSelector") == "a.more-job-btn"
+                and canonical_boss_job(proof.get("detailUrl")) == row["url"]
+                and same_title(row.get("title"), proof.get("detailTitle"))
+                and same_title(row.get("company"), proof.get("detailCompany")))
     else:
-        # BOSS recommendation layout has not been observed; no inferred body.
         same = False
-    if same and isinstance(body, str) and len(body.strip()) >= _cli.JD_MIN_BODY:
+    if same and isinstance(body, str) and len(body.strip()) >= _cli.JD_MIN_BODY and (site != "BOSS" or proof.get("bodySource") == "innerText"):
         detail = {"url": row["url"], "title": row["title"], "description": body.strip(),
                   "partial": proof.get("detailComplete") is not True}
     clean = {k: v for k, v in row.items() if k not in {"description", "recommendationEvidence", "found_by", "_verifiedActive"}}
+    if site == "BOSS":
+        salary = clean.get("salary")
+        if private_glyphs(salary) or proof.get("salaryEvidence") not in {"visible-text", "dom-clear"}:
+            clean.pop("salary", None)
+            clean.pop("salaryMonths", None)
+        if (same and proof.get("primaryEnabled") is True and proof.get("primarySelector") == "op-btn-chat"
+                and proof.get("primaryText") == "立即沟通" and proof.get("primaryKa") == "cpc_job_list_chat_" + identity[1]):
+            clean["_verifiedActive"] = {"proof": "实际BOSS推荐卡与当前右详情真实链接、标题及公司一致；主立即沟通入口 ka 同职位", "entry_status": "active"}
     if same and site == "智联" and proof.get("primaryEnabled") is True:
         if (proof.get("primarySelector"), proof.get("primaryText")) in {
             ("job-detail-summary__prechat", "先聊聊"), ("job-detail-summary__apply", "立即投递")

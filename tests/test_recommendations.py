@@ -103,10 +103,40 @@ class Recommendations(unittest.TestCase):
         proof["detailUrl"]="https://jobs.51job.com/shanghai-other/174185119.html"
         with self.assertRaises(ValueError): r.verified_row("前程无忧",row)
 
-    def test_unverified_boss_layout_fails_closed(self):
-        row={"url":"https://www.zhipin.com/job_detail/abc.html","title":"AI产品经理","company":"某公司",
-             "recommendationEvidence":{"cardId":"abc","cardTitle":"AI产品经理"}}
-        with self.assertRaises(ValueError): r.verified_row("BOSS", row)
+    def test_boss_bound_same_page_detail_and_main_chat(self):
+        slug="a8bfc9fb856cfd1d0nxz3Nq-FVFW"
+        url="https://www.zhipin.com/job_detail/"+slug+".html"
+        proof={"cardScope":"job-card-box","cardLinkSelector":"a.job-name","cardUrl":"/job_detail/"+slug+".html?securityId=example",
+               "cardTitle":"AI 产品研发负责人（GEO 方向）","cardCompany":"元聚变科技","detailScope":"job-detail-box",
+               "detailLinkSelector":"a.more-job-btn","detailUrl":url+"?securityId=example","detailMode":"same-page",
+               "detailTitle":"AI 产品研发负责人（GEO 方向）","detailCompany":"元聚变科技","detailReady":True,
+               "detailComplete":True,"bodySource":"innerText","primaryEnabled":True,"primarySelector":"op-btn-chat",
+               "primaryText":"立即沟通","primaryKa":"cpc_job_list_chat_"+slug,"salaryEvidence":"visible-text"}
+        row={"url":url+"?securityId=example","title":proof["cardTitle"],"company":"元聚变科技","salary":"25-50K",
+             "description":"职责和要求。"*30,"recommendationEvidence":proof}
+        clean,detail=r.verified_row("BOSS",row)
+        self.assertEqual(clean["url"],url); self.assertEqual(detail["url"],url)
+        self.assertEqual(clean["salary"],"25-50K"); self.assertIn("_verifiedActive",clean)
+        proof["primaryKa"]="cpc_job_list_chat_wrong"
+        self.assertNotIn("_verifiedActive",r.verified_row("BOSS",row)[0])
+        proof["primaryKa"]="cpc_job_list_chat_"+slug; proof["bodySource"]="textContent"
+        self.assertIsNone(r.verified_row("BOSS",row)[1])
+        proof["bodySource"]="innerText"; proof["detailUrl"]="/job_detail/121363b91d938f1b0nR_2dy4EFJV.html"
+        clean,detail=r.verified_row("BOSS",row)
+        self.assertIsNone(detail); self.assertNotIn("_verifiedActive",clean)
+        proof["cardUrl"]="https://evil.invalid/job_detail/"+slug+".html"
+        with self.assertRaises(ValueError): r.verified_row("BOSS",row)
+
+    def test_boss_card_only_does_not_infer_salary_or_status(self):
+        url="https://www.zhipin.com/job_detail/121363b91d938f1b0nR_2dy4EFJV.html"
+        row={"url":url,"title":"供应链系统产品专家（供应链计划方向）","company":"叮咚买菜","salary":"\ue123-\ue124K","salaryMonths":15,
+             "recommendationEvidence":{"cardScope":"job-card-box","cardLinkSelector":"a.job-name","cardUrl":url,
+               "cardTitle":"供应链系统产品专家（供应链计划方向）","cardCompany":"叮咚买菜","salaryEvidence":"dom-clear"}}
+        clean,detail=r.verified_row("BOSS",row)
+        self.assertIsNone(detail); self.assertNotIn("_verifiedActive",clean)
+        self.assertNotIn("salary",clean); self.assertNotIn("salaryMonths",clean)
+        row["recommendationEvidence"]={"cardTitle":row["title"]}
+        with self.assertRaises(ValueError): r.verified_row("BOSS",row)
 
     def test_recommendation_without_entry_never_implies_ready(self):
         self.assertTrue(link_block_reason({"recommendation":{"source":"personalized"}}))
