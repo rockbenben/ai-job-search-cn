@@ -409,6 +409,7 @@ def apply_unblock(name: str, stage: str = "") -> dict:
 _LOG_VERB = {"/api/skip": "不投", "/api/expire": "已下线", "/api/restore": "放回",
              "/api/status": "记状态", "/api/status/undo": "撤销",
              "/api/portals": "渠道开关", "/api/prefs": "岗位类型开关",
+             "/api/recommendations": "推荐页设置",
              "/api/unblock": "解封", "/api/hr-answer": "改常用问答",
              "/api/hr-viewed": "记简历看没看",
              "/api/resume-refreshed": "记刷了在线简历"}
@@ -765,6 +766,7 @@ def sources_mtime(user: str) -> float:
               # 面板就停在写之前的样子。
               seen_path(user).with_name("user_state.json"),
               seen_path(user).with_name("portals.json"),
+              seen_path(user).with_name("recommendations.json"),
               seen_path(user).with_name("prefs.json"),
               # 解封是在面板上点的，写的是这个文件——不盯它，点完页面不刷新，
               # 告警条会一直挂着，用户以为没解成又去点一次。
@@ -1089,7 +1091,7 @@ class Handler(BaseHTTPRequestHandler):
         job_id = str(body.get("id") or "")
         # 渠道开关不是「针对某个职位」的操作，它没有 id。其余每一单都必须有。
         if not job_id and path not in ("/api/portals", "/api/prefs", "/api/unblock",
-                                       "/api/hr-answer", "/api/resume-refreshed"):
+                                       "/api/hr-answer", "/api/resume-refreshed", "/api/recommendations"):
             return self._json(400, {"error": "这次请求没说是哪个职位——刷新一下页面再试"})
         try:
             # 读-改-写整段串行化，见 `_WRITE_LOCK` 的说明。
@@ -1114,6 +1116,17 @@ class Handler(BaseHTTPRequestHandler):
                     result = ex.set_portal(active_user(),
                                            str(body.get("name") or ""),
                                            bool(body.get("enabled")))
+                elif path == "/api/recommendations":
+                    # 和关键词渠道开关完全独立；只保存用户指定平台的合法推荐页。
+                    import recommendations
+                    name, url = body.get("name"), body.get("url")
+                    if not isinstance(name, str) or not isinstance(url, str):
+                        return self._json(400, {"ok": False, "error": "请选择招聘网站并填写推荐页地址"})
+                    try:
+                        saved = recommendations.save_preference(active_user(), name, url, root=ROOT)
+                    except ValueError as exc:
+                        return self._json(400, {"ok": False, "error": str(exc)})
+                    result = {"ok": True, "name": name, "url": saved}
                 elif path == "/api/unblock":
                     # 解封。**必须是人点的**——撞风控多半要用户自己去过一次验证，
                     # 只有他知道过完没有。工具自动解冷却等于把刚学到的教训丢掉。
@@ -1156,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
                     what = (result.get("title") or result.get("company")
                             or (f"{result.get('name')} → "
                                 f"{'开' if result.get('enabled') else '关'}"
-                                if "enabled" in result else ""))
+                                if "enabled" in result else (result.get("name") or "")))
                     sys.stderr.write(f"  {_LOG_VERB.get(path, path)}：{what}" + chr(10))
             # 台账读不出来不是「这个岗没了」——给 409 和 code，页面才能说
             # 「投递记录是 GBK，另存为 UTF-8」，而不是让用户去找一个还在的岗。

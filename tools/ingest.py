@@ -99,6 +99,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
 import browser_results  # noqa: E402
+import recommendations  # noqa: E402
+import jd_store  # noqa: E402
 from query_yield import PORTAL_ALIAS, PORTALS  # noqa: E402
 
 ATTEMPT_OUTCOMES = ("login_required", "captcha", "load_failed", "rate_limited")
@@ -234,6 +236,7 @@ def main(argv=None) -> int:
         description="把这一轮抓到的候选写进职位库。不加 --apply 就是试运行。")
     ap.add_argument("--input", metavar="文件",
                     help="岗位数组、带 jobs 或 rows 的对象，或猎聘原始搜索 JSON；填 - 从标准输入读")
+    ap.add_argument("--recommendation", action="store_true", help="独立推荐页证据导入，不计作关键词查询")
     ap.add_argument("--query", metavar="词", help="这批是哪个词搜到的，写进 found_by")
     ap.add_argument("--city", metavar="城市", help="实际搜索的城市；猎聘原始结果会自动带出")
     ap.add_argument("--portal", metavar="渠道", help="内部渠道键（如 liepin-search）")
@@ -261,6 +264,8 @@ def main(argv=None) -> int:
     if args.confirmed_empty and not args.input:
         ap.error("--confirmed-empty 需要 --input")
 
+    if args.recommendation and (not args.input or args.query or args.city or args.round_id or args.outcome or args.start_round or args.page is not None):
+        ap.error("推荐页导入需要 --input，不能与关键词、城市、关键词轮次或查询结果混用")
     user = _cli.pick_user(args.user or "", root=ROOT)
     # `--input` **不设 required**：设了的话 `ingest.py --user 查无此人` 会先被
     # argparse 拦下（报「缺 --input」），那个不存在的用户**根本没被校验**——
@@ -281,7 +286,7 @@ def main(argv=None) -> int:
         ap.error("要入库得给 --input（候选文件，或 - 表示从标准输入读）")
     today = args.today or _dt.date.today().isoformat()
     path = store_path(user)
-    if args.start_round and not path.exists():
+    if (args.start_round or args.recommendation) and not path.exists():
         # atomic_write 再核对缺失戳，并发建轮不能覆盖先写入的轮次。
         data, stamp = {"seen": {}}, (0, 0)
     else:
@@ -293,7 +298,8 @@ def main(argv=None) -> int:
             raise SystemExit(f"职位库 JSON 有误：{path}（第 {exc.lineno} 行）") from None
         if (not isinstance(data, dict)
                 or not isinstance(data.get("seen", data), dict)
-                or ("query_log" in data and not isinstance(data["query_log"], list))):
+                or ("query_log" in data and not isinstance(data["query_log"], list))
+                or ("recommendation_log" in data and not isinstance(data["recommendation_log"], list))):
             raise SystemExit(f"职位库格式有误，请检查 {path}")
     seen = _cli.seen_of(data)
     _cli.stop_on_unreadable_rows(seen, path)
@@ -363,6 +369,23 @@ def main(argv=None) -> int:
                     and not args.confirmed_empty)
     received = len(rows)
     site = PORTAL_ALIAS.get(portal)
+    recommendation_details = {}
+    recommendation_source = None
+    if args.recommendation:
+        if query or city or page is not None or site not in recommendations.DEFAULT_URLS:
+            ap.error("推荐页记录需要有效平台，不能伪造关键词、城市或页码")
+        try:
+            saved = recommendations.load_preferences(user, ROOT)[site]
+            pairs_verified = recommendations.verify_batch(site, saved, meta.get("recommendation"), rows)
+        except (ValueError, OSError) as exc:
+            ap.error(str(exc))
+        rows = [row for row, _detail in pairs_verified]
+        recommendation_details = {_cli.job_token(row["url"], row["title"]): detail
+                                  for row, detail in pairs_verified if detail}
+        recommendation_source = {"site": site, "date": today, "source": "personalized", "url": saved}
+        pending_list = False
+    elif meta.get("recommendation") is not None:
+        ap.error("推荐页结果必须通过 --recommendation 显式导入")
     browser_query = portal.endswith(("-browser", "-cdp")) and bool(args.round_id and query)
     unverified = browser_query and not browser_results.verified_search(
         meta.get("browserSearch"), site, query, city, rows)
@@ -398,6 +421,7 @@ def main(argv=None) -> int:
     touched: dict[str, str] = {}                      # 已有岗位键 → 本批最新 date
     batch_tokens: dict[str, str] = {}                 # 本批新增身份 → 岗位键
     collide: list = []
+    recommendation_matches = set()
 
     for row in rows:
         kind, key = classify(row, idx, pairs, seen_pairs, batch_tokens)
@@ -411,6 +435,8 @@ def main(argv=None) -> int:
             if (not existing or _cli.job_token(existing.get("url"), existing.get("title"))
                     != _cli.job_token(url, title)):
                 continue
+            if recommendation_source and existing.get("status") != "expired":
+                recommendation_matches.add(key)
             if date > touched.get(key, listing_date(existing.get("date"))):
                 touched[key] = date
             continue
@@ -445,7 +471,14 @@ def main(argv=None) -> int:
         entry["status"] = "new"
         if args.round_id:
             entry["scrape_round_id"] = args.round_id
-        if query:
+        if recommendation_source:
+            entry["recommendation"] = recommendation_source.copy()
+            verified_active = row.get("_verifiedActive")
+            if verified_active:
+                entry["link_review"] = {**verified_active, "status": "active", "kind": "active_control",
+                                        "checked_at": _dt.datetime.now().astimezone().isoformat(),
+                                        "observed_title": title, "page_observed": True}
+        elif query:
             entry["found_by"] = query
         elif row.get("found_by"):
             entry["found_by"] = row["found_by"]
@@ -466,7 +499,11 @@ def main(argv=None) -> int:
             batch_tokens[_cli.job_token(url, title)] = new_key
 
     # query_log：跑过就要留痕，零产出尤其。
-    if query or portal:
+    if recommendation_source:
+        data.setdefault("recommendation_log", []).append({**recommendation_source, "rows": received, "new": len(added),
+                                                           "seen": tally["seen"], "detailVerified": len(recommendation_details),
+                                                           "outcome": "ok"})
+    elif query or portal:
         ql = data.setdefault("query_log", [])
         record = {"query": query, "city": city, "portal": portal,
                   "date": today, "rows": received, "new": len(added)}
@@ -524,6 +561,21 @@ def main(argv=None) -> int:
         seen[key]["date"] = date
     _cli.atomic_write(path, json.dumps(data, ensure_ascii=False, indent=1),
                       expect=stamp)
+    if recommendation_source:
+        saved_details = 0
+        # The same ID/title and a readable, bound JD are prerequisites. Never
+        # overwrite a prior full JD, especially an already evaluated/applied record.
+        for key in set(added) | recommendation_matches:
+            entry = seen[key]
+            detail = recommendation_details.get(_cli.job_token(entry.get("url"), entry.get("title")))
+            if not detail:
+                continue
+            previous = jd_store.load(user, entry["url"], entry["title"])
+            if jd_store.has_body(previous) and not jd_store.is_partial(previous):
+                continue
+            if jd_store.save(user, {**detail, "source": "recommendation"}):
+                saved_details += 1
+        print(f"推荐页已独立记录来源；保存 {saved_details} 份身份验证的职位正文（不覆盖已有完整正文）")
     print(f"\n已写进 {path.relative_to(ROOT).as_posix()}：新增 {len(added)} 个、"
           f"刷了 {len(touched)} 个 date")
     if unverified:

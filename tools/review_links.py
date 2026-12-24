@@ -23,6 +23,8 @@ HOSTS = {"www.liepin.com", "www.zhipin.com", "www.zhaopin.com", "jobs.51job.com"
 def link_block_reason(row):
     review=row.get("linkReview") or row.get("link_review") or {}
     if review.get("status")=="expired":return "原职位明确下线"
+    if not review.get("status") and ((row.get("recommendation") or {}).get("source") == "personalized" or (row.get("discovery") or {}).get("type") == "recommendation"):
+        return "推荐页已收录，但目标职位招聘入口仍未核实"
     if review.get("entry_status") in {"similar_only","unavailable"}:
         return "当前职位没有直接招聘入口，需人工复核"
     return {"expired":"原职位明确下线","restricted":"招聘链接访问受限，需本人确认",

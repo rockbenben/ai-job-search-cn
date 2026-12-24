@@ -2402,3 +2402,15 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
 .fit-summary p { margin: 6px 0 0; line-height: 1.5; }
 .fit-evidence { color: var(--dim); font-size: var(--fs-meta); }
 .split-skill { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+
+/* 平台推荐页配置独立于关键词渠道开关，窄屏表单自然换行。 */
+.recommendation-settings { border-top: 1px solid var(--edge); margin-top: 14px; padding-top: 12px; }
+.recommendation-row { padding: 8px 0; border-bottom: 1px solid var(--edge); }
+.recommendation-row:last-of-type { border-bottom: 0; }
+.recommendation-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: var(--fs-small); }
+.recommendation-state { color: var(--data); font-size: var(--fs-meta); }
+.recommendation-state.missing { color: var(--caution); }
+.recommendation-hint { color: var(--dim); font-size: var(--fs-small); margin: 4px 0 7px; }
+.recommendation-url { overflow-wrap: anywhere; }
+.recommendation-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
+.recommendation-form input { flex: 1 1 18rem; min-width: 0; width: 100%; padding: 7px 9px; border: 1px solid var(--edge-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--lit); font: inherit; }

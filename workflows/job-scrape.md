@@ -47,6 +47,27 @@
 
 ---
 
+## 推荐页（与关键词搜索分开）
+
+用户说「看看推荐岗位」「推荐页找新岗」或 `/job-scrape recommend` 时，走已登录平台的真实推荐列表，不把它当成搜索词，不调用关键词 CLI。总览「个性化推荐页」可逐家保存实际筛选 URL；平台总开关仍适用。猎聘、BOSS、前程有默认地址；智联须用户登录选地区和条件后保存 `pageMode=recommend` 的真实地址。
+
+```bash
+python tools/recommendations.py
+python tools/recommendations.py --set 智联 "https://www.zhaopin.com/jobs/?jl=538&pageMode=recommend"
+python tools/ingest.py --recommendation --portal liepin-browser --input <本轮私有JSON> --apply
+```
+
+只读浏览：不点沟通、投递、收藏，不自动解决登录/验证，不刷新循环。遵守原平台节流规则；每次切换待页面真实完成，遇验证停该平台。猎聘、BOSS与智联在原推荐页面切换左卡读取右详情，链接用于记录，不逐个新开页；前程无忧需打开实际职位详情页读正文。平台未取得真实结构证据时，只记录已核实的卡片，不能猜链接、正文或招聘状态。
+
+- 猎聘实际验证：左 `#lp-search-job-list .search-job-card` 的 `data-tlg-ext` 解码 JSON，取 `jobId/jobKind`；1 型为 `/a/{id}.shtml`，2 型为 `/job/{1900000000+id}.shtml`（原站实际导航和仓库 fixture 均证实）。不可用广告追踪 `ctype` 替代。右 `#search-job-detail` 的 `data-job-id`、`data-job-kind` 与当前卡一致，`data-testid=detail-ready`、h2 与卡标题一致才读直属 section 的 h3「职位描述」，否则不保存 JD。
+- 智联实际验证：左 `.job-card--active` 同时校对 `.job-card__title-row .vue-clamp__text`、公司名、公司详情链接；左卡无职位 ID。右 `.job-detail-modules__detail` 内 `.job-detail-summary__title-text`、`.job-detail-summary__company-name` 与左卡一致，`a.job-detail-view-more[href]` 是真实职位链接，切换后必须不同于前一卡 href。正文 `.job-description__content`；只有右主 `job-detail-summary__prechat`（先聊聊）或 `job-detail-summary__apply`（立即投递）可见且可用才确认招聘入口，不能点击。经验/学历按语义识别，不按标签序号猜。
+- 前程现场验证：主列表 `.joblist-item-job[sensorsname="JobShortExposure"]` 与 `sensorsdata` JSON 的 jobId/jobTitle/jobSalary/jobArea/jobYear/jobDegree/jobTime，`.jname`、`.sal`、`.area`、`.cname[title]`，`a.comp[href]` 是公司而非职位链接。必须正常打开 `.jname` 对应职位详情，记录真实已打开网址（不能拼地区路径，也不能混入右侧推荐）。详情 `.job-detail .bmsg.job_msg.inbox`、h1、`.jTitle strong`、`p.msg.ltype .type_2/3/4`、`.com_name.himg` 公司链接；卡片 ID、标题、公司与详情一致才保存正文。主立即投递按钮 ID 与当前职位 ID 相同且真实可用，才确认招聘入口。
+- BOSS 推荐页尚待现场结构核验；不把历史独立详情选择器冒充推荐列表规则，不完整抓取也不宣称成功。
+
+输入 `{ "meta": {"portal":"liepin-browser","recommendation":{"url":"实际已保存的原地址","pageObserved":true,"state":"results"}},"rows":[...] }`。每行采用现有 `url,title,company,location,salary,workYears,eduLevel` 字段；额外 `recommendationEvidence` 必须绑定实际卡片，猎聘含 `cardId,cardKind,cardTitle,detailId,detailKind,detailTitle,detailMode:"same-page",detailScope:"search-job-detail",detailReady,detailComplete`。智联含 `selectedCard,cardTitle,cardCompany,cardCompanyUrl,detailTitle,detailCompany,detailCompanyUrl,detailUrl,initialSelection 或 previousDetailUrl,detailMode:"same-page",detailScope:"job-detail-modules__detail",detailReady,detailComplete,primaryEnabled,primarySelector,primaryText`。前程含 `cardId,cardTitle,cardCompanyUrl,detailId,detailTitle,detailCompany,detailCompanyUrl,detailUrl,detailMode:"detail-page",detailScope:"job-detail .bmsg.job_msg.inbox",detailReady,detailComplete,primaryEnabled,primarySelector,primaryId,primaryText`。正文可选 `description`，缺证据的正文丢弃，部分正文标 partial；仅卡片不能确认在招。空列表须真实空结果，`state:"empty"`，未加载不能填 empty。
+
+依然通过唯一入库工具的库内、存档、已投去重，再走 `prescreen` 和 `/job-rank`；历史完整 JD 不覆盖，推荐来源写 `recommendation` 与独立 `recommendation_log`，不污染 `found_by`、关键词产出、低效词判断或关键词轮次。只抓时仍需 `python tools/export_web_data.py` 刷新。推荐页未确认当前招聘入口不允许自动准备/投递。未经核验不要改变现有投递、下线或手工排除历史。
+
 ## 执行步骤
 
 ### Step 0：把状态读进来

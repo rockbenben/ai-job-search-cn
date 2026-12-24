@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Tooltip } from "antd";
 import type { Portal } from "../types";
 import { Cmd } from "./Cmd";
+import { RecommendationSettings } from "./RecommendationSettings";
 import { hasServer, postLiepinHealth, postPortal, postResumeRefreshed, postUnblock }
   from "../data/excluded";
 
@@ -628,6 +629,8 @@ export function Portals({ portals, onChanged, staleDays }: {
           </div>
         ))}
       </div>
+
+      <RecommendationSettings portals={portals} live={live} onChanged={onChanged} />
 
       {!live && (
         <p className="portal-foot">

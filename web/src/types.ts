@@ -310,6 +310,8 @@ export interface RoleFit {
 }
 
 export interface Job {
+  /** 发现来源；仅平台和日期，不传保存推荐页的查询参数。 */
+  discovery?: { type: "recommendation"; site: string; date?: string };
   /** 这个岗属于「这几类岗要不要看」的哪几类。判据在导出器里算好，前端只按它过滤 */
   prefTags?: string[];
   id: string;
@@ -770,6 +772,9 @@ export interface Portal {
   name: string;
   /** 开着没。关掉之后 `/job-scrape` 跳过它 */
   enabled: boolean;
+  /** 与关键词开关独立：当前推荐页及平台默认地址；无默认/未设置用 null。 */
+  recommendationUrl?: string | null;
+  recommendationDefaultUrl?: string | null;
   /** 怎么取数：免登录接口 / 浏览器读页面 */
   how: string;
   /** 要不要你在 Chrome 里登录 */

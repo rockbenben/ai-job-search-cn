@@ -306,6 +306,7 @@ function ReadoutBody({
 
   return (
     <div className="readout-body">
+      {job.discovery?.type === "recommendation" && <p className="act-note">发现来源：{job.discovery.site}平台推荐页{job.discovery.date ? ` · ${job.discovery.date}` : ""}</p>}
       <section className="fit-summary" aria-label="职责匹配">
         <div className="fit-summary-title">
           <b>职责匹配</b><span className="role-fit" data-fit={fit.status}>{fit.label}</span>

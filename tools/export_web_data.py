@@ -1044,12 +1044,25 @@ def _latest_round_dates(qlog: list) -> dict[str, str]:
     return dates
 
 
+def recommendation_discovery(entry: dict) -> dict | None:
+    """Only expose discovery source and date, never the saved URL or query parameters."""
+    rec = entry.get("recommendation")
+    if (not isinstance(rec, dict) or rec.get("source") != "personalized"
+            or not isinstance(rec.get("site"), str) or rec["site"] not in PORTAL_FACTS):
+        return None
+    day = rec.get("date")
+    return {"type": "recommendation", "site": _cli.PORTAL_DISPLAY[rec["site"]],
+            **({"date": day} if isinstance(day, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else {})}
+
+
 def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
     """给面板的「招聘网站」那一块：每个渠道抓了多少、最近哪天抓的、开着还是关着。
 
     **数字全部从库里现算**，不另存一份计数——存了就会和库飘。
     """
+    from recommendations import DEFAULT_URLS, load_preferences
     on = portals_enabled(user)
+    recommendation_urls = load_preferences(user, root=ROOT)
     budget = _portal_budget(user)
     page_results = latest_page_results(qlog)
     by = collections.defaultdict(
@@ -1133,6 +1146,8 @@ def portal_rows(user: str, seen: dict, jobs: list, qlog: list) -> list:
                     pr[stage] = "已处理验证"
         out.append({
             "name": name, "enabled": on.get(name, True),
+            "recommendationUrl": recommendation_urls.get(name),
+            "recommendationDefaultUrl": DEFAULT_URLS.get(name),
             "how": f["how"], "needsLogin": f["needsLogin"], "jd": f["jd"],
             "note": f["note"],
             "pageResults": pr,
@@ -4190,6 +4205,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             "experience": e.get("workYears") or "",
             "education": e.get("eduLevel") or "",
             "channel": portal_name(e.get("portal")),
+            **({"discovery": discovery} if (discovery := recommendation_discovery(e)) else {}),
             # 这个岗属于「这几类岗要不要看」里的哪几类。**过滤在前端做，判据在这里给**
             # ——两边各写一份判据，计数和实际滤掉的数就会对不上。
             # **和 `pref_rows` 用同一个集合**（上面 `_onsite` 只算一次）——

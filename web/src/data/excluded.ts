@@ -244,6 +244,11 @@ export function postPortal(name: string, enabled: boolean): Promise<void> {
   return post("/api/portals", { name, enabled });
 }
 
+/** 保存推荐页，空串恢复平台默认；不会改变关键词搜索渠道。 */
+export function postRecommendation(name: string, url: string) {
+  return post<{ name: string; url: string | null }>("/api/recommendations", { name, url });
+}
+
 /**
  * 解掉某家招聘网站的风控冷却。**只有人能点这个**——工具永远不自动解。
  *

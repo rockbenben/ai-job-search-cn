@@ -195,8 +195,8 @@ def late_misses(seen: dict) -> tuple[int, dict]:
     """
     days: dict = defaultdict(lambda: [0, 0])          # 日期 → [有来源, 总数]
     for v in seen.values():
-        if not isinstance(v, dict):
-            continue
+        if not isinstance(v, dict) or (v.get("recommendation") or {}).get("source") == "personalized":
+            continue  # 推荐入口不属于关键词覆盖率。
         d = str(v.get("first_seen") or "")[:10]
         if not d:
             continue
@@ -255,7 +255,7 @@ def unlogged_rounds(doc: dict, seen: dict | None = None) -> dict:
     first = min(logs)
     jobs: dict = defaultdict(int)
     for v in (seen if seen is not None else _cli.seen_of(doc)).values():
-        if not isinstance(v, dict):
+        if not isinstance(v, dict) or (v.get("recommendation") or {}).get("source") == "personalized":
             continue
         d = str(v.get("first_seen") or "")[:10]
         if d:
