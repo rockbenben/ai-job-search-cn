@@ -15,6 +15,29 @@ class ReviewLinks(unittest.TestCase):
         self.assertEqual(self.seen["a"]["rank_score"], 62)
         self.assertEqual(self.seen["a"]["expired_date"], "2026-01-01")
         self.assertNotIn("link_review",self.seen["c"])
+    def test_boss_missing_page_is_original_identity_not_redirect_or_generic_text(self):
+        url="https://www.zhipin.com/job_detail/de8581cc5397786c0nNz09W8EVpY.html"
+        body="Oops!\n您访问的页面不存在～\n将于5秒后自动跳转首页\n首页"
+        state,proof=review.classify_page(url,url,body)
+        self.assertEqual(state,"expired")
+        self.assertEqual(review.validate({"url":url,"checked_at":"2026-01-01T08:00:00+08:00","status":"expired","kind":"boss_missing","proof":proof})["status"],"expired")
+        self.assertNotEqual(review.classify_page(url,"https://www.zhipin.com/",body)[0],"expired")
+        self.assertNotEqual(review.classify_page(url,url,"您访问的页面不存在")[0],"expired")
+
+    def test_existing_liepin_chat_is_not_duplicate_submission(self):
+        row={"url":"https://www.liepin.com/a/82081239.shtml","status":"active","kind":"active_control","checked_at":"2026-01-01T08:00:00+08:00","proof":"同当前职位ID主入口继续聊","entry_status":"contacted"}
+        self.assertEqual(review.validate(row)["entry_status"],"contacted")
+        self.assertIn("重复招呼",review.link_block_reason({"link_review":row}))
+
+    def test_unrated_links_can_be_verified_without_inventing_rating(self):
+        url="https://jobs.51job.com/all/174450998.html"
+        entries={"new":{"url":url,"status":"new","title":"产品经理"},"excluded":{"url":url,"status":"new","title":"产品经理"}}
+        active={"url":url,"status":"active","kind":"active_control","proof":"主职位立即投递","checked_at":"2026-01-01T08:00:00+08:00","observed_title":"产品经理"}
+        self.assertEqual(review.apply_observations(entries,{"excluded":{"decision":"skipped"}},[],[active]),[("new","active")])
+        self.assertEqual(entries["new"]["status"],"new")
+        self.assertNotIn("rank_verdict",entries["new"])
+        self.assertNotIn("link_review",entries["excluded"])
+
     def test_readable_or_restricted_not_expired_and_applied_preserved(self):
         row = dict(self.row,status="restricted",kind="restricted",proof="403 CAPTCHA")
         self.assertEqual(len(review.apply_observations(self.seen,{},[self.url],[row])),3)

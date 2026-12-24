@@ -241,7 +241,7 @@ export function Shortlist({
         )}
         {job.linkReview && (
           <Tooltip title={`${job.linkReview.checked_at.slice(0,10)} · ${job.linkReview.proof}`}>
-            <span className="raw-chip raw-chip-soft">{job.linkReview.status !== "expired" && job.linkReview.entry_status === "similar_only" ? "无直接招聘入口" : ({active:"有招聘入口",expired:"确认下线",restricted:"链接访问受限",readable:"正文可读",unknown:"链接待核"} as const)[job.linkReview.status]}</span>
+            <span className="raw-chip raw-chip-soft">{job.linkReview.status !== "expired" && job.linkReview.entry_status === "similar_only" ? "无直接招聘入口" : job.linkReview.entry_status === "contacted" ? "继续沟通 · 防重" : ({active:"有招聘入口",expired:"确认下线",restricted:"链接访问受限",readable:"正文可读",unknown:"链接待核"} as const)[job.linkReview.status]}</span>
           </Tooltip>
         )}
         {job.restale && (

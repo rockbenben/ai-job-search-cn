@@ -210,7 +210,9 @@ def verified_row(site, row):
                 and proof.get("detailLinkSelector") == "a.more-job-btn"
                 and canonical_boss_job(proof.get("detailUrl")) == row["url"]
                 and same_title(row.get("title"), proof.get("detailTitle"))
-                and same_title(row.get("company"), proof.get("detailCompany")))
+                and (same_title(row.get("company"), proof.get("detailCompany"))
+                     or (_cli.is_anonymous_employer(row.get("company")) and proof.get("recruiterRole") == "猎头顾问"
+                         and bool(proof.get("recruiterCompany")) and proof.get("recruiterCompany") == proof.get("detailCompany"))))
     else:
         same = False
     if same and isinstance(body, str) and len(body.strip()) >= _cli.JD_MIN_BODY and (site != "BOSS" or proof.get("bodySource") == "innerText"):

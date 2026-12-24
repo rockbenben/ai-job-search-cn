@@ -223,6 +223,15 @@ class FullPendingScope(unittest.TestCase):
                 _, next_batch, _=cl._candidates("u",None,99,0)
                 self.assertEqual(next_batch,urls[:3]+[urls[6]])
 
+    def test_unrated_recommendation_is_in_link_queue_without_faking_rating(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); p=root/"users"/"u"/"job_scraper"; p.mkdir(parents=True)
+            a="https://www.liepin.com/a/82780515.shtml"; b="https://www.zhipin.com/job_detail/abc.html"
+            (p/"seen_jobs.json").write_text(json.dumps({"seen":{"j1":{"url":a,"status":"new","recommendation":{"source":"personalized"}},"j2":{"url":b,"status":"new"}}}),encoding="utf8")
+            with mock.patch.object(cl,"ROOT",root),mock.patch.object(cl._cli,"read_tracker_rows",return_value=[{"source":b,"status":"applied"}]):
+                _, pending, _=cl._candidates("u",None,99,7)
+                self.assertEqual(pending,[a])
+
     def test_technical_dispatch_without_page_stays_in_pending_queue(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);p=root/"users"/"u"/"job_scraper";p.mkdir(parents=True)

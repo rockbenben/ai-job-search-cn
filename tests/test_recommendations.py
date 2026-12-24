@@ -127,6 +127,17 @@ class Recommendations(unittest.TestCase):
         proof["cardUrl"]="https://evil.invalid/job_detail/"+slug+".html"
         with self.assertRaises(ValueError): r.verified_row("BOSS",row)
 
+    def test_boss_anonymous_employer_not_overwritten_by_verified_recruiter(self):
+        slug="54fbce8cd6b046430n182tW4EVFV"; url="https://www.zhipin.com/job_detail/"+slug+".html"
+        proof={"cardScope":"job-card-box","cardLinkSelector":"a.job-name","cardUrl":url,"cardTitle":"技术专家","cardCompany":"某知名计算机软件公司",
+               "detailScope":"job-detail-box","detailLinkSelector":"a.more-job-btn","detailUrl":url,"detailTitle":"技术专家","detailCompany":"添才翰格",
+               "detailMode":"same-page","detailReady":True,"detailComplete":True,"bodySource":"innerText","recruiterRole":"猎头顾问","recruiterCompany":"添才翰格"}
+        row={"url":url,"title":"技术专家","company":"某知名计算机软件公司","description":"实际岗位职责和任职要求。"*20,"recommendationEvidence":proof}
+        clean,detail=r.verified_row("BOSS",row)
+        self.assertIsNotNone(detail); self.assertEqual(clean["company"],"某知名计算机软件公司")
+        proof["recruiterRole"]="招聘经理"
+        self.assertIsNone(r.verified_row("BOSS",row)[1])
+
     def test_boss_card_only_does_not_infer_salary_or_status(self):
         url="https://www.zhipin.com/job_detail/121363b91d938f1b0nR_2dy4EFJV.html"
         row={"url":url,"title":"供应链系统产品专家（供应链计划方向）","company":"叮咚买菜","salary":"\ue123-\ue124K","salaryMonths":15,

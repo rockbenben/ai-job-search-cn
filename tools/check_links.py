@@ -182,10 +182,13 @@ def _candidates(user: str, urls_file: str | None, limit: int, max_age: int):
         tracker = seen_f.parent.parent / "job_search_tracker.csv"
         submitted = {_cli.norm_url(r["source"]) for r in _cli.read_tracker_rows(tracker)
                      if r.get("source") and r.get("status")}
-        rows = [(k, e) for k, e in seen.items()
-                if _cli.decided_status(e, decisions.get(k)) == "ranked" and e.get("url")
-                and _cli.norm_url(e["url"]) not in submitted
-                and _cli.strip_triage(e.get("rank_verdict")) in _cli.VERDICTS[:3]]
+        rows = []
+        for k, e in seen.items():
+            status = _cli.decided_status(e, decisions.get(k))
+            if not e.get("url") or _cli.norm_url(e["url"]) in submitted:
+                continue
+            if status in {"new", "pending"} or (status == "ranked" and _cli.strip_triage(e.get("rank_verdict")) in _cli.VERDICTS[:3]):
+                rows.append((k, e))
         rows.sort(key=lambda kv: (float(kv[1].get("rank_score") or 0),str(kv[1].get("first_seen") or "")),reverse=True)
         urls = [e["url"] for _, e in rows]
     state = _load_state(_state_path(user))
@@ -392,6 +395,7 @@ def main(argv=None) -> int:
             kind = {"active":"active_control","readable":"jd_read","expired":"explicit_closed",
                     "restricted":"restricted","unknown":"technical"}[status]
             if status=="expired" and "summary-planes__info invalid" in r["evidence"]:kind="zhaopin_offline_layout"
+            if status=="expired" and "BOSS原职位URL未跳转" in r["evidence"]:kind="boss_missing"
             observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at,observed_title=(r.get("fields") or {}).get("title"),entry_status=(r.get("fields") or {}).get("entry_status"),page_observed=not r["evidence"].startswith("取页失败"),retry_count=r.get("retry_count",0)))
         changes = evidence_rules.persist_observations(user, observations, root=ROOT)
         n = sum(1 for _, status in changes if status == "expired")

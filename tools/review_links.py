@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STATUSES = ("active", "readable", "expired", "restricted", "unknown")
 CLOSED = re.compile(r"(?:职位|岗位)(?:已|已经|暂时|已被)?(?:下线|关闭|失效|不存在|暂停招聘|停止招聘|已招满|已过期)|(?:招聘|招募)(?:已|已经)?(?:结束|停止|截止|暂停)|已招满")
 SOFT_404 = re.compile(r"(?:职位页|职位页面|该职位)?已不存在|此页面似乎不存在|职位不存在或已下线")
-ACTIVE = re.compile(r"立即(?:投递|申请|沟通)|投递简历|申请(?:该)?职位|发送简历|聊一聊|先聊聊|立即联系")
+ACTIVE = re.compile(r"立即(?:投递|申请|沟通)|投递简历|申请(?:该)?职位|发送简历|聊一聊|先聊聊|继续聊|继续沟通|立即联系")
 HOSTS = {"www.liepin.com", "www.zhipin.com", "www.zhaopin.com", "jobs.51job.com", "www.51job.com"}
 
 
@@ -25,6 +25,7 @@ def link_block_reason(row):
     if review.get("status")=="expired":return "原职位明确下线"
     if not review.get("status") and ((row.get("recommendation") or {}).get("source") == "personalized" or (row.get("discovery") or {}).get("type") == "recommendation"):
         return "推荐页已收录，但目标职位招聘入口仍未核实"
+    if review.get("entry_status")=="contacted":return "当前入口为继续沟通，可能已接触招聘方；不得自动重复招呼"
     if review.get("entry_status") in {"similar_only","unavailable"}:
         return "当前职位没有直接招聘入口，需人工复核"
     return {"expired":"原职位明确下线","restricted":"招聘链接访问受限，需本人确认",
@@ -227,7 +228,7 @@ class PageEvidence(HTMLParser):
                 if "zhaopin-company-name" in flags: card["company"].append(t)
         if "liepin-stop" in flags: self.stop.append(t)
         for f in flags:
-            if f.startswith("liepin-chat:") and t in ("聊一聊","立即沟通"): self.liepin_chat.append((f.split(":")[1],f.split(":")[2],t))
+            if f.startswith("liepin-chat:") and t in ("聊一聊","立即沟通","继续聊","继续沟通"): self.liepin_chat.append((f.split(":")[1],f.split(":")[2],t))
         if "boss-title" in flags: self.boss_title.append(t)
         if "boss-primary" in flags: self.boss_primary_text.append(t)
         if "boss-status" in flags: self.boss_status.append(t)
@@ -272,6 +273,10 @@ def classify_page(url, final_url, body, title=""):
         return "restricted", "官方验证或登录页面，不能确认状态"
     if final_url and page_identity(final_url) != identity:
         return "unknown", "跳转非当前职位；不能确认下线"
+    if (platform == "boss" and final_url and page_identity(final_url) == identity and not parser.boss_title
+            and "您访问的页面不存在" in visible and "Oops!" in visible
+            and re.search(r"将于\s*\d+\s*秒后自动跳转首页",visible)):
+        return "expired", "BOSS原职位URL未跳转：Oops! 您访问的页面不存在；将于5秒后自动跳转首页"
     if platform == "boss" and re.search(r"是什么职位_|就业前景_|前景待遇-BOSS直聘",title):
         return "unknown", "BOSS搜索聚合页，不是当前职位"
     if platform == "51job":
@@ -397,6 +402,7 @@ def extract_page_fields(url, final_url, body, title=""):
                    company=org.get("name") if isinstance(org,dict) else None,
                    location=address.get("addressLocality") if isinstance(address,dict) else None,
                    salary=val("liepin_salary") if len(fields.get("liepin_salary",[]))==1 else None)
+        if state=="active":out["entry_status"]="contacted" if any(label in {"继续聊","继续沟通"} for _,_,label in page.liepin_chat) else "active"
     elif platform == "boss":
         salary=val("boss_salary")
         out.update(salary=salary,location=val("boss_city"),workYears=val("boss_years"),
@@ -435,6 +441,9 @@ def validate(row):
                      or (kind == "soft404" and parsed.hostname == "www.liepin.com" and SOFT_404.search(proof))
                      or (kind == "http404" and re.search(r"HTTP\s+404\b", proof, re.I)
                          and not re.search(r"403|429|captcha|验证码|登录|限流", proof, re.I)))
+        if kind=="boss_missing":
+            confirmed=(portal_for(url)=="boss" and "原职位URL未跳转" in proof and "Oops!" in proof
+                       and "您访问的页面不存在" in proof and "自动跳转首页" in proof)
         if kind=="zhaopin_offline_layout":
             confirmed=(portal_for(url)=="zhaopin" and "summary-planes__info invalid" in proof
                        and "查看更多相似职位" in proof and "无直接招聘入口" in proof)
@@ -455,7 +464,7 @@ def validate(row):
     if kind=="identity_replaced":result["original_title"]=row["original_title"].strip()[:200]
     if isinstance(row.get("page_observed"),bool): result["page_observed"]=row["page_observed"]
     if type(row.get("retry_count")) is int and row["retry_count"] in (0,1):result["retry_count"]=row["retry_count"]
-    if row.get("entry_status") in {"similar_only","unavailable","active"}: result["entry_status"]=row["entry_status"]
+    if row.get("entry_status") in {"similar_only","unavailable","active","contacted"}: result["entry_status"]=row["entry_status"]
     if row.get("jd_status") in {"full","partial","unavailable"}:
         result["jd_status"] = row["jd_status"]
     return result
@@ -488,7 +497,9 @@ def apply_observations(seen, decisions, submitted_urls, observations):
         # Confirmed identity replacement is objective source evidence, and may be
         # recorded under a user's existing "不投" overlay without changing it.
         explicit_old_identity = row["kind"]=="identity_replaced" and status=="skipped"
-        if (status != "ranked" and not explicit_old_identity) or _cli.strip_triage(entry.get("rank_verdict")) not in _cli.VERDICTS[:3]:
+        pending_unrated = status in {"new", "pending"}
+        ranked_candidate = status == "ranked" and _cli.strip_triage(entry.get("rank_verdict")) in _cli.VERDICTS[:3]
+        if not (pending_unrated or ranked_candidate or (explicit_old_identity and _cli.strip_triage(entry.get("rank_verdict")) in _cli.VERDICTS[:3])):
             continue
         row = dict(row)
         if row["kind"]=="identity_replaced":

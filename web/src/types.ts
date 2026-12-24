@@ -570,7 +570,7 @@ export interface Job {
   actionLabel?: string;
   sourceSalaryConflict?: boolean;
   /** 本次链接核验独立于职责匹配及行动建议。 */
-  linkReview?: { status: "active" | "readable" | "expired" | "restricted" | "unknown"; checked_at: string; kind: string; proof: string; entry_status?: "similar_only"|"unavailable"|"active"; jd_status?: "full"|"partial"|"unavailable" };
+  linkReview?: { status: "active" | "readable" | "expired" | "restricted" | "unknown"; checked_at: string; kind: string; proof: string; entry_status?: "similar_only"|"unavailable"|"active"|"contacted"; jd_status?: "full"|"partial"|"unavailable" };
   originalVerdict?: string;
   verdict: Verdict | typeof GATE_FAIL;
   gates: Gate[];
