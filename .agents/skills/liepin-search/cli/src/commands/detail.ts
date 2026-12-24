@@ -2,6 +2,7 @@ import {
   DETAIL_A_BASE,
   DETAIL_JOB_BASE,
   htmlFetch,
+  extractPausedJobNotice,
   LiepinError,
   parseJobDetail,
   writeError,
@@ -81,6 +82,13 @@ export async function runDetail(opts: DetailOpts): Promise<number> {
 
     if (!html) {
       writeError("职位不存在或已下线", "NOT_FOUND")
+      return 1
+    }
+
+    const pausedNotice = extractPausedJobNotice(html)
+    if (pausedNotice) {
+      // 已找到当前路径的职位而明确停招，不再尝试其他路径或取推荐岗位正文。
+      writeError("当前职位主区域：" + pausedNotice, "NOT_FOUND")
       return 1
     }
 

@@ -37,6 +37,7 @@
       "Bash(python tools/reset_plan.py:*)",
       "Bash(python tools/resume_audit.py:*)",
       "Bash(python tools/resume_refresh.py:*)",
+      "Bash(python tools/review_links.py:*)",
       "Bash(python tools/score.py:*)",
       "Bash(python tools/serve.py:*)",
       "Bash(python tools/setup_user.py:*)",

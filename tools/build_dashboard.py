@@ -1539,7 +1539,7 @@ def _days_since(day: str, today: _dt.date | None = None) -> int | None:
 
 #: 「建议」那一节以什么开头就算「别投」。**只看开头**，见 `job_next_step` 里
 #: 那段说明 —— 这一节里顺口提到「不投」的句子太多了。
-_AGAINST = ("不投", "别投", "不建议投", "不要投")
+_AGAINST = ("不投", "别投", "不建议投", "不要投", "暂不推荐")
 
 
 def _advises_against(job: dict) -> bool:

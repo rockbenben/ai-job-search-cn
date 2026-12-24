@@ -395,6 +395,15 @@ def main(argv=None) -> int:
             # New action ceilings are prospective: archived decisions should not block
             # the current workflow, nor be silently reclassified by a rule change.
             current = sendable(e.get("url")) == "还能发"
+            if current and ex.is_strong(verdict):
+                from requirement_evidence import conflicts as requirement_conflicts
+                import jd_store
+                detail = jd_store.load(user, e.get("url") or "", e.get("title") or "") or {}
+                differences = requirement_conflicts(e, detail.get("description"))
+                if differences:
+                    refused_cap.append(f"{d.name}：卡片与正文要求不一致，最高为「可以考虑」：" + "；".join(
+                        f"{c['field']}，卡片「{c['card']}」、正文「{c['body']}」" for c in differences))
+                    continue
             professional = int(pair.group(1)) if pair and current else None
             from scoring import industry_optional_of, review_ceiling_of
             industry_optional = industry_optional_of(e.get("rank_breakdown") or {}) if current else False

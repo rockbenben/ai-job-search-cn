@@ -3145,36 +3145,10 @@ def plain(text: str) -> str:
 
 
 def requirement_conflicts(entry, description):
-    """只显示能回到卡片和正文核实的原话；旧评分也可从明确的年限要求还原。"""
-    fields = {"工作年限": "workYears", "学历": "eduLevel", "地点": "location", "薪资": "salary"}
-    conflicts = []
-    breakdown = entry.get("rank_breakdown") or {}
-    records = breakdown.get("条件差异") if isinstance(breakdown, dict) else None
-    for item in records if isinstance(records, list) else []:
-        if not isinstance(item, dict):
-            continue
-        field = item.get("项目")
-        card, body = item.get("卡片"), item.get("正文")
-        if (isinstance(field, str) and field in fields and isinstance(card, str) and card.strip()
-                and card in str(entry.get(fields[field]) or "")
-                and isinstance(body, str) and body.strip() and body in description):
-            conflicts.append({"field": field, "card": plain(card), "body": plain(body)})
-    if any(c["field"] == "工作年限" for c in conflicts):
-        return conflicts
-    card = str(entry.get("workYears") or "").strip()
-    bounds = re.fullmatch(r"(\d{1,2})\s*[-~至–]\s*(\d{1,2})\s*年", card)
-    if bounds:
-        for clause in re.split(r"[。；;！？\n，,]", description):
-            years = re.search(r"(?<!\d)(\d{1,2})\s*年(?:及)?以上[^。；，]{0,45}?经验", clause)
-            if not years or re.search(r"优先|加分|最好|其中", clause):
-                continue
-            minimum = int(years[1])
-            if minimum > int(bounds[2]) or (
-                minimum < int(bounds[1]) and re.search(r"(工作|从业)经验", years[0])
-            ):
-                conflicts.append({"field": "工作年限", "card": card, "body": clean(years[0])})
-                break
-    return conflicts
+    """Display only directly quotable conflicts; actual JD takes precedence."""
+    from requirement_evidence import conflicts
+    return [{"field": c["field"], "card": plain(c["card"]), "body": plain(c["body"])}
+            for c in conflicts(entry, description)]
 
 
 def gates_from_breakdown(entry: dict) -> list[dict]:
@@ -4213,6 +4187,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             # （总年限 13 年 11 个月 / AI 产品 3 年 4 个月）——按后者算，
             # 这批里 1161 个岗的下限高于它。那正是他最该在屏幕上看见的一栏。
             "experience": e.get("workYears") or "",
+            "education": e.get("eduLevel") or "",
             "channel": portal_name(e.get("portal")),
             # 这个岗属于「这几类岗要不要看」里的哪几类。**过滤在前端做，判据在这里给**
             # ——两边各写一份判据，计数和实际滤掉的数就会对不上。
@@ -4227,6 +4202,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             "score": None if gate_fail else score,
             "verdict": "不满足硬性条件" if gate_fail else (verdict or "已评分"),
             "actionLabel": action_label("不满足硬性条件" if gate_fail else (verdict or "已评分")),
+            **({"linkReview": e["link_review"]} if isinstance(e.get("link_review"), dict) else {}),
             "gates": [], "gatesNotJudged": [], "dimensions": [], "gaps": [], "quality": [],
         }
         if gate_fail:
@@ -4471,6 +4447,15 @@ def main(argv=None, *, show_next_step=True) -> int:
         entry = source_entries[job["id"]]
         actual = exact_files.get(job["id"]) or detail_for(cached_details, entry)
         job["roleFit"] = role_fit(entry, actual, job.get("score"))
+        if actual and is_partial(actual):
+            job["partialDescription"] = True
+        conflicts = requirement_conflicts(entry, (actual or {}).get("description") or "")
+        if conflicts:
+            job["requirementConflicts"] = conflicts
+            if is_strong(job.get("verdict") or "") and not job.get("applied") and not is_parked(job):
+                job["originalVerdict"] = job["verdict"]
+                job["verdict"] = ("粗筛：" if str(job["verdict"]).startswith(("粗筛：", "粗筛:")) else "") + "可以考虑"
+                job["actionLabel"] = action_label(job["verdict"])
         # Duplicate inference stays exact-identity only; a unique URL fallback
         # may establish evidence for the same listing but never merge two jobs.
         detail = exact_files.get(job["id"])
@@ -4479,11 +4464,6 @@ def main(argv=None, *, show_next_step=True) -> int:
         desc = detail.get("description") or ""
         if not isinstance(desc, str):
             continue
-        if is_partial(detail):
-            job["partialDescription"] = True
-        conflicts = requirement_conflicts(source_entries[job["id"]], desc)
-        if conflicts:
-            job["requirementConflicts"] = conflicts
         norm = re.sub(r"\s+", "", desc)
         if len(norm) < 80:
             continue          # 太短的正文撞车概率高，不归组

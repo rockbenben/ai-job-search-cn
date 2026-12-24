@@ -567,6 +567,9 @@ export interface Job {
   /** 服务端显示用行动名称；旧快照由界面回退映射，verdict 仍用于筛选。 */
   actionLabel?: string;
   sourceSalaryConflict?: boolean;
+  /** 本次链接核验独立于职责匹配及行动建议。 */
+  linkReview?: { status: "active" | "readable" | "expired" | "restricted" | "unknown"; checked_at: string; kind: string; proof: string; jd_status?: "full"|"partial"|"unavailable" };
+  originalVerdict?: string;
   verdict: Verdict | typeof GATE_FAIL;
   gates: Gate[];
   /** 七道硬门里**没判**的那几道（见 `UnjudgedGates`）。空数组 = 七道都判过。

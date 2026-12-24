@@ -132,6 +132,7 @@ BUDGET = {
     "reference/06-outreach-templates.md": 0,
     "reference/07-interview-prep.md": 0,
     "reference/cdp-portals.md": 0,
+    "reference/portal-detail-evidence.md": 0,
     "reference/search-queries.md": 0,
 }
 
@@ -303,6 +304,7 @@ FENCE_BUDGET = {
     "reference/06-outreach-templates.md": 0,
     "reference/07-interview-prep.md": 0,
     "reference/cdp-portals.md": 0,
+    "reference/portal-detail-evidence.md": 0,
     "reference/search-queries.md": 0,
 }
 
@@ -427,6 +429,7 @@ RUN_BUDGET = {
     "reference/06-outreach-templates.md": 0,
     "reference/07-interview-prep.md": 0,
     "reference/cdp-portals.md": 0,
+    "reference/portal-detail-evidence.md": 0,
     "reference/search-queries.md": 0,
 }
 

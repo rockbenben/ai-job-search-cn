@@ -16,6 +16,7 @@ RULES = {
     "06-outreach-templates": ("check_outreach.problems_in", "outreach_rules"),
     "07-interview-prep": ("interview.render_round", "interview_rules"),
     "cdp-portals": ("browser_results.verified_search", "portal_rules"),
+    "portal-detail-evidence": ("review_links.extract_page_fields", "review_links"),
     "search-queries": ("query_yield.search_plan", "search_plan"),
 }
 

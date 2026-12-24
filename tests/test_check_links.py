@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check_links as cl  # noqa: E402
 
-URL = "https://jobs.example.test/job/1.shtml"
+URL = "https://www.liepin.com/job/123456.shtml"
 
 JD = """Title: 【上海 AI产品经理招聘】-某公司上海招聘信息-猎聘
 
@@ -91,36 +91,37 @@ class ClassifyOnlyAdmitsPositiveEvidence(unittest.TestCase):
         self.assertEqual(st, cl.UNKNOWN)
 
     def test_explicit_paused_wording_is_expired(self):
-        st, why = cl.classify(HARD_EXPIRED, "", "【上海 AI产品经理招聘】-某公司")
+        st, why = cl.classify("<div class=\"stop-apply-header\"><span>该职位已暂停招聘</span></div>", URL, "", URL)
         self.assertEqual(st, cl.EXPIRED)
         self.assertIn("暂停招聘", why)
 
     def test_51job_explicit_wording_is_expired(self):
-        st, why = cl.classify("当前职位审核中或已下线\n重新搜索", "", "招聘 | 前程无忧")
+        u = "https://jobs.51job.com/shanghai-pdxq/123456.html"
+        st, why = cl.classify('<div class="job-empty tBorderTop_box job_hintBox"><div class="research"><p>当前职位审核中或已下线</p>重新搜索</div></div>', u, "招聘 | 前程无忧", u)
         self.assertEqual(st, cl.EXPIRED)
 
     def test_offline_template_markup_without_jd_is_expired(self):
         st, _ = cl.classify("职位卡片 <div class='job-expired'>", "", "猎聘")
-        self.assertEqual(st, cl.EXPIRED)
+        self.assertEqual(st, cl.UNKNOWN)
 
     def test_full_jd_vetoes_every_offline_hint(self):
-        """活岗证据一票否决：拿得到完整 JD 就是还活着。"""
+        """无法绑定主职位的JD与停招混合文案不可信。"""
         st, _ = cl.classify(JD + "\n该职位已暂停招聘", "", "【上海 AI产品经理招聘】")
-        self.assertEqual(st, cl.ALIVE)
+        self.assertEqual(st, cl.UNKNOWN)
 
 
 class ConfirmationAndGuards(unittest.TestCase):
     def test_expired_must_be_confirmed_twice(self):
-        with mock.patch.object(cl, "fetch", side_effect=[(HARD_EXPIRED, "", ""),
-                                                         (RECOMMEND_ONLY, "", "")]), \
+        with mock.patch.object(cl, "fetch", side_effect=[('<div class="stop-apply-header"><span>该职位已暂停招聘</span></div>', URL, ""),
+                                                         (RECOMMEND_ONLY, URL, "")]), \
              mock.patch.object(cl.time, "sleep"):
             r = cl.check_one(URL, base="", sleep=0)
         self.assertEqual(r["status"], cl.UNKNOWN)
         self.assertIn("两次不一致", r["evidence"])
 
     def test_two_hits_stay_expired(self):
-        with mock.patch.object(cl, "fetch", side_effect=[(HARD_EXPIRED, "", ""),
-                                                         (HARD_EXPIRED, "", "")]), \
+        with mock.patch.object(cl, "fetch", side_effect=[('<div class="stop-apply-header"><span>该职位已暂停招聘</span></div>', URL, ""),
+                                                         ('<div class="stop-apply-header"><span>该职位已暂停招聘</span></div>', URL, "")]), \
              mock.patch.object(cl.time, "sleep"):
             r = cl.check_one(URL, base="", sleep=0)
         self.assertEqual(r["status"], cl.EXPIRED)
@@ -172,7 +173,7 @@ class ConfirmationAndGuards(unittest.TestCase):
             jd = root / "users" / "u" / "job_scraper"
             jd.mkdir(parents=True)
             (jd / "seen_jobs.json").write_text(json.dumps(
-                {"seen": {"j" + "a" * 9: {"url": URL, "first_seen": "2026-01-01"}}}),
+                {"seen": {"j" + "a" * 9: {"url": URL, "status":"ranked", "rank_verdict":"可以考虑", "first_seen": "2026-01-01"}}}),
                 encoding="utf-8")
             (jd / "link_check_state.json").write_text(json.dumps(
                 {URL: {"linkStatus": cl.NO_PERMISSION,

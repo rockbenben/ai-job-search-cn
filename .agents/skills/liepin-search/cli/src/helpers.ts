@@ -125,6 +125,46 @@ function isSoftNotFoundPage(body: string): boolean {
   return /此页面似乎不存在|我们找遍了所有地方/.test(body)
 }
 
+/** 猎聘当前停招页：原职位 title 保留，但正文被「该职位已暂停招聘」替代。
+ * 推荐列表里的沟通/职位信息不属于当前职位。只认实测主容器内可见的精确文案，
+ * 不从 class 名、缺失 JD 或推荐卡片推断关闭。
+ */
+export function extractPausedJobNotice(body: string): string | null {
+  const html = body.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+  const title = clean(html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "")
+  // 企业/猎头标题本身可能含「【车企】」等嵌套括号。
+  if (!/^【.+招聘】.*-猎聘$/.test(title)) return null
+  const classes = (attrs: string) => (/(?:^|\s)class\s*=\s*(["'])(.*?)\1/i.exec(attrs)?.[2] || "").split(/\s+/)
+  const opening = [...html.matchAll(/<([a-z][\w-]*)\b([^>]*)>/gi)]
+  const header = opening.find(m => classes(m[2]!).includes("stop-apply-header"))
+  if (!header || header.index === undefined) return null
+  const visible = (attrs: string) => !/(?:(?:^|\s)hidden(?:\s|=|$)|aria-hidden\s*=\s*["']true["']|display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attrs)
+  if (!visible(header[2]!)) return null
+  const recommendation = opening.find(m => classes(m[2]!).some(c => ["love-job-container", "job-list-item", "job-card-pc-container"].includes(c)))
+  // 部分真实响应只渲染停招主卡，推荐为客户端后加载。若推荐已渲染，则边界必须在主卡之后。
+  if (recommendation && recommendation.index! <= header.index) return null
+  const start = header.index + header[0].length
+  const remainder = html.slice(start, Math.min(recommendation?.index ?? html.length, start + 15000))
+  let depth = 1
+  let end: number | undefined
+  for (const tag of remainder.matchAll(/<(\/?)([a-z][\w-]*)\b[^>]*>/gi)) {
+    if (tag[2]!.toLowerCase() !== header[1]!.toLowerCase()) continue
+    if (tag[1]) depth--
+    else if (!tag[0].endsWith("/>")) depth++
+    if (depth === 0) { end = tag.index; break }
+  }
+  if (end === undefined) return null
+  const scope = remainder.slice(0, end)
+  const blocks = [...scope.matchAll(/<(div|span|p|h[1-4])\b([^>]*)>([^<>]{0,300})<\/\1>/gi)]
+  const main = blocks.find(m => classes(m[2]!).includes("apply-stop-title") && visible(m[2]!))
+  const sub = blocks.find(m => classes(m[2]!).includes("apply-stop-subtitle") && visible(m[2]!))
+  if (!main || !sub) return null
+  const mainText = clean(main[3]!)
+  const subText = clean(sub[3]!)
+  if (mainText !== "该职位已暂停招聘" || subText !== "投递了该职位的人还查看了以下职位，快去看看吧") return null
+  return mainText
+}
+
 /** POST 搜索接口，对 429/5xx/网络错误/超时指数退避。返回已解析的 JSON。 */
 export async function apiFetch(body: unknown): Promise<unknown> {
   const maxRetries = 6
@@ -261,6 +301,14 @@ export async function htmlFetch(url: string): Promise<string> {
         "职位页已不存在（猎聘返回 HTTP 200 的「此页面似乎不存在」页）—— 该职位大概率已下线，请标记为过期而非重试",
         "NOT_FOUND",
       )
+    }
+    // 非预期跨职位跳转不能成为原职位停招证据。请求 URL 已由详情 CLI 规范化。
+    if (extractPausedJobNotice(text) && response.url) {
+      const requested = new URL(url)
+      const landed = new URL(response.url)
+      if (requested.hostname !== landed.hostname || requested.pathname !== landed.pathname) {
+        throw new LiepinError("详情页停招提示属于不同的落点 URL，无法确认原职位状态", "PARSE_FAILED")
+      }
     }
     return text
   }

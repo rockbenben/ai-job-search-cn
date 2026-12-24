@@ -26,6 +26,16 @@ class SubmissionTest(unittest.TestCase):
                                   company=company, channel="猎聘", verdict="值得投",
                                   evaluationSaved=True, anonymousEmployer=i == 3, funnels=["materials"]))
         self.save()
+        # Automatic submission now requires actual, identity-matched JD, not just the exported card.
+        for job in self.jobs:
+            self.write_detail(job)
+
+    def write_detail(self, job, suffix=""):
+        p = self.path.parent.parent / "details" / (job["id"] + ".json")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"url": job["url"], "title": job["title"],
+            "description": ("负责产品规划、需求分析和用户访谈。" * 10) + suffix}), encoding="utf8")
+        return p
 
     def save(self):
         self.path.write_text(json.dumps(dict(activeUser="test", jobs=self.jobs)), encoding="utf8")
@@ -247,3 +257,23 @@ class SubmissionTest(unittest.TestCase):
         self.assertFalse(self.csv.exists())
         self.call("--unsent", result["凭据"])
         self.assertFalse(self.csv.exists())
+
+    def test_jd_card_conflict_blocks_preview_and_reservation(self):
+        self.begin()
+        self.jobs[0]["requirementConflicts"] = [{"field":"工作年限", "card":"3-5年", "body":"5年以上工作经验"}]
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "卡片「3-5年」、正文「5年以上工作经验」待核实"):
+            self.reserve(0, "--account", "abc")
+        preview = self.call("--preview", "--site", "猎聘")
+        self.assertIn("5年以上工作经验", next(j["原因"] for j in preview["跳过"] if j["id"] == self.jobs[0]["id"]))
+
+    def test_fresh_jd_required_and_conflict_not_bypassed_by_old_snapshot(self):
+        self.jobs[0]["experience"] = "3-5年"
+        self.save()
+        self.begin()
+        p = self.write_detail(self.jobs[0], "要求5年以上工作经验。")
+        with self.assertRaisesRegex(SystemExit, "5年以上工作经验"):
+            self.reserve(0, "--account", "abc")
+        p.unlink()
+        with self.assertRaisesRegex(SystemExit, "缺少完整且身份一致的职位正文"):
+            self.reserve(0, "--account", "abc")

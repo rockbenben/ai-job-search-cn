@@ -36,12 +36,13 @@ def contact(value):
     return name
 
 
-def candidates(data, site, *, review_maybe=False):
+def candidates(data, site, *, review_maybe=False, include_conflicts=False):
     prefs = {p["key"]: p["enabled"] for p in data.get("prefs", [])}
     for j in web.material_candidates(data["jobs"], prefs):
         if (j.get("channel") != site or not (web.is_strong(j.get("verdict") or "")
-                    or (review_maybe and web.bare_verdict(j.get("verdict") or "") == "可以考虑"))
-                or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked") or j.get("sourceSalaryConflict")
+                    or (review_maybe and web.bare_verdict(j.get("verdict") or "") == "可以考虑")
+                    or (include_conflicts and j.get("requirementConflicts") and web.is_strong(j.get("originalVerdict") or "")))
+                or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked") or j.get("sourceSalaryConflict") or (j.get("requirementConflicts") and not include_conflicts)
                 or "materials" not in j.get("funnels", []) or "applied" in j["funnels"]
                 or not j.get("title") or j.get("gatesNotJudged")
                 or any(g["state"] == "fail" for g in j.get("gates", []))):
@@ -66,7 +67,7 @@ def review_context(user, job, batch):
     greeting = (job.get("materials") or {}).get("greeting", "")
     if not candidate.strip() or not isinstance(greeting, str):
         raise SystemExit("AI复核缺少有效候选资料")
-    fields = {k: job.get(k) for k in ("id", "url", "title", "company", "score", "skill", "verdict", "gates", "gatesNotJudged", "askBefore")}
+    fields = {k: job.get(k) for k in ("id", "url", "title", "company", "score", "skill", "verdict", "gates", "gatesNotJudged", "askBefore", "requirementConflicts")}
     snapshot = [user, batch["token"], batch["options"], fields, detail, candidate, greeting]
     digest = hashlib.sha256(json.dumps(snapshot, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     return {"fingerprint": digest, "job_id": job["id"], "jd": description, "candidate": candidate,
@@ -111,7 +112,37 @@ def validated_review(user, job, batch, review_file):
             "jd_evidence", "candidate_evidence", "greeting", "greeting_evidence", "greeting_jd_evidence", "polish_action", "greeting_reason"}}
 
 
+def fresh_requirement_check(user, job):
+    """Recheck actual cached JD at reservation, even if dashboard snapshot is stale."""
+    base = ROOT / "users" / user / "job_scraper"
+    detail = jd_store.read_detail(base / "details" / f"{job['id']}.json")
+    if (not jd_store.has_body(detail) or jd_store.is_partial(detail)
+            or jd_store.key_for(detail.get("url"), detail.get("title")) != job["id"]):
+        raise SystemExit("缺少完整且身份一致的职位正文，不能只凭招聘卡片自动投递")
+    source = {"workYears": job.get("experience"), "eduLevel": job.get("education") or job.get("eduLevel")}
+    seen_path = base / "seen_jobs.json"
+    if seen_path.is_file():
+        seen = _cli.seen_of(_cli.read_json(seen_path))
+        stored = seen.get(job["id"])
+        if not isinstance(stored, dict) or (stored.get("url"), stored.get("title")) != (job["url"], job["title"]):
+            matches = [e for e in seen.values() if isinstance(e, dict)
+                       and (e.get("url"), e.get("title")) == (job["url"], job["title"])]
+            stored = matches[0] if len(matches) == 1 else None
+        if isinstance(stored, dict):
+            source.update(stored)
+    checked = web.requirement_conflicts(source, detail["description"])
+    if checked:
+        raise SystemExit(condition_conflict_reason({"requirementConflicts": checked}))
+
+
+def condition_conflict_reason(job):
+    conflicts = job.get("requirementConflicts") or []
+    return "；".join(f"{c.get('field', '要求')}：卡片「{c.get('card', '')}」、正文「{c.get('body', '')}」待核实" for c in conflicts)
+
+
 def reason(job, history, args, *, live=False):
+    if job.get("requirementConflicts"):
+        return condition_conflict_reason(job)
     company = "" if job.get("anonymousEmployer") else norm(job.get("company"))
     person = contact(job.get("contact_person"))
     account = job.get("account")
@@ -190,7 +221,8 @@ def run(args):
         if not {"date", "source", "company", "role", "status", "notes"} <= set(cols):
             raise SystemExit("投递记录缺少必要列")
         history = rows + list(attempts.values())
-        jobs = sorted(candidates(data, args.site, review_maybe=args.ai_judge and not args.reserve), key=lambda j: -(j.get("queuedDays") or 0))
+        jobs = sorted(candidates(data, args.site, review_maybe=args.ai_judge and not args.reserve,
+                                 include_conflicts=not (args.reserve or args.review_context)), key=lambda j: -(j.get("queuedDays") or 0))
         if args.review_context:
             job = next((j for j in jobs if j["id"] == args.review_context), None)
             if not job or not (args.ai_judge or args.ai_polish):
@@ -199,9 +231,13 @@ def run(args):
         if args.reserve:
             job = next((j for j in jobs if j["id"] == args.reserve), None)
             if not job:
+                current = next((j for j in data["jobs"] if j.get("id") == args.reserve), None)
+                if current and current.get("requirementConflicts"):
+                    raise SystemExit(condition_conflict_reason(current))
                 raise SystemExit("该岗位不在可投范围")
             if any(g.get("state") == "unknown" and not g.get("offSpec") for g in job.get("gates", [])):
                 raise SystemExit("仍有硬性条件待核实")
+            fresh_requirement_check(user, job)
             entry = {k: job[k] for k in ("id", "url", "title", "company")}
             entry.update(anonymousEmployer=job.get("anonymousEmployer", False),
                          source=job["url"], date=date.today().isoformat(),

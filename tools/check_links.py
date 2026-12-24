@@ -6,7 +6,7 @@
     python tools/check_links.py --apply         # 确认下线才写「已下线」
     python tools/check_links.py --urls-file X   # 只查指定链接（回归用）
     python tools/check_links.py --confirm-file X  # 导入有权限通道/人工确认的下线结论
-    python tools/check_links.py --undo          # 把本工具写过的状态全部撤回
+    python tools/check_links.py --undo          # 撤回旧版叠加层下线标记
 
 ## 为什么要有它
 
@@ -28,7 +28,7 @@
 「当前职位审核中或已下线」「职位已下线」等文案，或 `job-expired` / `stop-apply`
 这类下线模板标记。没拿到 JD、页面变小、只剩推荐位，一律判不了，绝不写状态。
 
-反过来，**有完整 JD 一票否决**：拿得到「职位介绍 + 岗位职责/任职要求」就是还活着。
+正文可读取并不等于仍招聘；主职位明确下线证据优先，推荐职位不能作证。
 
 三道保险：
 1. **通道权限自检** —— 本轮一个 `alive` 都没有，说明整条通道没权限，
@@ -50,9 +50,8 @@
 
 ## 取页通道
 
-默认走只读的公开页面读取服务（`https://r.jina.ai/<url>`）：不碰登录态、不占
-`portal_budget` 的抓取额度、不算 `AGENTS.md`「取数渠道的顺位」里那四层抓岗通道。
-`--base` 可换成自建代理。请求之间限速 `--sleep`（默认 3 秒）。
+默认只直接读取官方公开详情页，不借登录态。遇验证码/受限立即停止该渠道。
+`--base` 仅在显式指定自有读取服务时使用。请求之间低频限速。
 
 结果落 `job_scraper/link_check_state.json`（个人数据目录，已 gitignore），
 按 URL 记住 `linkStatus` / `linkCheckedAt` / `evidence`；`--max-age` 天内查过的不重查。
@@ -67,14 +66,18 @@ import re
 import sys
 import time
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import _cli  # noqa: E402
+import review_links as evidence_rules  # noqa: E402
+import portal_budget as pb  # noqa: E402
+from fetch_details import _commit_budget  # noqa: E402
 
-DEFAULT_BASE = "https://r.jina.ai/"
-DEFAULT_SLEEP = 3.0
+DEFAULT_BASE = ""
+DEFAULT_SLEEP = float(pb.gap_for("fetch"))
 DEFAULT_MAX_AGE = 7
 
 # 正向硬证据：页面 / 模板自己说「这个岗没了」
@@ -93,37 +96,24 @@ _NO_PERMISSION = re.compile(
 _SEO_AGG = re.compile(r"是什么职位_|就业前景_|前景待遇-BOSS直聘")
 
 ALIVE, EXPIRED, NO_PERMISSION, UNKNOWN = "alive", "expired", "no_permission", "unknown"
+READABLE = "readable"
 WRITABLE = "本工具写入"
 
 
-def classify(body: str, final_url: str = "", title: str = "") -> tuple[str, str]:
+def classify(body: str, final_url: str = "", title: str = "", expected_url: str = "") -> tuple[str, str]:
     """`(状态, 证据)`。判不了的一律不写状态——这是整个工具的核心。"""
+    if evidence_rules.page_identity(expected_url):
+        state, why = evidence_rules.classify_page(expected_url, final_url, body, title)
+        return ({"active": ALIVE, "expired": EXPIRED, "restricted": NO_PERMISSION,
+                 "readable": READABLE, "unknown": UNKNOWN}[state], why)
     probe = "\n".join((title, final_url, body[:4000]))
 
-    # 1) 有完整 JD 就是活着，一票否决所有下线暗示
-    if _JD_TITLE.search(body) and _JD_BODY.search(body):
-        return ALIVE, "有完整职位介绍 + 岗位职责/任职要求"
-
-    # 2) 明确的拦截页 / SEO 聚合页：不是下线，判不了
     if _NO_PERMISSION.search(probe):
-        return NO_PERMISSION, "没权限或页面被降级（通用落地页/验证码），不能当证据"
+        return NO_PERMISSION, "没权限或页面被降级，不能当证据"
     if _SEO_AGG.search(title):
-        return UNKNOWN, "搜索引擎聚合页，不是职位详情页"
-
-    # 3) 唯一可写状态的一档：页面正向写出下线。
-    #    ⚠ 必须排在「短页面 = 没权限」之前 —— 下线页本身也只有 18 KB 上下的
-    #    推荐卡片，标题常常就是空的。形态推断永远不能盖过页面明说的事实。
-    m = _OFFLINE_WORD.search(body)
-    if m:
-        return EXPIRED, f"页面明写「{m.group(0)}」"
-    m2 = _OFFLINE_MARKUP.search(body)
-    if m2 and not _JD_TITLE.search(body):
-        return EXPIRED, f"下线模板标记 {m2.group(0)}（且无 JD）"
-
-    # 4) 短通用页 = 没权限；其余全部判不了：没有 JD、只剩推荐位都不算
-    if len(body) < 2000 and title.strip() in ("", "猎聘"):
-        return NO_PERMISSION, "通用落地页（没权限），不是下线"
-    return UNKNOWN, "既没有下线明示，也没有完整 JD（可能是没权限）"
+        return UNKNOWN, "搜索聚合页，不是职位详情"
+    # 旧工具未传原网址/主区，会将推荐或隐藏文案混作当前岗位。
+    return UNKNOWN, "缺少可验证的原职位身份与主区证据"
 
 
 def fetch(url: str, base: str = DEFAULT_BASE, timeout: int = 35) -> tuple[str, str, str]:
@@ -132,25 +122,31 @@ def fetch(url: str, base: str = DEFAULT_BASE, timeout: int = 35) -> tuple[str, s
         "User-Agent": "Mozilla/5.0", "Accept": "text/plain"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         body = r.read().decode("utf-8", "ignore")
+        final = r.geturl()
     m = re.search(r"Final URL:\s*(\S+)", body)
     t = re.search(r"^Title:\s*(.+)$", body, re.M)
-    return body, (m.group(1) if m else ""), (t.group(1).strip() if t else "")
+    return body, (m.group(1) if m else final), (t.group(1).strip() if t else "")
 
 
 def check_one(url: str, *, base: str, sleep: float, confirm: bool = True):
     """单条复核。判下线的，隔一会儿再查一次，两次一致才算数。"""
     try:
         body, final, title = fetch(url, base)
-        verdict, evidence = classify(body, final, title)
+        verdict, evidence = classify(body, final, title, url)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 429):
+            return {"status": NO_PERMISSION, "evidence": f"HTTP {e.code}：访问受限，立即停止该渠道", "url": url}
+        return {"status": UNKNOWN, "evidence": f"HTTP {e.code}：未确认招聘状态", "url": url}
     except Exception as e:
         return {"status": UNKNOWN, "evidence": f"取页失败 {type(e).__name__}", "url": url}
     rec = {"status": verdict, "evidence": evidence, "url": url,
-           "size": len(body), "title": title[:100], "finalUrl": final}
+           "size": len(body), "title": title[:100], "finalUrl": final,
+           "fields": evidence_rules.extract_page_fields(url, final, body, title)}
     if verdict == EXPIRED and confirm:
         time.sleep(sleep)
         try:
             body2, final2, title2 = fetch(url, base)
-            v2, e2 = classify(body2, final2, title2)
+            v2, e2 = classify(body2, final2, title2, url)
         except Exception as e:
             v2, e2 = UNKNOWN, f"复核取页失败 {type(e).__name__}"
         rec["second"] = v2
@@ -175,24 +171,34 @@ def _load_state(p: Path) -> dict:
 
 
 def _candidates(user: str, urls_file: str | None, limit: int, max_age: int):
-    """待查链接：默认取热库里还没下线、没投、有材料的，久的在前。"""
+    """待查链接：默认取当前未投且仍在建议/核实队列，优先高分，URL去重。"""
     seen_f = ROOT / "users" / user / "job_scraper" / "seen_jobs.json"
     seen = _cli.seen_of(json.loads(seen_f.read_text(encoding="utf-8")))
     if urls_file:
         urls = [x.strip() for x in Path(urls_file).read_text(encoding="utf-8").splitlines()
                 if x.strip() and not x.startswith("#")]
     else:
+        decisions = _cli.load_user_state(seen_f, strict=True)
+        tracker = seen_f.parent.parent / "job_search_tracker.csv"
+        submitted = {_cli.norm_url(r["source"]) for r in _cli.read_tracker_rows(tracker)
+                     if r.get("source") and r.get("status")}
         rows = [(k, e) for k, e in seen.items()
-                if e.get("status") not in ("expired", "skipped") and e.get("url")]
-        rows.sort(key=lambda kv: str(kv[1].get("first_seen") or ""))
+                if _cli.decided_status(e, decisions.get(k)) == "ranked" and e.get("url")
+                and _cli.norm_url(e["url"]) not in submitted
+                and _cli.strip_triage(e.get("rank_verdict")) in _cli.VERDICTS[:3]]
+        rows.sort(key=lambda kv: (float(kv[1].get("rank_score") or 0),str(kv[1].get("first_seen") or "")),reverse=True)
         urls = [e["url"] for _, e in rows]
     state = _load_state(_state_path(user))
     today = _dt.date.today()
     fresh = []
+    visited = set()
     for u in urls:
+        key = _cli.norm_url(u)
+        if key in visited: continue
+        visited.add(key)
         s = state.get(u) or {}
         # 没权限是漏标，不是结论 —— 不进缓存，每轮重查
-        if s.get("linkStatus") != NO_PERMISSION:
+        if not urls_file and s.get("linkStatus") == EXPIRED and s.get("ruleVersion") == 2:
             try:
                 age = (today - _dt.date.fromisoformat(s.get("linkCheckedAt", ""))).days
             except ValueError:
@@ -270,8 +276,8 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, default=60, help="这一轮最多查几条，默认 60")
     ap.add_argument("--max-age", type=int, default=DEFAULT_MAX_AGE,
                     help="几天内查过的不重查，默认 7")
-    ap.add_argument("--sleep", type=float, default=DEFAULT_SLEEP, help="请求间隔秒数，默认 3")
-    ap.add_argument("--base", default=DEFAULT_BASE, help="只读取页服务前缀")
+    ap.add_argument("--sleep", type=float, default=DEFAULT_SLEEP, help="请求间隔秒数，不低于平台的fetch闸门")
+    ap.add_argument("--base", default=DEFAULT_BASE, help="默认直接访问官方公开详情页；仅显式指定时使用自有只读服务前缀")
     a = ap.parse_args(argv)
     user = _cli.pick_user(a.user or "", root=ROOT)
 
@@ -288,9 +294,15 @@ def main(argv=None) -> int:
             parts = line.split("\t", 1)
             rows.append({"url": parts[0].strip(),
                          "evidence": parts[1].strip() if len(parts) > 1 else "页面明写下线"})
-        n, missing = confirm_manual(user, rows)
-        print(f"已按有权限通道的确认写回 {n} 个「已下线」；库里找不到 {missing} 个。")
-        print("撤销：python tools/check_links.py --undo")
+        official = [r for r in rows if evidence_rules.page_identity(r["url"])]
+        unsupported = len(rows) - len(official)
+        observations = [dict(url=r["url"],status="expired",kind="explicit_closed",
+                        proof=r["evidence"],checked_at=_dt.datetime.now().astimezone().isoformat())
+                        for r in official]
+        changes = evidence_rules.persist_observations(user, observations, root=ROOT)
+        print(f"核查证据已写回 {len(changes)} 条，未投岗位移出待投，保留已有投递历史。")
+        if unsupported: print(f"{unsupported} 条非支持的官方原职位URL未处理。")
+        print("已保留原岗位、评级与投递历史；历史人工标记仍可用 --undo 撤回。")
         return 0
 
     seen, urls, state = _candidates(user, a.urls_file, a.limit, a.max_age)
@@ -300,20 +312,46 @@ def main(argv=None) -> int:
     print(f"复核 {len(urls)} 个链接（用户：{user}）· 间隔 {a.sleep} 秒\n")
 
     results = []
+    blocked_portals = set()
+    channels = {"liepin":"liepin-search", "boss":"boss-browser", "51job":"51job-browser", "zhaopin":"zhaopin-browser"}
     for i, u in enumerate(urls, 1):
-        r = check_one(u, base=a.base, sleep=a.sleep)
+        portal = evidence_rules.portal_for(u)
+        if portal in blocked_portals or portal not in channels:
+            continue
+        channel = channels[portal]
+        if channel in pb.switched_off(user) or pb.site_of(channel) in pb.switched_off(user):
+            continue
+        budget, stamp = pb.load_stamped(user)
+        ok, why = pb.check(budget, channel, _dt.datetime.now())
+        if not ok and "动作太密" in why:
+            time.sleep(max(a.sleep, DEFAULT_SLEEP))
+            budget, stamp = pb.load_stamped(user)
+            ok, why = pb.check(budget, channel, _dt.datetime.now())
+        if not ok:
+            blocked_portals.add(portal)
+            print(f"{portal}: {why}", flush=True)
+            continue
+        # Official same-job explicit state is not a heuristic; do not repeat access.
+        r = check_one(u, base=a.base, sleep=max(a.sleep, DEFAULT_SLEEP),confirm=False)
+        def record(b):
+            now = _dt.datetime.now()
+            pb.note(b, channel, 1, now, kind="fetch")
+        record(budget)
+        _commit_budget(user, budget, stamp, record)
         results.append(r)
+        if r["status"] == NO_PERMISSION or r["evidence"].startswith("取页失败"):
+            blocked_portals.add(portal)
         state[u] = {"linkStatus": r["status"], "evidence": r["evidence"],
-                    "linkCheckedAt": _dt.date.today().isoformat(),
-                    "title": r.get("title", "")}
+                    "linkCheckedAt": _dt.date.today().isoformat(), "ruleVersion": 2,
+                    "title": r.get("title", ""), "fields": r.get("fields", {})}
         print(f"[{i:>3}/{len(urls)}] {r['status']:<14} {r['evidence'][:52]}", flush=True)
         if i < len(urls):
-            time.sleep(a.sleep)
+            time.sleep(max(a.sleep, DEFAULT_SLEEP))
 
     from collections import Counter
     c = Counter(r["status"] for r in results)
     print("\n=== 结果 ===")
-    for k in (ALIVE, EXPIRED, NO_PERMISSION, UNKNOWN):
+    for k in (ALIVE, READABLE, EXPIRED, NO_PERMISSION, UNKNOWN):
         print(f"  {k:<16} {c.get(k, 0):>4}")
     pending = c.get(NO_PERMISSION, 0) + c.get(UNKNOWN, 0)
     if pending:
@@ -322,7 +360,7 @@ def main(argv=None) -> int:
 
     # 权限自检：整轮一个活岗都没拿到 → 这一轮的「下线」不能信
     confident = [r["url"] for r in results if r["status"] == EXPIRED]
-    if c.get(ALIVE, 0) == 0:
+    if c.get(ALIVE, 0) + c.get(READABLE, 0) == 0 and not all(evidence_rules.page_identity(r["url"]) for r in results if r["status"] == EXPIRED):
         confident = []
         print("\n⚠ 这一轮一个还活着的岗都没取到 —— 整条通道可能没权限，"
               "本轮所有「下线」判定一律不写。")
@@ -333,9 +371,20 @@ def main(argv=None) -> int:
     print(f"逐条结果已记到 {state_p.relative_to(ROOT)}")
 
     if a.apply:
-        n = write_expired(user, seen, confident, state)
-        print(f"已把 {n} 个「页面明写下线」的岗标成已下线（跳过了已有的人为决定）。")
-        print("撤销：python tools/check_links.py --undo")
+        checked_at = _dt.datetime.now().astimezone().isoformat()
+        observations = []
+        for r in results:
+            if not evidence_rules.page_identity(r["url"]): continue
+            status = {ALIVE:"active", READABLE:"readable", EXPIRED:"expired",
+                      NO_PERMISSION:"restricted", UNKNOWN:"unknown"}[r["status"]]
+            if status == "expired" and r["url"] not in confident: continue
+            kind = {"active":"active_control","readable":"jd_read","expired":"explicit_closed",
+                    "restricted":"restricted","unknown":"technical"}[status]
+            observations.append(dict(url=r["url"],status=status,kind=kind,proof=r["evidence"],checked_at=checked_at))
+        changes = evidence_rules.persist_observations(user, observations, root=ROOT)
+        n = sum(1 for _, status in changes if status == "expired")
+        print(f"已记录 {n} 条明确关停证据；未投移出待投，已投保留历史。")
+        print("已保留原岗位、评级与投递历史；历史人工标记仍可用 --undo 撤回。")
     else:
         print(f"确认下线 {len(confident)} 个 · 试运行，加 --apply 生效 · {_cli.DRY_RUN_NOTE}")
     return 0

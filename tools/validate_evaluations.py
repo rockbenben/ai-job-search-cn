@@ -10,6 +10,7 @@ import _cli
 import jd_store
 import salary_profile
 import scoring
+from requirement_evidence import conflicts as requirement_conflicts
 
 ROOT = Path(__file__).resolve().parents[1]
 RANK_FIELDS = ("rank_score", "rank_verdict", "rank_date", "rank_breakdown")
@@ -77,6 +78,9 @@ def rank_errors(entry, detail=None):
                 errors.append("不满足硬性条件的岗位不能同时有综合分")
     if scoring.is_scoreless(entry):
         return errors
+    if (_cli.strip_triage(entry.get("rank_verdict")) in ("强匹配", "值得投")
+            and requirement_conflicts(entry, (detail or {}).get("description"))):
+        errors.append("招聘卡片与职位正文的要求不一致；应以正文要求核对，冲突未确认前最高为可以考虑")
     if entry.get("eduLevel") in ("硕士", "博士"):
         gates = breakdown.get("硬性条件") or breakdown.get("硬门") or {}
         reviewed = isinstance(gates, dict) and any(
@@ -96,7 +100,7 @@ def rank_errors(entry, detail=None):
     return errors
 
 
-def prepare_rank(current, submitted, floor, expect, weights=None):
+def prepare_rank(current, submitted, floor, expect, weights=None, detail=None):
     """只合并评分字段，保留平台字段与用户最新状态。"""
     if current.get("status") not in ("new", "ranked") or current.get("evaluated"):
         raise ValueError("岗位状态已改变或已有深评，请重新读取")
@@ -144,6 +148,13 @@ def prepare_rank(current, submitted, floor, expect, weights=None):
             raise ValueError("这里只写回粗筛，深评从评估文件写回")
         if floor is None or expect is None:
             raise ValueError("求职资料中的年包底线或期望区间无法读取")
+        differences = requirement_conflicts(job, (detail or {}).get("description"))
+        if differences:
+            breakdown["条件差异"] = [{"项目": c["field"], "卡片": c["card"], "正文": c["body"]} for c in differences]
+            if not scoring.review_ceiling_of(breakdown):
+                breakdown["复核行动上限"] = "可以考虑"
+                breakdown["复核依据"] = "卡片与职位正文要求不一致，以正文要求核对，待确认：" + "；".join(
+                    f"{c['field']}，卡片「{c['card']}」、正文「{c['body']}」" for c in differences)
         dims, score, verdict = scoring.calculated_score(job, breakdown, floor, expect, coarse=True, weights=weights)
         breakdown.update(dims)
         note = scoring.pay_note(job, floor, expect)
@@ -227,7 +238,8 @@ def main(argv=None):
                 errors.append(f"{key}：岗位已移走或已标为不投、下线，请重新读取")
                 continue
             try:
-                entry = prepare_rank(current, entry, floor, expect, weights=weights)
+                detail = jd_store.load(user, current.get("url") or "", current.get("title") or "") or {}
+                entry = prepare_rank(current, entry, floor, expect, weights=weights, detail=detail)
                 if note:
                     entry["rank_breakdown"]["权重说明"] = note
                 else:
