@@ -41,7 +41,7 @@ def candidates(data, site, *, review_maybe=False):
     for j in web.material_candidates(data["jobs"], prefs):
         if (j.get("channel") != site or not (web.is_strong(j.get("verdict") or "")
                     or (review_maybe and web.bare_verdict(j.get("verdict") or "") == "可以考虑"))
-                or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked")
+                or not j.get("evaluationSaved") or j.get("restale") or j.get("blocked") or j.get("sourceSalaryConflict")
                 or "materials" not in j.get("funnels", []) or "applied" in j["funnels"]
                 or not j.get("title") or j.get("gatesNotJudged")
                 or any(g["state"] == "fail" for g in j.get("gates", []))):
@@ -200,6 +200,8 @@ def run(args):
             job = next((j for j in jobs if j["id"] == args.reserve), None)
             if not job:
                 raise SystemExit("该岗位不在可投范围")
+            if any(g.get("state") == "unknown" and not g.get("offSpec") for g in job.get("gates", [])):
+                raise SystemExit("仍有硬性条件待核实")
             entry = {k: job[k] for k in ("id", "url", "title", "company")}
             entry.update(anonymousEmployer=job.get("anonymousEmployer", False),
                          source=job["url"], date=date.today().isoformat(),
@@ -224,6 +226,7 @@ def run(args):
         for job in jobs:
             why = reason(job, history, args)
             item = {k: job[k] for k in ("id", "company", "title", "url")}
+            item["actionLabel"] = web.action_label(job.get("verdict") or "")
             if why:
                 result["跳过"].append(dict(item, 原因=why))
             else:

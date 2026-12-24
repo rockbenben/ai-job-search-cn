@@ -354,7 +354,9 @@ export default function App() {
     () =>
       visible.reduce<(typeof visible)[number] | null>(
         (best, j) =>
-          j.score !== null && (best === null || (j.score ?? -1) > (best.score ?? -1))
+          !maybeOnly(j) && j.roleFit?.status !== "uncertain" && (j.roleFit ? j.roleFit.evidence === "complete" : j.jdRead === true) && j.score !== null && (best === null
+            || (plainVerdict(j.verdict) === "强匹配" && plainVerdict(best.verdict) !== "强匹配")
+            || (plainVerdict(j.verdict) === plainVerdict(best.verdict) && (j.score ?? -1) > (best.score ?? -1)))
             ? j
             : best,
         null,
@@ -794,7 +796,7 @@ export default function App() {
                 <div className="positions-split">
                   <div className="list-pane">
                     <div className="sec-head">
-                      {funnel === "" ? <h2>可以投的岗位</h2> : <h2>{positionViews.find((view) => view.id === funnel)?.label ?? "材料就绪"}</h2>}
+                      {funnel === "" ? <h2>待处理岗位</h2> : <h2>{positionViews.find((view) => view.id === funnel)?.label ?? "材料就绪"}</h2>}
                       <b className="sec-count" aria-live="polite">{visible.length}</b>
                       {mainList.length > 0 && (
                         <span className="sec-note">{split ? "点左侧切换详情" : "点任意一行看详情"}</span>
@@ -880,9 +882,9 @@ export default function App() {
                         items={[
                           {
                             key: "maybe",
-                            label: `还有 ${restList.length} 个「可以考虑」的`
+                            label: `还有 ${restList.length} 个待核实岗位`
                               + (restScores.length
-                                ? `（分 ${Math.min(...restScores)}-${Math.max(...restScores)}）`
+                                ? `（投递优先度分 ${Math.min(...restScores)}-${Math.max(...restScores)}）`
                                 : "")
                               + (nRestRaw > 0
                                 ? ` · 其中 ${nRestRaw} 个还没读过 JD`
@@ -1178,7 +1180,7 @@ export default function App() {
                             : `只有 ${topReady.ready} 个备好了材料`}
                           {topReady.raw > 0 && `（其中 ${topReady.raw} 个还没读过 JD，分是粗筛给的）`}
                         </b>
-                        <span>没材料就投不出去。下面这条按分数从高往低补，查完公司发现不该投的只留评估。</span>
+                        <span>没材料就投不出去。下面这条按投递优先度从高往低补，查完公司发现不该投的只留评估。</span>
                         <Cmd>{`/job-apply --top ${TOP_N}`}</Cmd>
                         {readyToSend > 0 && (
                           <span className="mat-gap-have">
@@ -1188,8 +1190,8 @@ export default function App() {
                                     onClick={() => changeFunnel(funnel === "ready" ? "" : "ready", true)}>
                               {readyToSend}
                             </button>
-                            {` 个岗材料是齐的，随时能发。它们分数没进前 ${TOP_N}，`
-                              + `多在「可以考虑」那一档——补货之前先把这批发掉。`}
+                            {` 个岗已备材料。它们优先度没进前 ${TOP_N}，`
+                              + `请先发已核实、建议投递的岗位；先核实的岗位不要直接投递。`}
                           </span>
                         )}
                       </div>

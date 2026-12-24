@@ -55,6 +55,11 @@ def rank_errors(entry, detail=None):
     errors = []
     if "deprioritized" in entry:
         errors.append("已评分岗位还留有待评时的降权标记")
+    if "行业非必需证据" in breakdown:
+        quote = breakdown.get("行业非必需证据")
+        if (not scoring.industry_optional_of(breakdown) or not jd_store.has_body(detail)
+                or jd_store.is_partial(detail) or quote not in detail["description"]):
+            errors.append("行业非必需须由完整职位正文的逐字原文支持")
     for field in ("硬性条件", "硬门"):
         if field not in breakdown:
             continue
@@ -152,18 +157,22 @@ def prepare_rank(current, submitted, floor, expect, weights=None):
 
 def rank_summary(entries, today):
     """以每组最高分为基准，避免相邻分差链式扩展。未计分或过期的岗位单列。"""
+    from export_web_data import action_label
     rows, excluded = [], []
     for key, entry in entries.items():
         deadline = entry.get("deadline")
         days = (date.fromisoformat(deadline) - today).days if deadline else None
         row = dict(id=key, score=entry["rank_score"], verdict=entry["rank_verdict"],
-                   deadline=deadline, urgent=days is not None and 0 <= days <= 7)
+                   actionLabel=action_label(entry["rank_verdict"]), deadline=deadline, urgent=days is not None and 0 <= days <= 7)
         if days is not None and days < 0:
             row["expired"] = True
         if row.get("expired") or scoring.is_scoreless(entry):
             excluded.append(row)
         else:
             row["skill"] = entry["rank_breakdown"]["技能与经验"]
+            professional = scoring.professional_of(entry["rank_breakdown"])
+            if professional is not None:
+                row["professional"] = professional
             rows.append(row)
     rows.sort(key=lambda row: -row["score"])
     ordered = []

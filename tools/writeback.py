@@ -119,9 +119,9 @@ def _gate_name_of(verdict: str) -> str:
     return (m.group(1).strip() if m else "")
 
 
-def cap_for(skill: int, *, professional: int | None = None) -> str:
-    from scoring import ceiling_of
-    return ceiling_of(min(skill, professional) if professional is not None else skill)
+def cap_for(skill: int, *, professional: int | None = None, industry_optional=False) -> str:
+    from scoring import action_ceiling
+    return action_ceiling(skill, professional, industry_optional=industry_optional)
 
 
 def band_rank(v: str) -> int:
@@ -396,8 +396,9 @@ def main(argv=None) -> int:
             # the current workflow, nor be silently reclassified by a rule change.
             current = sendable(e.get("url")) == "还能发"
             professional = int(pair.group(1)) if pair and current else None
-            ceiling = cap_for(skill, professional=professional) if isinstance(skill, int) else None
-            from scoring import review_ceiling_of
+            from scoring import industry_optional_of, review_ceiling_of
+            industry_optional = industry_optional_of(e.get("rank_breakdown") or {}) if current else False
+            ceiling = cap_for(skill, professional=professional, industry_optional=industry_optional) if isinstance(skill, int) else None
             reviewed = review_ceiling_of(e.get("rank_breakdown") or {}) if current else None
             if reviewed and (ceiling is None or band_rank(reviewed) > band_rank(ceiling)):
                 ceiling = reviewed

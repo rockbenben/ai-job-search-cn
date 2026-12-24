@@ -6,6 +6,7 @@ import { countsAsUnknown, GateGrid } from "./GateStamp";
 import { InterviewLog } from "./InterviewLog";
 // 判词去「粗筛：」前缀只有一份实现，别在这里另写（`Shortlist` 是它的家）。
 import { plainVerdict } from "./Shortlist";
+import { actionLabel, roleFitView } from "../data/role-fit";
 import { hasServer, postHrViewed, postStatus, postStatusUndo }
   from "../data/excluded";
 import { verdictColor, type Verdict } from "../theme/tokens";
@@ -108,11 +109,12 @@ export function JobReadout(props: JobReadoutActionProps) {
           )}
         </div>
         <div className="readout-score">
+          <em className="score-src">投递优先度</em>
           <b style={{ color }}>{job.score ?? "—"}</b>
-          <i style={{ color }}>{label}</i>
+          <i style={{ color }}>{actionLabel(label, job.actionLabel)}</i>
           {job.score !== null && (
             <em className="score-src">
-              {job.evaluated ? "读过 JD、查过公司" : job.jdRead ? "读过职位正文 · 没查公司" : "只按列表信息评的 · 没读 JD、没查公司"}
+              {job.roleFit?.evidence === "missing" ? "缺少 JD · 待核实" : job.roleFit?.evidence === "partial" ? "部分职位正文 · 待核实" : job.evaluated ? "读过 JD、查过公司" : job.jdRead ? "读过职位正文 · 没查公司" : "只按列表信息评的 · 没读 JD、没查公司"}
             </em>
           )}
         </div>
@@ -124,7 +126,7 @@ export function JobReadout(props: JobReadoutActionProps) {
 }
 
 //: 「建议」以什么开头就算「先别投」。与 `build_dashboard._AGAINST` 同值。
-const ADVISES_AGAINST = /^[*_ \-—·]*(不投|别投|不建议投|不要投)/;
+const ADVISES_AGAINST = /^[*_ \-—·]*(不投|别投|不建议投|不要投|暂不推荐)/;
 
 const PRIMARY_STEP_VALUES = new Set(["applied", "interview", "offer", "hired"]);
 
@@ -297,12 +299,27 @@ function ReadoutBody({
   const { plus, minus, gateLike } = splitReasons(job.dimensions);
   const unknowns = job.gates.filter(countsAsUnknown);
   const m = job.materials;
+  const fit = roleFitView(job);
   const hasDetail =
     job.dimensions.length > 0 || job.gates.length > 0 || job.gaps.length > 0;
   const applyAbove = Boolean(job.nextStep?.command?.startsWith("/job-apply"));
 
   return (
     <div className="readout-body">
+      <section className="fit-summary" aria-label="职责匹配">
+        <div className="fit-summary-title">
+          <b>职责匹配</b><span className="role-fit" data-fit={fit.status}>{fit.label}</span>
+          <span className="fit-evidence">{fit.evidence}</span>
+        </div>
+        <div className="fit-summary-scores">
+          <span>专业能力 <b>{fit.score ?? "待核实"}</b>{fit.score != null && "/100"}</span>
+          <span>行业经验 <b>{fit.domain ?? "待核实"}</b>{fit.domain != null && "/100"}</span>
+          {fit.legacy != null && <span>技能与行业综合参考 <b>{fit.legacy}</b>/100（旧数据）</span>}
+        </div>
+        {job.roleFit?.reason && <p>{job.roleFit.reason}</p>}
+        <p className="fit-evidence">职责匹配仅比较实际职责与已有能力证据；是否投递还须看硬性条件、薪酬、公司和发展等因素。</p>
+      </section>
+      {job.sourceSalaryConflict && <p className="act-note is-warn">同一职位链接、同一完整 JD 的不同记录存在薪资冲突，请在招聘平台核实，核实前不自动投递。</p>}
       {job.cityConflict && <p className="act-note is-warn">实际工作城市待确认。标题写「{job.cityConflict.title}」，列表地点为「{job.cityConflict.card}」。</p>}
       {job.partialDescription && <p className="act-note is-warn">已读部分正文。未显示的任职要求仍待核实。</p>}
       {job.requirementConflicts?.map(({field, card, body}) => (
@@ -360,7 +377,7 @@ function ReadoutBody({
           )}
           {job.duplicates && job.duplicates.length > 0 && (
             <span className="act-note">
-              这个岗在别处也挂着，价不一样：
+              {job.duplicates.some(d => d.url === job.url) ? "同一职位还有重复记录，薪资标法可能不同：" : "这个岗在别处也挂着，价不一样："}
               {job.duplicates.map((d, i) => (
                 <a key={d.url} href={d.url} target="_blank" rel="noopener noreferrer">
                   {i > 0 && "、"}
@@ -419,7 +436,7 @@ function ReadoutBody({
             </ul>
             <p>
               {plainVerdict(job.verdict) === "可以考虑"
-                ? "这个岗属于「可以考虑」——先跟对面把这几条问清楚，觉得行再发下面的开场白。"
+                ? "这个岗属于「先核实」——先跟对面把这几条问清楚，觉得行再发下面的开场白。"
                 : "这几条不影响现在投出去，只是等对方回复或约面时记得问一声。"}
             </p>
           </div>

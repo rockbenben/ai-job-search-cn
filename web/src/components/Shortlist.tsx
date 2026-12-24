@@ -7,6 +7,7 @@ import type { ColumnsType } from "antd/es/table";
 import type { SortOrder } from "antd/es/table/interface";
 import { verdictColor, type Verdict } from "../theme/tokens";
 import type { Job } from "../types";
+import { actionLabel, roleFitView, roleFitSortValue } from "../data/role-fit";
 
 /**
  * 窄到放不下三个数字列了吗。
@@ -32,7 +33,7 @@ export function plainVerdict(v: string): string {
 
 export function matchesJobSearch(job: Job, keyword: string, channel: string): boolean {
   return (!channel || job.channel === channel)
-    && (!keyword || [job.title, job.company, job.location, plainVerdict(job.verdict), job.channel, job.salary]
+    && (!keyword || [job.title, job.company, job.location, plainVerdict(job.verdict), actionLabel(plainVerdict(job.verdict), job.actionLabel), roleFitView(job).label, job.channel, job.salary]
       .some((value) => (value || "").toLowerCase().includes(keyword)));
 }
 
@@ -123,7 +124,7 @@ export function Shortlist({
     : split
       ? [...jobs].sort((a, b) => {
           if (activeSort === "skill") {
-            return -nullsLast(a.skill, b.skill, "descend")
+            return -nullsLast(roleFitSortValue(a), roleFitSortValue(b), "descend")
               || -nullsLast(a.score, b.score, "descend");
           }
           if (activeSort === "annual") {
@@ -161,7 +162,7 @@ export function Shortlist({
       return first && jobs.every((j) => f(j) === first) ? String(first) : "";
     };
     return {
-      verdict: all((j) => plainVerdict(j.verdict)),
+      verdict: all((j) => actionLabel(plainVerdict(j.verdict), j.actionLabel)),
       city: all((j) => j.location),
       anon: jobs.every((j) => j.anonymousEmployer) ? "公司都没公开" : "",
       agency: agencyN * 5 < jobs.length * 4
@@ -182,6 +183,7 @@ export function Shortlist({
       Boolean(job.applied)
       || (!job.applied && appliedCompanies?.has((job.company || "").trim().toLowerCase()))
       || (!job.applied && job.id === recommendedId)
+      || job.roleFit?.evidence !== "complete" && Boolean(job.roleFit)
       || !job.evaluated
       || Boolean(job.materials)
       || Boolean(job.queuedLong)
@@ -205,13 +207,15 @@ export function Shortlist({
         {!job.applied && job.id === recommendedId && (
           <span className="rec-chip">推荐先投</span>
         )}
+        {job.roleFit?.evidence === "missing" && <span className="ask-chip">缺 JD</span>}
+        {job.roleFit?.evidence === "partial" && <span className="ask-chip">部分 JD</span>}
         {!job.evaluated && !job.jdRead && (
           <Tooltip title="这个岗只按列表卡片上的信息评的：完整 JD 没读、硬性条件没核对、公司没查。分数仅供排序参考，投之前先自己看一眼原文。">
             <span className="raw-chip">没读 JD</span>
           </Tooltip>
         )}
-        {!job.evaluated && job.jdRead && (
-          <Tooltip title="读过 JD 了，硬性条件也逐条核对过。还没做的是公司调研和双角色审稿——出材料时会补上。">
+        {!job.evaluated && job.jdRead && (!job.roleFit || job.roleFit.evidence === "complete") && (
+          <Tooltip title="读过 JD，有职位正文参考。硬性条件是否满足仍看详情。还没做的是公司调研和双角色审稿——出材料时会补上。">
             <span className="raw-chip raw-chip-soft">没查公司</span>
           </Tooltip>
         )}
@@ -263,19 +267,15 @@ export function Shortlist({
   }
 
   function renderSkill(job: Job) {
-    if (job.skill == null) return <span className="skill-none">—</span>;
-    const gap = job.score == null ? 0 : job.skill - job.score;
-    const tone = gap >= 8 ? "up" : gap <= -8 ? "down" : "flat";
-    const why =
-      tone === "up"
-        ? `活对口（技能 ${job.skill}），但薪资/公司这些条件把总分拖下来了`
-        : tone === "down"
-          ? `总分 ${job.score} 主要是薪资等条件撑的，技能只有 ${job.skill}`
-          : "技能与总分基本一致";
+    const fit = roleFitView(job);
     return (
-      <Tooltip title={job.skillWhy ? `${why}。${job.skillWhy}` : why}>
-        <span className="skill" data-tone={tone}>
-          {job.skill}
+      <Tooltip title={fit.title}>
+        <span className="fit-cell">
+          <span className="role-fit" data-fit={fit.status}>
+            <span>{fit.label}</span>
+            {fit.score != null && <b>{fit.score}</b>}
+          </span>
+          {fit.legacy != null && <small className="fit-legacy">技能与行业综合参考 {fit.legacy}</small>}
         </span>
       </Tooltip>
     );
@@ -388,15 +388,14 @@ export function Shortlist({
               <b style={{ color: verdictColor[plainVerdict(job.verdict) as Verdict] }}>
                 {job.score ?? "—"}
               </b>
+              <span className="jn-k">投递优先度</span>
               {requirementNote(job)}
               {!constants?.verdict && (
                 <i style={{ color: verdictColor[plainVerdict(job.verdict) as Verdict] }}>
-                  {plainVerdict(job.verdict)}
+                  {actionLabel(plainVerdict(job.verdict), job.actionLabel)}
                 </i>
               )}
-              {job.skill != null && (
-                <span className="jn-k">技能<b>{job.skill}</b></span>
-              )}
+              {showSkillCol && <span className="jn-k">职责匹配 {renderSkill(job)}</span>}
               {job.annual && (
                 <span className="jn-k">
                   <b>{job.annual.low}-{job.annual.high}</b>万
@@ -413,10 +412,10 @@ export function Shortlist({
       ),
     },
     {
-      title: "匹配分",
+      title: <Tooltip title="综合职责匹配、薪资、公司和发展等条件；不是简历匹配分。"><span>投递优先度</span></Tooltip>,
       dataIndex: "score",
       key: "score",
-      width: 92,
+      width: 108,
       align: "center",
       sorter: (a, b, order) => nullsLast(a.score, b.score, order),
       defaultSortOrder: byDate ? null : "descend",
@@ -427,22 +426,22 @@ export function Shortlist({
           <div className="score">
             <b style={{ color }}>{job.score ?? "—"}</b>
             {requirementNote(job)}
-            {!constants?.verdict && <i style={{ color }}>{label}</i>}
+            {!constants?.verdict && <i style={{ color }}>{actionLabel(label, job.actionLabel)}</i>}
           </div>
         );
       },
     },
     {
       title: (
-        <Tooltip title="这个岗的活你干不干得了（0-100）。比总分高＝活对口但钱少；比总分低＝钱好但活未必干得了。">
-          <span>技能</span>
+        <Tooltip title="按完整 JD 与候选资料判断实际核心职责匹配，不含薪资、公司或投递优先级。缺少证据时显示待核实。">
+          <span>职责匹配</span>
         </Tooltip>
       ),
       dataIndex: "skill",
       key: "skill",
-      width: 76,
+      width: 112,
       align: "center",
-      sorter: (a, b, order) => nullsLast(a.skill, b.skill, order),
+      sorter: (a, b, order) => nullsLast(roleFitSortValue(a), roleFitSortValue(b), order),
       render: (_, job) => renderSkill(job),
     },
     {
@@ -464,7 +463,7 @@ export function Shortlist({
       {constNote && <p className="sl-const">这 {jobs.length} 个{constNote}</p>}
       {constants?.agency && (namedDirectBelow ?? 0) > 0 && (
         <p className="sl-const sl-const-alt">
-          {`猎头代招是简历先进他的库，推不推由他定，你没有第二条路。想找人内推的话，下面「可以考虑」那一档里有 ${namedDirectBelow} 个具名公司的直招岗——那批才有人可找。跑这一档，产出里会多一段发给在职员工的内推请托（已经有材料的只补那一段）：`}
+          {`猎头代招是简历先进他的库，推不推由他定，你没有第二条路。想找人内推的话，下面「先核实」那一档里有 ${namedDirectBelow} 个具名公司的直招岗——那批才有人可找。跑这一档，产出里会多一段发给在职员工的内推请托（已经有材料的只补那一段）：`}
           <Cmd>/job-apply 可以考虑</Cmd>
         </p>
       )}
@@ -521,8 +520,8 @@ export function Shortlist({
                 <span className="kicker">排序</span>
                 {(
                   [
-                    ["score", "匹配分"],
-                    ...(showSkillCol ? [["skill", "技能"] as const] : []),
+                    ["score", "投递优先度"],
+                    ...(showSkillCol ? [["skill", "职责匹配"] as const] : []),
                     ...(showAnnualCol ? [["annual", "年包"] as const] : []),
                   ] as [SplitSort, string][]
                 ).map(([k, label]) => (
@@ -563,7 +562,7 @@ export function Shortlist({
                       <div className="split-score">
                         <b style={{ color }}>{job.score ?? "—"}</b>
                         {requirementNote(job)}
-                        {!constants?.verdict && <i style={{ color }}>{label}</i>}
+                        {!constants?.verdict && <i style={{ color }}>{actionLabel(label, job.actionLabel)}</i>}
                       </div>
                       <div className="split-item-head">
                         <div className="job-title" data-open={open}>
@@ -576,9 +575,9 @@ export function Shortlist({
                     </div>
                     <div className="split-item-meta">
                       <span className="job-meta">{renderMetaLine(job)}</span>
-                      {showSkillCol && job.skill != null && (
+                      {showSkillCol && (
                         <span className="split-skill">
-                          技能{renderSkill(job)}
+                          职责匹配 {renderSkill(job)}
                         </span>
                       )}
                     </div>
@@ -630,7 +629,7 @@ export function ShelvedList({
           ? `${job.skipReason || "你排除的"}${job.skipDate ? `（${job.skipDate} 标的）` : ""}`
           : job.skipReason
           ? job.skipReason
-          : plainVerdict(job.gateFailReason || job.verdict);
+          : actionLabel(plainVerdict(job.gateFailReason || job.verdict), job.gateFailReason ? undefined : job.actionLabel);
         // 完整停招原因可能是一整句话，直接印出来会撑爆版式，只放进悬浮提示。
         const tip =
           gone && job.expiredReason ? `${why}：${job.expiredReason}` : why;
@@ -659,11 +658,11 @@ export function ShelvedList({
                   type="button"
                   className="shelf-restore"
                   onClick={() => onRestore(job.id)}
-                  title={gone ? "职位其实还在？放回可以投的岗位，分数与评估都还在"
-                    : mine ? "放回可以投的岗位"
+                  title={gone ? "职位其实还在？放回待处理岗位，分数与评估都还在"
+                    : mine ? "放回待处理岗位"
                     : "这条是规则判的（没读 JD）。放回后它会回到待评，重新走一遍评估"}
                 >
-                  放回可以投
+                  放回待处理
                 </button>
               </>
             ) : (

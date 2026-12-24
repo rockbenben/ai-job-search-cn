@@ -54,7 +54,7 @@ export function userKey(base: string, user: string): string {
  * 后者关掉就不知道每行是什么了。
  */
 export const HIDEABLE_COLUMNS: { key: string; label: string }[] = [
-  { key: "skill", label: "技能" },
+  { key: "skill", label: "职责匹配" },
   { key: "annual", label: "年包" },
 ];
 

@@ -92,7 +92,7 @@ export function HidePrefs({ prefs, onChange, hiddenCount }: {
             <span>已经投过的岗不显示</span>
           </label>
           <p className="hide-note">
-            <span>「可以投的岗位」本来就不列已投的，这个开关管的是点开「材料就绪」「已投递」这些格子之后的那几张表。</span>
+            <span>「待处理岗位」本来就不列已投的，这个开关管的是点开「材料就绪」「已投递」这些格子之后的那几张表。</span>
           </p>
 
           <label className="hide-line">

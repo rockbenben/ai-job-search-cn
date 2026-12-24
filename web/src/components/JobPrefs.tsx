@@ -100,7 +100,7 @@ export function JobPrefs({ prefs, onChanged }: {
 
       {off > 0 && (
         <p className="portal-foot">
-          有 {off} 类岗被你关掉了：可以投的名单里看不到它们，但它们没被删，开回来就在。
+          有 {off} 类岗被你关掉了：待处理名单里看不到它们，但它们没被删，开回来就在。
         </p>
       )}
       {!live && (

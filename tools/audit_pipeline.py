@@ -5283,7 +5283,8 @@ def check_verdict_matches_its_score(seen, details) -> list:
         try:
             professional = _sc.professional_of(e.get("rank_breakdown") or {})
             allowed = _sc.verdict_of(float(score), float(skill), professional=professional,
-                                     review_ceiling=_sc.review_ceiling_of(e.get("rank_breakdown") or {}))
+                                     review_ceiling=_sc.review_ceiling_of(e.get("rank_breakdown") or {}),
+                                     industry_optional=_sc.industry_optional_of(e.get("rank_breakdown") or {}))
         except (TypeError, ValueError):
             continue
         if _VERDICT_ORDER.index(core) > _VERDICT_ORDER.index(allowed):

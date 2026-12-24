@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 # 复用面板的解析器，**不写第二套**。投递目录的职位链接有优先级
@@ -25,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _cli  # noqa: E402
 import browser_results  # noqa: E402
-from jd_store import is_partial  # noqa: E402
+from jd_store import DetailIndex, detail_for, has_body, is_partial, read_detail  # noqa: E402
 from build_dashboard import (NO_REPLY_ALARM,  # noqa: E402
                              _days_since,
                              _INTERVIEW_STATUSES as INTERVIEW_STATUSES,
@@ -57,6 +58,17 @@ def bare_verdict(verdict: str) -> str:
     「当时评分：70 分 粗筛：值得投」。实测 85 条投递里有 5 条带着它。
     """
     return _cli.strip_triage(verdict)
+
+
+ACTION_LABELS = {"强匹配": "优先投递", "值得投": "建议投递", "可以考虑": "先核实",
+                 "不建议": "暂不推荐", "跳过": "已排除"}
+
+
+def action_label(verdict: str) -> str:
+    label = bare_verdict(verdict)
+    return ACTION_LABELS.get(label, label)
+
+
 #: 回读那两个分、以及从屏幕上剥掉打分算式，**都只有 `gap_split` 那一份实现**。
 #: 说明分别在 `gap_split.FORMULA` 和 `read_pair` 的注释里。
 from gap_split import FORMULA as _FORMULA, read_pair as _read_pair  # noqa: E402
@@ -2385,6 +2397,92 @@ def _audit_verdict(path: Path) -> str:
     return ""
 
 
+def merge_same_source_rows(jobs, exact_details):
+    """Same actual URL plus identical complete JD establishes a duplicate even if titles differ."""
+    groups = {}
+    # BOSS cache snapshots may append a recruiter activity footer after the
+    # complete JD, while another snapshot omits it. Only a literal matching
+    # body prefix plus narrowly recognized footer counts, never fuzzy text.
+    recruiter_footer = re.compile(r"[\u4e00-\u9fff]{2,4}(?:刚刚活跃|今日活跃|近期活跃)[^。；，！？]{2,32}[·・](?:HR|招聘者|招聘专员)")
+    def same_body(a, b):
+        short, long = sorted((a, b), key=len)
+        return short == long or (long.startswith(short) and bool(recruiter_footer.fullmatch(long[len(short):])))
+    for j in jobs:
+        if not j.get("url") or j.get("dupOf") or j.get("skipped") or j.get("expired"):
+            continue
+        detail = exact_details.get(j["id"])
+        if not has_body(detail) or is_partial(detail):
+            continue
+        body = re.sub(r"\s+", "", unicodedata.normalize("NFKC", detail["description"]))
+        same_url = groups.setdefault(j["url"].strip(), [])
+        matched = next((group for text, group in same_url if same_body(text, body)), None)
+        if matched is None:
+            same_url.append((body, [j]))
+        else:
+            matched.append(j)
+    merged = 0
+    for group in (group for same_url in groups.values() for _, group in same_url):
+        if len(group) < 2:
+            continue
+        def key(j):
+            lo = (j.get("annual") or {}).get("low")
+            return (lo if isinstance(lo, (int, float)) else -1,
+                    bool(j.get("materials")), bool(j.get("evaluationSaved")), j.get("score") or -1)
+        primary, *rest = sorted(group, key=key, reverse=True)
+        def salary_key(j):
+            annual = j.get("annual") or {}
+            low, high = annual.get("low"), annual.get("high")
+            if isinstance(low, (int, float)) and isinstance(high, (int, float)):
+                return (low, high)
+            return re.sub(r"\s+", "", unicodedata.normalize("NFKC", j.get("salary") or "")).casefold()
+        salaries = {salary_key(j) for j in group if (j.get("salary") or "").strip()}
+        if len(salaries) > 1:
+            primary["sourceSalaryConflict"] = True
+        for other in rest:
+            other["dupOf"] = primary["id"]
+            aliases = primary.setdefault("duplicates", [])
+            aliases.append({"url": other["url"], "salary": other.get("salary") or "",
+                            "via": other.get("channel") or "", "score": other.get("score")})
+            # The earlier conservative company/title/body pass may already have
+            # grouped aliases under this row. Keep a direct root, not a dup chain.
+            aliases.extend(other.get("duplicates") or [])
+            for j in jobs:
+                if j.get("dupOf") == other["id"]:
+                    j["dupOf"] = primary["id"]
+            if other.get("sourceSalaryConflict"):
+                primary["sourceSalaryConflict"] = True
+            merged += 1
+    return merged
+
+
+def role_fit(entry: dict, detail: dict | None, score=None) -> dict:
+    """实际职责匹配与投递优先度分开。未知的证据不显示成低分或高匹配。"""
+    detail = detail or {}
+    evidence = "partial" if is_partial(detail) else "complete" if has_body(detail) else "missing"
+    result = {"status": "uncertain", "evidence": evidence}
+    if evidence != "complete":
+        result["reason"] = "职位正文不完整，需先核实" if evidence == "partial" else "本地没有可核实的完整职位正文"
+        return result
+    b = entry.get("rank_breakdown") or {}
+    reviewed = b.get("职责复核")
+    if reviewed in ("不匹配", "待核") and isinstance(b.get("复核依据"), str) and b["复核依据"].strip():
+        result.update(status="mismatch" if reviewed == "不匹配" else "uncertain", reason=plain(b["复核依据"]))
+        return result
+    if score is not None and entry.get("rank_score") != score:
+        result["reason"] = "深评结果尚未与评分拆解同步"
+        return result
+    pair = _read_pair(entry)
+    if (not pair or not all(type(n) is int and 0 <= n <= 100 for n in pair)
+            or any(type(b.get(key)) is int and b[key] != number
+                   for key, number in zip(("专业能力", "业务领域"), pair))):
+        result["reason"] = "已有职位正文，但缺少一致的专业能力与行业经验拆解"
+        return result
+    p, domain = pair
+    result.update(professional=p, domain=domain,
+                  status="high" if p >= 80 else "good" if p >= 60 else "partial" if p >= 40 else "mismatch")
+    return result
+
+
 def resume_insight(user: str, seen: dict, details_dir: Path,
                    applied_urls: set | None = None) -> dict | None:
     """从**已有的评估结果**反推「市场怎么读这份简历」。
@@ -4128,6 +4226,7 @@ def main(argv=None, *, show_next_step=True) -> int:
             "viaHeadhunter": via_headhunter(e),
             "score": None if gate_fail else score,
             "verdict": "不满足硬性条件" if gate_fail else (verdict or "已评分"),
+            "actionLabel": action_label("不满足硬性条件" if gate_fail else (verdict or "已评分")),
             "gates": [], "gatesNotJudged": [], "dimensions": [], "gaps": [], "quality": [],
         }
         if gate_fail:
@@ -4361,17 +4460,27 @@ def main(argv=None, *, show_next_step=True) -> int:
     details_dir = ROOT / "users" / user / "job_scraper" / "details"
     by_prefix: dict = {}
     by_body: dict = {}
+    cached_details = DetailIndex()
+    exact_files = {}
+    for path in details_dir.glob("*.json"):
+        if detail := read_detail(path):
+            exact_files[path.stem] = detail
+            if detail.get("url"):
+                cached_details.add(detail)
     for job in jobs:
-        p = details_dir / f"{job['id']}.json"
-        if not p.is_file():
+        entry = source_entries[job["id"]]
+        actual = exact_files.get(job["id"]) or detail_for(cached_details, entry)
+        job["roleFit"] = role_fit(entry, actual, job.get("score"))
+        # Duplicate inference stays exact-identity only; a unique URL fallback
+        # may establish evidence for the same listing but never merge two jobs.
+        detail = exact_files.get(job["id"])
+        if not detail:
             continue
-        try:
-            detail = json.loads(p.read_text(encoding="utf-8"))
-            desc = detail.get("description") or ""
-            if is_partial(detail):
-                job["partialDescription"] = True
-        except json.JSONDecodeError:
+        desc = detail.get("description") or ""
+        if not isinstance(desc, str):
             continue
+        if is_partial(detail):
+            job["partialDescription"] = True
         conflicts = requirement_conflicts(source_entries[job["id"]], desc)
         if conflicts:
             job["requirementConflicts"] = conflicts
@@ -4428,6 +4537,12 @@ def main(argv=None, *, show_next_step=True) -> int:
         # 不说「投放」——那是广告业的词，求职者读到不会想到「同一个岗挂在多处」
         print(f"  同一个岗挂在多处：{n_dup} 条归并到 "
               f"{sum(1 for g in by_prefix.values() if len(g) > 1)} 个岗下")
+
+    # Same-source identity also catches duplicate title/salary renderings. Do not
+    # infer identity from company/title or partial text, and keep all source rows.
+    same_source = merge_same_source_rows(jobs, exact_files)
+    if same_source:
+        print(f"  同一职位链接且完整正文相同：{same_source} 条归并，薪资冲突保留核实")
 
     # ---- 同文不同名：**不归并，只标出来** --------------------------------
     #

@@ -300,6 +300,15 @@ export interface ResumeInsight {
   blockers: { name: string; n: number; of?: number; tone: string; note: string }[];
 }
 
+/** JD 与候选资料的实际职责匹配；不含薪资、公司或投递优先级。 */
+export interface RoleFit {
+  status: "high" | "good" | "partial" | "mismatch" | "uncertain";
+  professional?: number;
+  domain?: number;
+  evidence: "complete" | "partial" | "missing";
+  reason?: string;
+}
+
 export interface Job {
   /** 这个岗属于「这几类岗要不要看」的哪几类。判据在导出器里算好，前端只按它过滤 */
   prefTags?: string[];
@@ -553,6 +562,11 @@ export interface Job {
   skill?: number;
   /** 这个分怎么来的，一句话。鼠标悬停时给出。 */
   skillWhy?: string;
+  /** 独立职责匹配；旧快照未导出时不能将 skill 当成真实匹配。 */
+  roleFit?: RoleFit;
+  /** 服务端显示用行动名称；旧快照由界面回退映射，verdict 仍用于筛选。 */
+  actionLabel?: string;
+  sourceSalaryConflict?: boolean;
   verdict: Verdict | typeof GATE_FAIL;
   gates: Gate[];
   /** 七道硬门里**没判**的那几道（见 `UnjudgedGates`）。空数组 = 七道都判过。

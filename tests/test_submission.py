@@ -215,3 +215,20 @@ class SubmissionTest(unittest.TestCase):
         self.save()
         review = self.make_review()
         self.reserve(0, "--account", "abc", "--review-file", review)
+
+    def test_unresolved_hard_gate_and_same_source_conflict_block_reserve(self):
+        self.begin()
+        self.jobs[0]["gates"] = [{"name":"外包/驻场/派遣", "state":"unknown"}]
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "硬性条件待核实"):
+            self.reserve(0, "--account", "abc")
+        self.jobs[0]["gates"] = []
+        self.jobs[0]["sourceSalaryConflict"] = True
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "可投范围"):
+            self.reserve(0, "--account", "abc")
+        self.jobs[0]["sourceSalaryConflict"] = False
+        self.jobs[0]["dupOf"] = self.jobs[1]["id"]
+        self.save()
+        with self.assertRaisesRegex(SystemExit, "可投范围"):
+            self.reserve(0, "--account", "abc")

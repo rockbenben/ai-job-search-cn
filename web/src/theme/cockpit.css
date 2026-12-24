@@ -2385,3 +2385,20 @@ body .readout .ant-typography code::-webkit-scrollbar { display: none; }
   letter-spacing: 0.02em;
   color: var(--faint);
 }
+
+/* 职责匹配与投递优先度分开表达；未知不以旧分冒充实际匹配。 */
+.fit-cell { display: inline-flex; flex-direction: column; align-items: center; gap: 3px; cursor: help; }
+.role-fit { display: inline-flex; align-items: baseline; gap: 5px; font-size: var(--fs-meta); color: var(--dim); white-space: nowrap; }
+.role-fit b { font-family: var(--mono); font-size: 15px; font-weight: 600; }
+.role-fit[data-fit="high"], .role-fit[data-fit="good"] { color: var(--data); }
+.role-fit[data-fit="partial"] { color: var(--caution); }
+.role-fit[data-fit="mismatch"] { color: var(--lock); }
+.role-fit[data-fit="uncertain"] { color: var(--faint); }
+.fit-legacy { color: var(--dim); font-size: var(--fs-micro); text-align: center; white-space: normal; }
+.fit-summary { padding: 10px 12px; border: 1px solid var(--edge-strong); border-radius: var(--r-md); margin: 0 0 12px; }
+.fit-summary-title, .fit-summary-scores { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 12px; }
+.fit-summary-scores { margin-top: 7px; font-size: var(--fs-meta); color: var(--dim); }
+.fit-summary-scores b { color: var(--lit); font-variant-numeric: tabular-nums; }
+.fit-summary p { margin: 6px 0 0; line-height: 1.5; }
+.fit-evidence { color: var(--dim); font-size: var(--fs-meta); }
+.split-skill { align-items: center; flex-wrap: wrap; justify-content: flex-end; }

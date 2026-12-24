@@ -26,7 +26,7 @@
 | 用户输入 | 模式 | 范围 |
 |---|---|---|
 | `/job-apply --top N` | strong | 强匹配、值得投中尚未深评且没有材料的岗位 |
-| `/job-apply 可以考虑` | maybe | 只取可以考虑 |
+| `/job-apply 可以考虑`（面板“先核实”，也接受 `/job-apply 先核实`） | maybe | 只取可以考虑 |
 | `/job-apply 全部` | all | 上述三档，包括粗筛 |
 | `/job-apply --stale` | stale | 需要重新核实的评估 |
 

@@ -49,3 +49,20 @@ class RoleFitCeiling(unittest.TestCase):
         self.assertIsNone(scoring.review_ceiling_of({"复核行动上限": "不建议"}))
         breakdown["复核行动上限"] = "不建议"
         self.assertEqual(scoring.calculated_score({"salary": "100-150k"}, breakdown, 45, (72,96), coarse=True)[2], "不建议")
+
+    def test_optional_industry_does_not_double_penalize_transferable_duties(self):
+        self.assertEqual(scoring.verdict_of(66, 59, professional=72), "可以考虑")
+        self.assertEqual(scoring.verdict_of(66, 59, professional=72, industry_optional=True), "值得投")
+        self.assertEqual(scoring.verdict_of(66, 59, professional=35, industry_optional=True), "不建议")
+        self.assertEqual(scoring.verdict_of(66, 59, professional=72, industry_optional=True, review_ceiling="可以考虑"), "可以考虑")
+        self.assertEqual(scoring.verdict_of(66, 59, industry_optional=True), "可以考虑")
+        self.assertEqual(writeback.cap_for(59, professional=72, industry_optional=True), "值得投")
+        self.assertFalse(scoring.industry_optional_of({"行业非必需证据": ""}))
+        from validate_evaluations import rank_errors
+        quote = "教育科技经验是加分项"
+        entry = {"status": "ranked", "rank_score": 66, "rank_verdict": "值得投",
+                 "rank_breakdown": {"行业非必需证据": quote}}
+        detail = {"description": "负责工作流产品设计。" * 12 + quote}
+        self.assertFalse(rank_errors(entry, detail))
+        self.assertTrue(rank_errors(entry, {"description": "负责工作流产品设计。" * 12}))
+        self.assertTrue(rank_errors(entry, {**detail, "partial": True}))
