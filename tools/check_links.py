@@ -189,6 +189,8 @@ def _candidates(user: str, urls_file: str | None, limit: int, max_age: int):
         rows.sort(key=lambda kv: (float(kv[1].get("rank_score") or 0),str(kv[1].get("first_seen") or "")),reverse=True)
         urls = [e["url"] for _, e in rows]
     state = _load_state(_state_path(user))
+    observed_by_url = {_cli.norm_url(e.get("url") or ""):e.get("link_review") or {} for e in seen.values()
+                       if isinstance(e,dict) and e.get("url") and e.get("link_review")}
     today = _dt.date.today()
     fresh = []
     visited = set()
@@ -197,14 +199,20 @@ def _candidates(user: str, urls_file: str | None, limit: int, max_age: int):
         if key in visited: continue
         visited.add(key)
         s = state.get(u) or {}
-        # 没权限是漏标，不是结论 —— 不进缓存，每轮重查
-        if not urls_file and s.get("linkStatus") == EXPIRED and s.get("ruleVersion") == 2:
-            try:
-                age = (today - _dt.date.fromisoformat(s.get("linkCheckedAt", ""))).days
-            except ValueError:
-                age = 10 ** 6
-            if age < max_age:
-                continue
+        # 逐批连续推进：已经按新规则观察过的URL不重复刷。未知/受限都不是
+        # 最终结论，但同一天不得自动重试；授权重核用指定URL或 --max-age 0。
+        observed=observed_by_url.get(key) or {}
+        if not urls_file and max_age > 0:
+            if observed:
+                try: age=(today-_dt.date.fromisoformat(str(observed.get("checked_at") or "")[:10])).days
+                except ValueError: age=10**6
+                span=1 if observed.get("status") in ("unknown","restricted") else max_age
+                if 0 <= age < span: continue
+            elif s.get("ruleVersion")==2:
+                try: age=(today-_dt.date.fromisoformat(s.get("linkCheckedAt",""))).days
+                except ValueError: age=10**6
+                span=1 if s.get("linkStatus") in (UNKNOWN,NO_PERMISSION) else max_age
+                if 0 <= age < span: continue
         fresh.append(u)
     return seen, fresh[:limit], state
 

@@ -204,3 +204,21 @@ class ConfirmationAndGuards(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class FullPendingScope(unittest.TestCase):
+    def test_all_unsubmitted_recommendation_bands_and_next_batch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            p=root/"users"/"u"/"job_scraper";p.mkdir(parents=True)
+            urls=[f"https://www.liepin.com/job/{100+i}.shtml" for i in range(7)]
+            seen={}
+            for i,verdict in enumerate(("强匹配","值得投","粗筛：可以考虑","不建议","值得投","可以考虑","值得投")):
+                seen[f"j{i}"]={"url":urls[i],"status":"ranked","rank_verdict":verdict,"rank_score":90-i}
+            seen["j5"]["status"]="expired"
+            seen["j6"]["link_review"]={"status":"active","checked_at":datetime.date.today().isoformat()+"T00:00:00"}
+            (p/"seen_jobs.json").write_text(json.dumps({"seen":seen}),encoding="utf8")
+            with mock.patch.object(cl,"ROOT",root),mock.patch.object(cl._cli,"read_tracker_rows",return_value=[{"source":urls[4],"status":"applied"}]):
+                _, pending, _=cl._candidates("u",None,99,7)
+                self.assertEqual(pending,urls[:3])
+                _, next_batch, _=cl._candidates("u",None,99,0)
+                self.assertEqual(next_batch,urls[:3]+[urls[6]])
