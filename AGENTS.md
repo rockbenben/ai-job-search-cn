@@ -1,7 +1,6 @@
 # AGENTS.md — AI 求职助手（中文版）
 
-本文件是仓库规则的**唯一权威来源**。工具接入见 `docs/tool-entries.md`，专属补充见
-各工具入口文件（如 `CLAUDE.md`）；Codex 的命令、技能与浏览器映射见 `docs/codex.md`。
+本文件是仓库规则的**唯一权威来源**。接入见 `docs/tool-entries.md`，工具补充见各入口文件（如 `CLAUDE.md`），Codex 映射见 `docs/codex.md`。
 
 ## 角色
 
@@ -34,14 +33,11 @@
 `/job-setup`（建档）、`/job-expand`（挖经历）和 `/job-rank`（待问清单）共同维护这份资料。
 
 - 小节名以 `profile.example/candidate.md` 为准，不用英文节名。缺少合适的小节时先补模板，再写资料。
-- 每条记录标明日期与来源（命令和提问原因）。见 `docs/why/profile-guards.md`。
+- 每条记录标明日期、来源命令和提问原因。见 `docs/why/profile-guards.md`。
 
 ## 资料没填完是分档的，不是一个整体判断
 
-`/job-setup` 分四轮，每轮说明现在能做什么。各流程按 `tools/doctor.py` 的 `STAGE_NEEDS` 检查当前阶段，
-只在缺少 `block` 项时停止，缺 `warn` 项说明影响并继续。不要用整份资料的 `profile_ready` 拦截。
-禁止从 `profile.example/` 读取候选人事实。
-分阶段检查的原因见 `docs/why/profile-guards.md`。
+`/job-setup` 分四轮，逐轮说明可用功能。按 `tools/doctor.py` 的 `STAGE_NEEDS` 检查当前阶段，缺 `block` 项才停止，缺 `warn` 项说明影响后继续。禁用整份资料的 `profile_ready` 拦截，禁止从 `profile.example/` 读取候选人事实。分阶段检查的原因见 `docs/why/profile-guards.md`。
 
 ## 全局安全铁律：个人数据绝不外泄到不可信目标
 
@@ -50,13 +46,7 @@
 
 ## 会话开始：先跑自检，把「下一步」告诉用户
 
-第一次实质回复前运行一次自检。
-
-```bash
-python tools/doctor.py
-```
-
-直接转述唯一的「下一步」。只提与当前任务有关的环境缺项，按工作流降级，其余步骤照常执行。
+第一次实质回复前运行 `python tools/doctor.py`，转述唯一的「下一步」。只报告相关缺项，按工作流降级，其余步骤继续。
 
 - 已明确且与环境无关的任务跳过自检。无 Python 时直接读 `.active_user` 并继续。
 - 没有活动用户 → `/job-setup`。`.active_user` 指向的目录不存在 → `/job-user` 修复指向，避免误建新用户。
@@ -85,16 +75,16 @@ python tools/doctor.py
 
 ## 操作提示
 
-面板、终端、报告和评估文件给下一步建议时，都要写可直接执行的完整命令。
+面板、终端、报告和评估文件都给可执行的完整命令（如 `/job-rank --all`）。
 
-- 面板用可复制的命令块（`<Cmd>`）。终端和文件给全参数，如 `/job-rank --all`。本文件与 `workflows/` 保留开头的斜杠，只在展示时按工具转换。
+- 面板用可复制的 `<Cmd>`。本文件与 `workflows/` 保留开头的斜杠，只在展示时按工具转换。
 - 每次只给一种写法。Codex 默认 `$job-auto`，OpenCode CLI 用「请读取并执行 workflows/job-auto.md」，OpenCode GUI、其他工具或未识别时用 `/job-auto`。
 - `tools/_cli.py` 的 `detect_code_tool` 只用实测信号，误判用 `JOBS_CODE_TOOL` 或面板开关指定。见 `docs/tool-entries.md`。
 - 一条引导对应一条命令，分支注明条件。例如调整搜索词用 `/job-setup --section search`。等待不能作为下一步。说明等待时能做什么、等完执行哪条命令。见 `docs/why/guidance.md`。
 
 ## 日常操作
 
-日常使用 3 个命令。
+日常使用 3 个命令，教程也按这三步写。见 `docs/why/spine.md`。
 
 ```
 /job-setup      填一次你的经历、期望薪资、硬性条件（分四轮问，答完第一轮就能往下走）
@@ -107,9 +97,6 @@ python tools/doctor.py
 ```
 
 单个职位链接或粘贴的职位描述用 `/job-apply <职位链接>`。约面后用 `/job-interview <公司>`，收到 offer 用 `/job-offer <公司>`。站内投递的单次授权见下节。
-
-教程保持三步，避免重复已自动衔接的步骤，见 `docs/why/spine.md`。
-
 ## 工作流索引
 
 命令正本见 `workflows/INDEX.md`，共享评估框架、文风和模板见 `workflows/reference/`。
@@ -182,8 +169,6 @@ BOSS 直聘、前程无忧、智联无可用的免登录 API，直接进第 2 �
 
 ## 工具特化
 
-命令入口由 `tools/gen_entries.py` 生成到各族 `skills/`（逐字相同），正本只有
-`workflows/INDEX.md` 与 `tools/_entries.py`。
-入口、空目录和各工具的能力差异见 `docs/tool-entries.md`。
+`tools/gen_entries.py` 按 `workflows/INDEX.md` 和 `tools/_entries.py` 生成各族逐字相同的 `skills/` 入口。空目录和能力差异见 `docs/tool-entries.md`。
 - 工作流正文不得出现 `.claude/` 路径或自称「本技能 / this skill」，由 `tools/lint_skills.py` 检查。
 - 仅有 `.agents/skills/*/cli/src/cli.ts` 的目录是可插拔平台技能。手写路由壳 `job-application-assistant` 只改 `.claude/skills/` 下的原文，运行 `python tools/gen_entries.py` 同步。

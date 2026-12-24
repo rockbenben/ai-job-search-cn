@@ -56,7 +56,7 @@ python tools/submission.py --preview --site 猎聘
 - 正式评估更新并导出后，执行 `python tools/submission.py --review-context <岗位ID> --user <预览用户> --batch <批次>` 取得当前快照。它含真实 JD、候选资料、旧稿和 `fingerprint`，仅在此本地流程使用。AI 输出一份本地 JSON：`job_id`、`fingerprint`（原样）、判断启用时的 `verdict`、`reason`、`gaps`（关键未核疑问列表）、`jd_evidence`、`candidate_evidence`（分别为 JD 与候选资料逐字引文列表），润色启用时的 `polish_action`（`keep` 原样保留、`light` 轻润色、`rewrite` 重写）、`greeting_reason`（为什么这样改）、`greeting`、`greeting_evidence`、`greeting_jd_evidence`（分别为候选资料及 JD 逐字引文列表）。有缺口就报告，不得把 `gaps` 写为空绕过复核。
 - 预留时程序查验本次批次、岗位/评估/JD/候选资料/原稿的指纹、真实引文及招呼规则。任何不一致、引用缺失、错误 JSON、验证失败或拒绝均不投；不能手工改指纹来通过。引用存在仅是机械校验，agent 必须逐项判断相关性及表述真实性。完成复核时显示建议及草稿，实际投递和原先一样只遵循平台与授权闸门。
 
-## 开跑前的前置检查
+## 资料检查
 
 `.active_user` 缺失/为空 → 引导用户跑 `/job-setup`（新建首个用户）或 `/job-user`（切换），**停止**。
 `profile/candidate.md` 不存在 → 引导跑 `/job-setup`，**停止**。
@@ -66,16 +66,10 @@ python tools/submission.py --preview --site 猎聘
 先按 `workflows/reference/cdp-portals.md`「执行时自动选择浏览器」选定窗口，再执行「开跑前先查登录态」，搜索和恢复沿用这一个轮次 ID。
 确认有站点未登录，就在下一次工具调用前发出聊天提醒，给出登录入口，再继续处理可用渠道。
 
-**`rank` 档齐了、`apply` 档还缺 → 不停，但要在第一秒说出来**：这一轮只抓、只评，
-**出材料那一段整段跳过**（判据 `doctor.profile_gaps(udir, "apply")` 的 `block` 非空）。
-开跑前印一句：
+`rank` 档齐全但 `doctor.profile_gaps(udir, "apply")` 的 `block` 非空时不停，只抓、只评，出材料整段跳过。开跑前和收尾时说明范围及缺项。
 
-> 资料够排序、还不够出材料（缺「明确的能力边界」/「职业目标」）。
-> 这一轮抓完评完就收工，不出材料；要出材料先补第三轮：
-> 缺的只是「明确的能力边界」→ `/job-setup --section boundaries`；
-> 缺「职业目标」→ `/job-setup`（那一节没有单节入口，判据 `doctor.fix_for`）。
-
-开跑前和收尾时都说明本轮范围。抓完即评分，第二轮资料已足够排序时，不要求用户先完成后两轮。
+- 只缺「明确的能力边界」→ `/job-setup --section boundaries`。
+- 缺「职业目标」→ `/job-setup` 补第三轮（按 `doctor.fix_for`，无单节入口）。
 
 ## 用法
 
@@ -110,7 +104,7 @@ python tools/submission.py --preview --site 猎聘
 
 ---
 
-## 循环
+## 批次执行
 
 每轮先跑 /job-rank（它自己会评到排空），实际传 `/job-rank --auto --no-apply`，启用 `--no-browser` 时一并传入。先评完已有正文及其它渠道能评的岗位。跳出循环前重查一次 `python tools/portal_budget.py --round`，只留下暂时拿不到正文的岗位并逐渠道报原因。
 
@@ -164,15 +158,12 @@ python tools/submission.py --preview --site 猎聘
     有目标且未达标时继续补缺额。没有进入出材料阶段则只报告，不开启材料生成。
     有出材料阶段时，复查下面两份名单并处理遗漏：
     python tools/stale_materials.py     # 材料翻档或 JD 未读全要整份重跑，已投除外
-    正常应为 0。非零时当场核实：
+    仍有记录时核对：
     ① 因 `--no-browser` 未能抓 JD 的，报数后留到下一轮。
-    ② 确已重跑但未出队的，当场把 `重跑日期：YYYY-MM-DD` 补进评估，避免下轮重复处理。这是出队的唯一判据，见 `job-apply.md`。
+    ② 已重评的在 `evaluation.md` 记录 `重跑日期：YYYY-MM-DD`，防止因原文漏读说明重新入队。
     与补缺节名单重合时，补一节不能替代整份重跑。
     python tools/audit_pipeline.py --rewrite-list   # 复查第二队，同上，正常也该是 0
-    ⚠️ **不是 0 就说明第 0 步没跑完那一队**（多半是照着 `--actionable` 印的
-       前 12 条停了手 —— 那份是给人看的，见第 0 步那段 ⚠️）。当场跑完剩下的；
-       真跑不完就**报出还剩几个**，别让它看起来像已经清干净了。
-    没有进入出材料阶段时，两份材料名单只用于报告，不触发补写。
+    非零时当场处理剩余岗位，无法完成就报告剩余数量。未进入出材料阶段时两队只报告，不补写。
     python tools/serve.py               # 无条件跑一次，按提示处理旧服务或端口冲突
 ```
 
@@ -216,10 +207,7 @@ python tools/ingest.py --start-round --expected <本轮可查询的平台名...>
 - **翻档优先**。现行规则判定的档位与 `evaluation.md` 不同才算翻档，仅分数变化不算。
 - **原评估没读全 JD**。评估注明正文缺失或任职要求未展示完就应重评。详情库是否有正文只影响重跑时要不要先抓。
 
-已投的、标了不投的、已下线的都不算；重跑完的评估里留一行 `重跑日期：YYYY-MM-DD`，
-据它出队。
-
-本轮出材料第 0 步就取重跑名单，与缺材料的岗位一起处理。收尾复查应归零，未出队先核对重跑日期。
+已投、不投、已下线的岗位除外。出材料第 0 步与缺材料岗位一起处理，收尾复查应归零。未出队先核对评估中的重跑日期。
 
 单岗重评用 `/job-apply <职位链接>`。用 `python tools/jd_store.py --show <职位链接>` 查看已存 JD，正文不完整时先补抓。`serve.py` 不提供模型调用，面板只展示重评命令，不执行重评。
 

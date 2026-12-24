@@ -15,8 +15,7 @@
 可选参数：
 - 一个方向词，只抓这个方向，例：`/job-scrape 数据科学`、`/job-scrape 解决方案`。
   方向词从活动用户 `profile/candidate.md` 的目标岗位里取，不写死行业。
-- `broad` —— **连实测已挖空、已判低效的词也重跑一遍**，例：`/job-scrape broad`。
-  默认跑全部分类；`broad` 仅绕过剪枝，供市场变化后复查。
+- `broad` —— 重跑已挖空和低效的词，仅绕过剪枝。如 `/job-scrape broad`。
 - `--no-rank` 只抓不评，须执行 `python tools/export_web_data.py` 刷新面板。默认由 `/job-rank --auto` 刷新（Step 5.5）。
 - `/job-scrape --no-browser` 仅本轮跳过 BOSS / 智联 / 前程，只跑免登录的猎聘，不改面板勾选。
 - `health` —— **只体检各渠道通不通**（Step 4.75），不搜岗、不去重、不出名单。例：`/job-scrape health`；`/job-scrape health liepin-search` 只探这一家，**哪怕它的开关是关着的**
@@ -199,9 +198,9 @@ python tools/portal_budget.py --wait navigate --portal 猎聘 # 睡够间隔再�
 搜索策略读 `profile/search-queries.md`（那里是这个用户自己的查询词；
 文件不在就让他先跑 `/job-setup`）。
 
-先读 `tools/query_yield.py` 写入的 `QUERY-YIELD`，查看各词在各平台的新增和高匹配数量。
+先读 `tools/query_yield.py` 写入的 `QUERY-YIELD`，按词和平台看新增与高匹配数。
 
-- 默认跑全部优先级分类，保留兜底分类。跳过 `QUERY-YIELD` 中该平台上一轮新增为 0 的词和 `search-queries.md`「实测低效、可跳过的关键词」；`broad` 连这两类也重跑。
+- 默认跑全部优先级分类，保留兜底分类。跳过该平台上轮无新增的词和 `search-queries.md` 的低效词。`broad` 两类都重跑。
 - 优先补「达标的词 × 还没跑过的平台」（表中 `—`）。用户指定方向词时，按其目标岗位优先跑对应分类，不预设行业。
 - 另想新角度，Step 4.6 将新词与产出一并写回。
 
@@ -209,20 +208,17 @@ python tools/portal_budget.py --wait navigate --portal 猎聘 # 睡够间隔再�
 「AI 提效 → 真实强项」这条判据，而 `search-queries.md` 的校准注释还停在两周前，
 于是**新认定的强项一次都没被搜过**。开跑前对一眼两份文件的日期。
 
-**分级编排。** 不同的招聘网站用不同的覆盖方式——**一家一议，不要把一种机制硬套到所有家**：
+按渠道选择取数方式。
 
-- **猎聘 → 走 CLI。** 它有一个能用的免登录 JSON 接口；跑它的 `liepin-search` CLI（1b 会自动发现）。这一条不变。
+- **猎聘**有免登录 JSON 接口，优先用 `liepin-search` CLI（1b 自动发现）。
 - **BOSS 直聘 / 智联招聘 / 前程无忧** 没有可用的免登录接口。按 1b.5 走浏览器，失败才用 `site:` 兜底。BOSS 需要登录，智联公开搜索可用但个性化推荐需登录，前程未登录只给本地泛招聘，登录后裸入口才按账号求职期望个性化。智联字段最全，见 `workflows/reference/cdp-portals.md` 的字段表。
-- **其它没接过的渠道 → `site:` 兜底**，或者建议跑 `/job-add-portal`——但**只给真的暴露了可用免登录接口的网站做 CLI**。**不要做一个只会静默返回 0 条的 CLI。**
+- 其它渠道用 `site:` 兜底或建议 `/job-add-portal`。仅为有可用免登录接口的网站做 CLI，禁止静默返回 0 条。
 
-**有 CLI 的渠道，就以 CLI 为主力搜索手段。** 没有 CLI 技能、浏览器渠道也覆盖不到的，或者机器上没有 CLI 运行时（node / bun）时，退到网络搜索（1c）。 **这道运行时门只影响 CLI 渠道（猎聘）。** 浏览器渠道（BOSS/智联/前程，见 1b.5）不依赖 node/bun——运行时缺失从不降级浏览器渠道。
+有 CLI 的渠道优先用 CLI。
 
 #### 1a. 先看 CLI 跑不跑得起来
 
-portal CLI 是零 runtime 依赖的 TypeScript 源码，**没有编译步骤**，node 与 bun 都能直接跑。
-**node 是默认路径**：Node 在绝大多数机器上已经有了，但**别从「他装了哪家 AI 工具」反推**
-——各家装法不一样（有的走 npm、有的是原生可执行文件），下面那条 `node --version`
-就是当场量它用的。用户不必额外装 Bun。
+渠道 CLI 直接运行 TypeScript 源码，无需编译。默认用 node，按下列命令实测，不根据 AI 工具推断版本。
 
 ```bash
 node --version    # 需要 v22.18+（默认剥离 TS 类型；22.6 起要加开关，不算）
@@ -247,9 +243,7 @@ node --version    # 需要 v22.18+（默认剥离 TS 类型；22.6 起要加开�
 > 约定各放一处，**不是渠道**：没有 CLI，也没有 `url-reference.md`。
 > 照目录名一把捞，捞出来的绝大多数都不是渠道（例如：多个技能目录下可能仅 1 个是真正渠道）。
 
-每份 `SKILL.md` 都写着那个渠道**确切的命令行参数与用法示例**。**照它写的接口用，不要猜参数。**这样一来，`/job-add-portal` 新接进来的渠道会自动被认到，不必改本文件。
-
-**开关要认。** 除非某个渠道的 `SKILL.md` frontmatter 写了 `enabled: false`，否则一律算开着（**没写这个键就是开着**，那是默认）。关着的跳过，并记下来给 Step 5 的汇总用。这样一来，装着但这轮不跑是可以的，不必删目录。
+`/job-add-portal` 注册的新渠道自动发现。仅跳过 `SKILL.md` 中标有 `enabled: false` 的渠道，记入 Step 5 汇总。未写该键默认开启。
 
 对每个**开着的**渠道技能：
 
@@ -477,9 +471,7 @@ python tools/ingest.py --portal <渠道名> --round-id <轮次ID> --outcome capt
 
 渠道遇到登录页、滑块、加载失败或限流时，按各自的处理规则提醒或暂停，并分别记录
 `login_required`、`captcha`、`load_failed` 或 `rate_limited`。这些是未取得结果的尝试。
-恢复后用同一轮次 ID 正常入库。工具只接受本轮登记的平台，同平台换渠道可沿用原 ID。确认查询成功且没有任何岗位时才记零产出。
-
-成功查询由 `ingest.py` 自动写入 `query_log`，零产出的那些**尤其**要记，避免工具把同一个已查组合当成没跑过而永远推荐下去。
+恢复后沿用原轮次 ID 入库，只接受本轮登记的平台，同平台可换渠道。查询成功由 `ingest.py` 自动写 `query_log`，确认成功但无岗位的零产出也要记录，避免重复推荐。
 
 
 - BOSS 首屏可能暂时空白。等待职位卡片或站点明确的「暂无职位」提示。超时仍空白就记 `load_failed`；只有看到无结果提示，才用 `python tools/ingest.py --portal boss-browser --round-id <轮次ID> --query "<词>" --city "<城市>" --page 1 --input <空列表文件> --confirmed-empty --apply`。
